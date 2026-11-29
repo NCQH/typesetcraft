@@ -34,6 +34,7 @@ pub(crate) const WORD_COUNT: &str = "word-count";
 pub(crate) const RENAME_PROJECT: &str = "rename-project";
 pub(crate) const SETUP: &str = "setup";
 
+#[derive(Clone)]
 pub(crate) enum AppDialog {
     Template {
         focus: bool,
@@ -266,7 +267,33 @@ impl StackDialog for AppDialog {
         let title = self.title();
         // `roomy`: the 20 px frame margin of docs/DESIGN-SYSTEM.vi.md (the default is 8 px, which
         // put text against the edge).
-        let shown = Dialog::new(title).roomy(true).opened(Bind::bound(&mut open)).show(ui, |ui, _cx| match self {
+        let shown = Dialog::new(title).roomy(true).opened(Bind::bound(&mut open)).show(ui, |ui, _cx| {
+            // The first frame a dialog shows, craft-ui lays its body out twice in one pass: a
+            // measuring run off-screen for its size, then the real run. Run with the same widget
+            // IDs, every widget of the body was used twice (egui's debug build drew a red "ID
+            // clash" label on each), and the measuring run spent one-shot state such as a focus
+            // request. The measuring run gets a copy under IDs of its own, and its clicks and
+            // results are dropped.
+            if craft_ui::runtime::measure::active(ui.ctx()) {
+                let mut copy = self.clone();
+                ui.push_id("measuring", |ui| copy.body(ui));
+            } else {
+                (result, cancelled) = self.body(ui);
+            }
+        });
+        if let Some(result) = result {
+            return Some(DialogResult::Ok(result));
+        }
+        if cancelled || !open || shown.output.closed.is_some() { Some(DialogResult::Cancel) } else { None }
+    }
+}
+
+impl AppDialog {
+    /// The dialog's content: the result it chose, and whether it asked to close.
+    fn body(&mut self, ui: &mut Ui) -> (Option<AppDialogResult>, bool) {
+        let mut cancelled = false;
+        let mut result = None;
+        match self {
             AppDialog::Setup { state } => {
                 let mut action = None;
                 crate::setup_view::show(ui, state, &mut action, &mut cancelled);
@@ -293,7 +320,14 @@ impl StackDialog for AppDialog {
                 ui.set_max_width(360.0);
                 egui::Grid::new("symbol-grid").num_columns(4).spacing([8.0, 8.0]).show(ui, |ui| {
                     for (index, (glyph, command)) in SYMBOLS.iter().enumerate() {
-                        let button = crate::components::button_with(ui, glyph, crate::components::Kind::Ghost, None, crate::components::Density::Compact, true);
+                        let button = crate::components::button_with(
+                            ui,
+                            glyph,
+                            crate::components::Kind::Ghost,
+                            None,
+                            crate::components::Density::Compact,
+                            true,
+                        );
                         button.response.clone().on_hover_text(*command);
                         ui.ctx().accesskit_node_builder(button.response.id, |node| node.set_label(*command));
                         if button.clicked() {
@@ -325,7 +359,10 @@ impl StackDialog for AppDialog {
                     Confirmation::BuildDirty | Confirmation::BuildTrust { .. } => (false, false),
                 };
                 ui.horizontal(|ui| {
-                    let cancel = crate::components::secondary_button(ui, if matches!(confirmation, Confirmation::RecoverDrafts) { t("Later") } else { t("Cancel") });
+                    let cancel = crate::components::secondary_button(
+                        ui,
+                        if matches!(confirmation, Confirmation::RecoverDrafts) { t("Later") } else { t("Cancel") },
+                    );
                     if *focus && cancel.enabled() {
                         cancel.request_focus();
                     }
@@ -342,7 +379,11 @@ impl StackDialog for AppDialog {
                             result = Some(AppDialogResult::Confirmation(ConfirmChoice::Continue));
                         }
                         if let Some(label) = save_label {
-                            let save = if save_danger { crate::components::danger_button(ui, label) } else { crate::components::secondary_button(ui, label) };
+                            let save = if save_danger {
+                                crate::components::danger_button(ui, label)
+                            } else {
+                                crate::components::secondary_button(ui, label)
+                            };
                             if save.clicked() {
                                 result = Some(AppDialogResult::Confirmation(ConfirmChoice::Save));
                             }
@@ -356,16 +397,19 @@ impl StackDialog for AppDialog {
                     ui,
                     t("Search citations"),
                     query,
-                    crate::components::FieldOptions { search: true, placeholder: Some(t("Search by key, title or author")), fill: true, focus: std::mem::take(focus), ..Default::default() },
+                    crate::components::FieldOptions {
+                        search: true,
+                        placeholder: Some(t("Search by key, title or author")),
+                        fill: true,
+                        focus: std::mem::take(focus),
+                        ..Default::default()
+                    },
                 );
                 let needle = query.to_lowercase();
                 let mut any = false;
                 egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
                     for (key, title, year) in rows.iter() {
-                        if !needle.is_empty()
-                            && !key.to_lowercase().contains(&needle)
-                            && !title.to_lowercase().contains(&needle)
-                        {
+                        if !needle.is_empty() && !key.to_lowercase().contains(&needle) && !title.to_lowercase().contains(&needle) {
                             continue;
                         }
                         any = true;
@@ -381,7 +425,9 @@ impl StackDialog for AppDialog {
                 ui.label(egui::RichText::new(t("The citation is inserted at the editor cursor.")).small().weak());
             }
             AppDialog::BibImport { items, error, focus } => {
-                ui.label(egui::RichText::new(t("Imported entries are added one at a time. Review the generated BibTeX before adding.")).small().weak());
+                ui.label(
+                    egui::RichText::new(t("Imported entries are added one at a time. Review the generated BibTeX before adding.")).small().weak(),
+                );
                 if let Some(error) = error {
                     ui.colored_label(crate::theme::error(ui), error);
                 }
@@ -389,7 +435,16 @@ impl StackDialog for AppDialog {
                     for (index, item) in items.iter().enumerate() {
                         ui.horizontal(|ui| {
                             ui.label(crate::fonts::semibold(&item.title).strong());
-                            if crate::components::button_with(ui, t("Add"), crate::components::Kind::Secondary, None, crate::components::Density::Compact, true).clicked() {
+                            if crate::components::button_with(
+                                ui,
+                                t("Add"),
+                                crate::components::Kind::Secondary,
+                                None,
+                                crate::components::Density::Compact,
+                                true,
+                            )
+                            .clicked()
+                            {
                                 result = Some(AppDialogResult::BibImport(index));
                             }
                         });
@@ -408,15 +463,26 @@ impl StackDialog for AppDialog {
             }
             AppDialog::Zotero { items, error, busy, focus } => {
                 ui.label(
-                    egui::RichText::new(t("Zotero must be running with its local API. The request stays on localhost; no account or cloud data is used."))
-                        .small()
-                        .weak(),
+                    egui::RichText::new(t(
+                        "Zotero must be running with its local API. The request stays on localhost; no account or cloud data is used.",
+                    ))
+                    .small()
+                    .weak(),
                 );
                 if let Some(error) = error {
                     ui.colored_label(crate::theme::error(ui), error);
                 }
                 ui.horizontal(|ui| {
-                    if crate::components::button_with(ui, t("Connect"), crate::components::Kind::Primary, None, crate::components::Density::Regular, !*busy).clicked() {
+                    if crate::components::button_with(
+                        ui,
+                        t("Connect"),
+                        crate::components::Kind::Primary,
+                        None,
+                        crate::components::Density::Regular,
+                        !*busy,
+                    )
+                    .clicked()
+                    {
                         result = Some(AppDialogResult::ZoteroFetch);
                     }
                     if *busy {
@@ -437,7 +503,16 @@ impl StackDialog for AppDialog {
                         for (index, item) in items.iter().enumerate() {
                             ui.horizontal(|ui| {
                                 ui.label(crate::fonts::semibold(&item.title).strong());
-                                if crate::components::button_with(ui, t("Add"), crate::components::Kind::Secondary, None, crate::components::Density::Compact, true).clicked() {
+                                if crate::components::button_with(
+                                    ui,
+                                    t("Add"),
+                                    crate::components::Kind::Secondary,
+                                    None,
+                                    crate::components::Density::Compact,
+                                    true,
+                                )
+                                .clicked()
+                                {
                                     result = Some(AppDialogResult::Zotero(index));
                                 }
                             });
@@ -451,7 +526,12 @@ impl StackDialog for AppDialog {
                 ui.label(egui::RichText::new(t("Crossref is contacted only after Fetch metadata. No project file is sent.")).small().weak());
                 ui.horizontal(|ui| {
                     ui.label(t("DOI"));
-                    crate::components::field(ui, t("DOI"), input, crate::components::FieldOptions { width: Some(360.0), mono: true, focus: std::mem::take(focus), ..Default::default() });
+                    crate::components::field(
+                        ui,
+                        t("DOI"),
+                        input,
+                        crate::components::FieldOptions { width: Some(360.0), mono: true, focus: std::mem::take(focus), ..Default::default() },
+                    );
                 });
                 if let Some(url) = url {
                     ui.label(egui::RichText::new(crate::i18n::tf("Will request {url}", &[("url", &url.to_string())])).small().weak());
@@ -468,7 +548,16 @@ impl StackDialog for AppDialog {
                     });
                 }
                 ui.horizontal_wrapped(|ui| {
-                    if crate::components::button_with(ui, t("Fetch metadata"), crate::components::Kind::Primary, None, crate::components::Density::Regular, !*busy && !input.trim().is_empty()).clicked() {
+                    if crate::components::button_with(
+                        ui,
+                        t("Fetch metadata"),
+                        crate::components::Kind::Primary,
+                        None,
+                        crate::components::Density::Regular,
+                        !*busy && !input.trim().is_empty(),
+                    )
+                    .clicked()
+                    {
                         result = Some(AppDialogResult::DoiFetch(input.clone()));
                     }
                     if *busy {
@@ -492,7 +581,12 @@ impl StackDialog for AppDialog {
                         ui,
                         t("Path"),
                         &mut state.path,
-                        crate::components::FieldOptions { width: Some(360.0), mono: true, focus: std::mem::take(&mut state.focus), ..Default::default() },
+                        crate::components::FieldOptions {
+                            width: Some(360.0),
+                            mono: true,
+                            focus: std::mem::take(&mut state.focus),
+                            ..Default::default()
+                        },
                     );
                     ui.label(egui::RichText::new(t("Use a path inside the project, for example sections/new.tex.")).small().weak());
                 }
@@ -514,12 +608,9 @@ impl StackDialog for AppDialog {
             }
             AppDialog::BibEdit { state } => {
                 ui.label(egui::RichText::new(format!("{} · {}", state.key, state.entry_type)).monospace().weak());
-                for (label, value) in [
-                    ("Title", &mut state.title),
-                    ("Author", &mut state.author),
-                    ("Year", &mut state.year),
-                    ("Venue", &mut state.venue),
-                ] {
+                for (label, value) in
+                    [("Title", &mut state.title), ("Author", &mut state.author), ("Year", &mut state.year), ("Venue", &mut state.venue)]
+                {
                     ui.horizontal(|ui| {
                         ui.label(label);
                         crate::components::field(ui, label, value, crate::components::FieldOptions { width: Some(360.0), ..Default::default() });
@@ -552,9 +643,16 @@ impl StackDialog for AppDialog {
                 );
                 match &session.stage {
                     crate::RewriteStage::Preview(content) => {
-                        ui.label(crate::i18n::tf("Sends to {provider} ({model}). This exact request will be sent:", &[("provider", &session.provider.to_string()), ("model", &session.model.to_string())]));
+                        ui.label(crate::i18n::tf(
+                            "Sends to {provider} ({model}). This exact request will be sent:",
+                            &[("provider", &session.provider.to_string()), ("model", &session.model.to_string())],
+                        ));
                         egui::ScrollArea::vertical().id_salt("rewrite-request").max_height(170.0).show(ui, |ui| {
-                            ui.add(egui::Label::new(egui::RichText::new(content.as_str()).text_style(crate::fonts::code_small())).selectable(true).wrap());
+                            ui.add(
+                                egui::Label::new(egui::RichText::new(content.as_str()).text_style(crate::fonts::code_small()))
+                                    .selectable(true)
+                                    .wrap(),
+                            );
                         });
                         ui.horizontal_wrapped(|ui| {
                             if crate::components::button(ui, t("Send request"), crate::components::Kind::Primary).clicked() {
@@ -578,18 +676,25 @@ impl StackDialog for AppDialog {
                         crate::theme::divider(ui);
                         ui.label(crate::fonts::semibold(t("Before")).strong());
                         egui::ScrollArea::vertical().id_salt("rewrite-before").max_height(120.0).show(ui, |ui| {
-                            ui.add(egui::Label::new(egui::RichText::new(&session.original).text_style(crate::fonts::code_small())).selectable(true).wrap());
+                            ui.add(
+                                egui::Label::new(egui::RichText::new(&session.original).text_style(crate::fonts::code_small()))
+                                    .selectable(true)
+                                    .wrap(),
+                            );
                         });
                         ui.label(crate::fonts::semibold(t("After (unverified)")).strong());
                         egui::ScrollArea::vertical().id_salt("rewrite-after").max_height(120.0).show(ui, |ui| {
-                            ui.add(egui::Label::new(egui::RichText::new(text.as_str()).text_style(crate::fonts::code_small())).selectable(true).wrap());
+                            ui.add(
+                                egui::Label::new(egui::RichText::new(text.as_str()).text_style(crate::fonts::code_small())).selectable(true).wrap(),
+                            );
                         });
                         if violations.is_empty() {
                             if crate::components::button(ui, t("Apply rewrite"), crate::components::Kind::Primary).clicked() {
                                 result = Some(AppDialogResult::Rewrite(RewriteAction::Apply));
                             }
                         } else {
-                            let warning = ui.label(egui::RichText::new(t("Not applied: the rewrite changed protected content.")).color(crate::theme::error(ui)));
+                            let warning = ui
+                                .label(egui::RichText::new(t("Not applied: the rewrite changed protected content.")).color(crate::theme::error(ui)));
                             ui.ctx().accesskit_node_builder(warning.id, |node| node.set_live(egui::accesskit::Live::Polite));
                             for violation in violations {
                                 ui.label(egui::RichText::new(format!("• {violation}")).small());
@@ -619,13 +724,18 @@ impl StackDialog for AppDialog {
                 ui.ctx().accesskit_node_builder(explanation.id, |node| node.set_live(egui::accesskit::Live::Polite));
                 ui.add_space(crate::theme::spacing::XS);
                 ui.add(
-                    egui::Label::new(egui::RichText::new(if help.line_text.is_empty() { "(source line not available)" } else { &help.line_text }).monospace())
-                        .selectable(true)
-                        .wrap_mode(egui::TextWrapMode::Extend),
+                    egui::Label::new(
+                        egui::RichText::new(if help.line_text.is_empty() { "(source line not available)" } else { &help.line_text }).monospace(),
+                    )
+                    .selectable(true)
+                    .wrap_mode(egui::TextWrapMode::Extend),
                 );
                 ui.add_space(crate::theme::spacing::XS);
                 if let Some(fix) = &help.suggestion {
-                    ui.label(crate::i18n::tf("Replace “{before}” with “{after}”.", &[("before", &fix.before.to_string()), ("after", &fix.after.to_string())]));
+                    ui.label(crate::i18n::tf(
+                        "Replace “{before}” with “{after}”.",
+                        &[("before", &fix.before.to_string()), ("after", &fix.after.to_string())],
+                    ));
                     if crate::components::button(ui, t("Apply suggestion"), crate::components::Kind::Primary).clicked() {
                         result = Some(AppDialogResult::Diagnostic(DiagnosticAction::Apply));
                     }
@@ -648,9 +758,16 @@ impl StackDialog for AppDialog {
                         }
                     }
                     crate::AiState::Preview { content, provider, model } => {
-                        ui.label(crate::i18n::tf("Sends to {provider} ({model}). This exact request will be sent:", &[("provider", &provider.to_string()), ("model", &model.to_string())]));
+                        ui.label(crate::i18n::tf(
+                            "Sends to {provider} ({model}). This exact request will be sent:",
+                            &[("provider", &provider.to_string()), ("model", &model.to_string())],
+                        ));
                         egui::ScrollArea::vertical().id_salt("ai-request-preview").max_height(140.0).show(ui, |ui| {
-                            ui.add(egui::Label::new(egui::RichText::new(content.as_str()).text_style(crate::fonts::code_small())).selectable(true).wrap());
+                            ui.add(
+                                egui::Label::new(egui::RichText::new(content.as_str()).text_style(crate::fonts::code_small()))
+                                    .selectable(true)
+                                    .wrap(),
+                            );
                         });
                         ui.horizontal_wrapped(|ui| {
                             if crate::components::button(ui, t("Send request"), crate::components::Kind::Primary).clicked() {
@@ -697,7 +814,9 @@ impl StackDialog for AppDialog {
                 }
             }
             AppDialog::Spelling { issues, languages, language, path, focus } => {
-                ui.label(egui::RichText::new(t("Checked with the local aspell command. Suggestions are never applied automatically.")).small().weak());
+                ui.label(
+                    egui::RichText::new(t("Checked with the local aspell command. Suggestions are never applied automatically.")).small().weak(),
+                );
                 if let Some(path) = path {
                     ui.label(egui::RichText::new(crate::i18n::tf("Checked {path}", &[("path", &path.to_string())])).weak());
                 }
@@ -717,8 +836,16 @@ impl StackDialog for AppDialog {
                 egui::ScrollArea::vertical().id_salt("spell-list").max_height(360.0).show(ui, |ui| {
                     for (index, issue) in issues.iter().enumerate() {
                         ui.horizontal(|ui| {
-                            let location = crate::components::button_with(ui, &format!("{}:{}", issue.line, issue.column), crate::components::Kind::Ghost, None, crate::components::Density::Compact, true);
-                            location.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tf("Go to {word}", &[("word", &issue.word)])));
+                            let location = crate::components::button_with(
+                                ui,
+                                &format!("{}:{}", issue.line, issue.column),
+                                crate::components::Kind::Ghost,
+                                None,
+                                crate::components::Density::Compact,
+                                true,
+                            );
+                            location
+                                .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tf("Go to {word}", &[("word", &issue.word)])));
                             if location.clicked() {
                                 result = Some(AppDialogResult::Spelling(SpellAction::GoTo(index)));
                             }
@@ -726,17 +853,53 @@ impl StackDialog for AppDialog {
                         });
                         ui.horizontal_wrapped(|ui| {
                             for suggestion in &issue.suggestions {
-                                if crate::components::button_with(ui, suggestion, crate::components::Kind::Secondary, None, crate::components::Density::Compact, true).clicked() {
+                                if crate::components::button_with(
+                                    ui,
+                                    suggestion,
+                                    crate::components::Kind::Secondary,
+                                    None,
+                                    crate::components::Density::Compact,
+                                    true,
+                                )
+                                .clicked()
+                                {
                                     result = Some(AppDialogResult::Spelling(SpellAction::Apply(index, suggestion.clone())));
                                 }
                             }
-                            if crate::components::button_with(ui, t("Ignore"), crate::components::Kind::Secondary, None, crate::components::Density::Compact, true).clicked() {
+                            if crate::components::button_with(
+                                ui,
+                                t("Ignore"),
+                                crate::components::Kind::Secondary,
+                                None,
+                                crate::components::Density::Compact,
+                                true,
+                            )
+                            .clicked()
+                            {
                                 result = Some(AppDialogResult::Spelling(SpellAction::Ignore(index, issue.word.clone(), false)));
                             }
-                            if crate::components::button_with(ui, t("Ignore all"), crate::components::Kind::Secondary, None, crate::components::Density::Compact, true).clicked() {
+                            if crate::components::button_with(
+                                ui,
+                                t("Ignore all"),
+                                crate::components::Kind::Secondary,
+                                None,
+                                crate::components::Density::Compact,
+                                true,
+                            )
+                            .clicked()
+                            {
                                 result = Some(AppDialogResult::Spelling(SpellAction::Ignore(index, issue.word.clone(), true)));
                             }
-                            if crate::components::button_with(ui, t("Add to dictionary"), crate::components::Kind::Secondary, None, crate::components::Density::Compact, true).clicked() {
+                            if crate::components::button_with(
+                                ui,
+                                t("Add to dictionary"),
+                                crate::components::Kind::Secondary,
+                                None,
+                                crate::components::Density::Compact,
+                                true,
+                            )
+                            .clicked()
+                            {
                                 result = Some(AppDialogResult::Spelling(SpellAction::AddWord(issue.word.clone())));
                             }
                         });
@@ -802,9 +965,17 @@ impl StackDialog for AppDialog {
                 }
             }
             AppDialog::RenameProject { id, title, focus } => {
-                ui.label(egui::RichText::new(t("Changes the name shown in the project list. The folder and its files keep their names.")).small().weak());
+                ui.label(
+                    egui::RichText::new(t("Changes the name shown in the project list. The folder and its files keep their names.")).small().weak(),
+                );
                 ui.add_space(crate::theme::spacing::SM);
-                let enter = crate::components::field(ui, t("Project name"), title, crate::components::FieldOptions { width: Some(320.0), focus: std::mem::take(focus), ..Default::default() }).submitted;
+                let enter = crate::components::field(
+                    ui,
+                    t("Project name"),
+                    title,
+                    crate::components::FieldOptions { width: Some(320.0), focus: std::mem::take(focus), ..Default::default() },
+                )
+                .submitted;
                 ui.add_space(crate::theme::spacing::SM);
                 let valid = !title.trim().is_empty();
                 let (cancel, rename) = crate::components::dialog_footer(ui, t("Cancel"), t("Rename"), crate::components::Confirm::Primary, valid);
@@ -861,11 +1032,8 @@ impl StackDialog for AppDialog {
                     }
                 });
             }
-        });
-        if let Some(result) = result {
-            return Some(DialogResult::Ok(result));
         }
-        if cancelled || !open || shown.output.closed.is_some() { Some(DialogResult::Cancel) } else { None }
+        (result, cancelled)
     }
 }
 

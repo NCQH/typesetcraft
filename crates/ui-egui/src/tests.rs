@@ -1650,18 +1650,50 @@ fn snapshot_install_compilers() {
             .with_size(egui::vec2(1280.0, 720.0))
             .with_theme(theme)
             .wgpu()
-            .build_ui(|ui| {
-                // Every DialogHost dialog trips egui's debug ID-clash marker (Word count too),
-                // which paints a glyph the test fonts lack; the picture is of the dialog.
-                ui.ctx().options_mut(|options| options.warn_on_id_clash = false);
-                app.ui(ui, &mut frame);
-            });
+            .build_ui(|ui| app.ui(ui, &mut frame));
         for _ in 0..6 {
             crate::fonts::craft_input(&harness.ctx);
             harness.step();
         }
         if let Some(image) = crate::snapshots::render(&mut harness) {
             crate::snapshots::compare(name, &image);
+        }
+    }
+}
+
+/// craft-ui measures a dialog's body before showing it, in the same pass; the two runs must not
+/// use the same widget IDs (egui's debug build then draws a red "ID clash" label on each widget).
+#[test]
+fn dialogs_raise_no_id_clash_on_their_first_frames() {
+    type Open = fn(&mut TypesetCraftApp);
+    let open: [(&str, Open); 4] = [
+        ("about", |app| app.about_open = true),
+        ("shortcuts", |app| app.shortcuts_open = true),
+        ("word count", |app| {
+            app.open_project(sample_dir().unwrap(), None, false);
+            app.open_word_count();
+        }),
+        ("install compilers", |app| app.setup = Some(crate::setup_view::SetupState { rows: setup_rows(), focus: true, ..Default::default() })),
+    ];
+    for (name, open) in open {
+        let ctx = host_context();
+        ctx.options_mut(|options| options.warn_on_id_clash = true);
+        let mut app = TypesetCraftApp::empty();
+        open(&mut app);
+        let mut frame = eframe::Frame::_new_kittest();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 800.0));
+        for _ in 0..3 {
+            let mut output = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| app.ui(ui, &mut frame));
+            output.textures_delta.clear();
+            let clashes: Vec<String> = output
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) if text.galley.text().contains("use of widget ID") => Some(text.galley.text().to_string()),
+                    _ => None,
+                })
+                .collect();
+            assert!(clashes.is_empty(), "{name}: {clashes:?}");
         }
     }
 }
