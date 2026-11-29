@@ -153,6 +153,8 @@ pub struct Session {
     ai_job: Option<AiJob>,
     rewrite_job: Option<AiJob>,
     setup_job: Option<setup::SetupJob>,
+    /// A cancelled install whose worker has not finished cleaning up yet.
+    setup_stopping: Option<setup::SetupJob>,
     ai: ai::Config,
     labels: Vec<String>,
     tex_definitions: Vec<String>,
@@ -193,6 +195,7 @@ impl Default for Session {
             ai_job: None,
             rewrite_job: None,
             setup_job: None,
+            setup_stopping: None,
             ai: ai::Config::default(),
             labels: Vec::new(),
             tex_definitions: Vec::new(),

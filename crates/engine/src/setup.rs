@@ -47,6 +47,11 @@ impl Session {
         if self.setup_job.is_some() {
             return Err(EngineError::Io("another compiler install is running".into()));
         }
+        // A cancelled worker may still be removing its staging folder or putting a previous
+        // install back; a new one must not write the same folder meanwhile.
+        if !self.setup_stopped() {
+            return Err(EngineError::Io("the cancelled install is still stopping; try again in a moment".into()));
+        }
         if self.job.is_some() {
             return Err(EngineError::Io("wait until the build finishes".into()));
         }
@@ -113,10 +118,28 @@ impl Session {
     }
 
     /// Stops the install. The worker removes its staging folder and leaves the destination as it
-    /// was; nothing reports on it afterwards.
+    /// was; until it has, a new install is refused.
     pub(crate) fn cancel_setup(&mut self) -> Value {
-        // Dropping the job sets its cancel flag.
-        json!({ "cancelling": self.setup_job.take().is_some() })
+        let Some(job) = self.setup_job.take() else { return json!({ "cancelling": false }) };
+        job.cancel.store(true, Ordering::Relaxed);
+        self.setup_stopping = Some(job);
+        json!({ "cancelling": true })
+    }
+
+    /// Whether no cancelled worker is still running.
+    fn setup_stopped(&mut self) -> bool {
+        let Some(job) = &self.setup_stopping else { return true };
+        let finished = loop {
+            match job.rx.try_recv() {
+                Ok(Message::Progress(_)) => {}
+                Ok(Message::Done(_)) | Err(TryRecvError::Disconnected) => break true,
+                Err(TryRecvError::Empty) => break false,
+            }
+        };
+        if finished {
+            self.setup_stopping = None;
+        }
+        finished
     }
 
     pub fn setup_running(&self) -> bool {
@@ -141,5 +164,23 @@ mod tests {
         let status = session.execute("toolchain.setup.status", &json!({})).unwrap();
         let ids: Vec<&str> = status["components"].as_array().unwrap().iter().filter_map(|row| row["component"].as_str()).collect();
         assert_eq!(ids, ["typst", "tinytex", "biber"]);
+    }
+
+    #[test]
+    fn a_cancelled_install_blocks_a_new_one_until_its_worker_ends() {
+        let mut session = Session::new();
+        let (tx, rx) = mpsc::channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        session.setup_job = Some(SetupJob { component: Component::Typst, rx, cancel: cancel.clone(), progress: None });
+        assert_eq!(session.execute("toolchain.setup.cancel", &json!({})).unwrap(), json!({ "cancelling": true }));
+        assert!(cancel.load(Ordering::Relaxed));
+        assert!(!session.setup_running());
+        let refused = session.execute("toolchain.setup.install", &json!({ "component": "typst", "confirmed": true }));
+        assert!(matches!(&refused, Err(EngineError::Io(message)) if message.contains("still stopping")), "{refused:?}");
+        tx.send(Message::Progress(Progress { stage: typesetcraft_setup::Stage::Downloading, done: 1, total: 2 })).unwrap();
+        assert!(!session.setup_stopped());
+        tx.send(Message::Done(Err("cancelled".into()))).unwrap();
+        assert!(session.setup_stopped());
+        assert!(session.setup_stopping.is_none());
     }
 }
