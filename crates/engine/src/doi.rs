@@ -57,7 +57,8 @@ pub fn fetch(doi: &str) -> Result<Entry, String> {
     let doi = normalize(doi)?;
     let endpoint = url(&doi);
     let output = Command::new("curl")
-        .args(["--fail", "--silent", "--show-error", "--max-time", "20", "--user-agent", "TypesetCraft/0.1", &endpoint])
+        // `-q` first: curl must not read the user's `~/.curlrc` (see `ai::request_http`).
+        .args(["-q", "--fail", "--silent", "--show-error", "--max-time", "20", "--user-agent", "TypesetCraft/0.1", &endpoint])
         .output()
         .map_err(|error| match error.kind() {
             std::io::ErrorKind::NotFound => "DOI import needs the `curl` command on PATH".into(),

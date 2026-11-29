@@ -31,6 +31,7 @@ prototype are:
 | `egui`, `eframe` | Native UI | MIT OR Apache-2.0 | <https://github.com/emilk/egui> |
 | `rfd` | Native file dialogs | MIT OR Apache-2.0 | <https://github.com/PolyMeilex/rfd> |
 | `regex`, `serde`, `toml`, `flate2` | Parsing, serialization, compression | MIT OR Apache-2.0 | crates.io |
+| `ctrlc` (with `termination`) | Ctrl+C and SIGTERM in the CLI, to stop a build's compiler processes | MIT OR Apache-2.0 | <https://github.com/Detegr/rust-ctrlc> |
 
 No template or sample from another product is included. The interface icons are Google's open-source
 Material Symbols, the same family Overleaf uses, taken from Google's repository (not from Overleaf's

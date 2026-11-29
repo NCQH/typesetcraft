@@ -15,6 +15,7 @@ typesetcraft-engine.workspace = true
 typesetcraft-log.workspace = true
 typesetcraft-bib.workspace = true
 serde_json.workspace = true
+ctrlc.workspace = true
 
 [lints]
 workspace = true

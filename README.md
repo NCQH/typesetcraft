@@ -56,7 +56,7 @@ cargo run -p typesetcraft                      # dashboard
 cargo run -p typesetcraft -- --sample          # open the bundled sample
 cargo run -p typesetcraft -- path/to/project   # or a folder / main file
 
-cargo run -p typesetcraft-cli -- build sample/hello --trust-project [--json]
+cargo run -p typesetcraft-cli -- build sample/hello --trust-project [--timeout SECONDS] [--json]
 cargo run -p typesetcraft-cli -- diagnose sample/hello
 cargo run -p typesetcraft-cli -- bib sample/bibliography
 ```

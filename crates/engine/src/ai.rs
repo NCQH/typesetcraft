@@ -234,6 +234,9 @@ fn request_http(request: &Request, cancel: &AtomicBool) -> std::result::Result<S
     let out = fs::File::create(&stdout).map_err(|error| format!("could not capture the response: {error}"))?;
     let err = fs::File::create(&stderr).map_err(|error| format!("could not capture the response: {error}"))?;
     let mut child = Command::new("curl")
+        // `-q` first: curl must not read the user's `~/.curlrc`, which could add `--trace` or
+        // `--verbose` and write the request (an API key, for AI) to a file or the terminal.
+        .arg("-q")
         .arg("--config")
         .arg(&config)
         .arg("--data-binary")
