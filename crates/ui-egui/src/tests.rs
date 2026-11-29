@@ -987,6 +987,37 @@ fn doi_window_shows_the_request_and_preview_before_adding() {
 }
 
 #[test]
+fn doi_lookup_runs_off_the_ui_thread_and_fills_the_open_dialog() {
+    let ctx = crate::fonts::test_context();
+    ctx.enable_accesskit();
+    let mut app = TypesetCraftApp::empty();
+    app.open_project(sample_dir().unwrap(), None, false);
+    app.doi_open = true;
+    app.doi_input = "10.1000/xyz".into();
+    // A slow stand-in for Crossref: the frames keep drawing while it waits.
+    let (release, gate) = std::sync::mpsc::channel::<()>();
+    app.bib_fetch = Some(crate::bibliography::BibFetch::spawn(crate::bibliography::BibFetchKind::Doi, move || {
+        let _ = gate.recv();
+        Err(typesetcraft_engine::EngineError::Io("Crossref request failed: offline".into()))
+    }));
+    let mut frames = Frames::new(&ctx);
+    let mut step = |app: &mut TypesetCraftApp, events| frames.step(app, events);
+    step(&mut app, vec![]);
+    let tree = step(&mut app, vec![]);
+    let labels: Vec<_> = tree.nodes.iter().filter_map(|(_, node)| node.label().or(node.value())).collect();
+    assert!(labels.contains(&"Contacting Crossref…"));
+    release.send(()).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while app.bib_fetch.is_some() && Instant::now() < deadline {
+        step(&mut app, vec![]);
+    }
+    let tree = step(&mut app, vec![]);
+    let labels: Vec<_> = tree.nodes.iter().filter_map(|(_, node)| node.label().or(node.value())).collect();
+    assert!(labels.iter().any(|label| label.contains("offline")), "{labels:?}");
+    assert!(!labels.contains(&"Contacting Crossref…"));
+}
+
+#[test]
 fn spelling_window_lists_issues_and_suggestions() {
     let ctx = crate::fonts::test_context();
     ctx.enable_accesskit();

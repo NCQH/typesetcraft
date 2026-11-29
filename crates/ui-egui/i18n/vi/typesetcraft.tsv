@@ -209,7 +209,7 @@
 	Save your changes before quitting?	Lưu thay đổi trước khi thoát?
 	this file	tệp này
 	Save changes before closing {file}? Discard affects only that file.	Lưu thay đổi trước khi đóng {file}? Bỏ thay đổi chỉ ảnh hưởng tới tệp đó.
-	Replace the project files with this snapshot? Unsaved changes in the editor will be lost.	Thay các tệp dự án bằng bản chụp này? Thay đổi chưa lưu trong trình soạn thảo sẽ bị mất.
+	Replace the project files with this snapshot? The current files, including unsaved changes, are kept as a new snapshot first.	Thay các tệp dự án bằng bản chụp này? Trạng thái hiện tại, kể cả thay đổi chưa lưu, sẽ được giữ thành một bản chụp mới trước.
 	Found {count} local drafts for this project. Restore opens them as unsaved edits without writing source files. Discard permanently removes the drafts.	Tìm thấy {count} bản nháp trên máy cho dự án này. Khôi phục sẽ mở chúng như thay đổi chưa lưu mà không ghi vào tệp nguồn. Bỏ sẽ xoá vĩnh viễn các bản nháp.
 	Discard drafts	Bỏ bản nháp
 	Restore drafts	Khôi phục bản nháp
@@ -499,3 +499,6 @@
 	Caption:	Chú thích:
 	Search the log	Tìm trong log
 	{count} matching lines	{count} dòng khớp
+	Connecting to Zotero…	Đang kết nối Zotero…
+	Contacting Crossref…	Đang liên hệ Crossref…
+	The request stopped unexpectedly	Yêu cầu bị dừng bất ngờ

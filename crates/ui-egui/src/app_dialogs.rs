@@ -97,7 +97,10 @@ impl TypesetCraftApp {
             }
             Confirmation::RestoreHistory(_) => (
                 i18n::t("Restore history snapshot?"),
-                i18n::t("Replace the project files with this snapshot? Unsaved changes in the editor will be lost.").to_string(),
+                i18n::t(
+                    "Replace the project files with this snapshot? The current files, including unsaved changes, are kept as a new snapshot first.",
+                )
+                .to_string(),
                 None,
                 i18n::t("Restore"),
             ),

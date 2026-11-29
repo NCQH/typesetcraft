@@ -61,6 +61,8 @@ pub(crate) enum AppDialog {
     Zotero {
         items: Vec<DoiPreview>,
         error: Option<String>,
+        /// The request is running; Connect is disabled until it finishes.
+        busy: bool,
         focus: bool,
     },
     Doi {
@@ -68,6 +70,8 @@ pub(crate) enum AppDialog {
         url: Option<String>,
         error: Option<String>,
         preview: Option<DoiPreview>,
+        /// The Crossref request is running; Fetch is disabled until it finishes.
+        busy: bool,
         focus: bool,
     },
     FileAction {
@@ -389,7 +393,7 @@ impl StackDialog for AppDialog {
                     cancelled = true;
                 }
             }
-            AppDialog::Zotero { items, error, focus } => {
+            AppDialog::Zotero { items, error, busy, focus } => {
                 ui.label(
                     egui::RichText::new(t("Zotero must be running with its local API. The request stays on localhost; no account or cloud data is used."))
                         .small()
@@ -399,8 +403,11 @@ impl StackDialog for AppDialog {
                     ui.colored_label(crate::theme::error(ui), error);
                 }
                 ui.horizontal(|ui| {
-                    if crate::components::button(ui, t("Connect"), crate::components::Kind::Primary).clicked() {
+                    if crate::components::button_with(ui, t("Connect"), crate::components::Kind::Primary, None, crate::components::Density::Regular, !*busy).clicked() {
                         result = Some(AppDialogResult::ZoteroFetch);
+                    }
+                    if *busy {
+                        ui.label(egui::RichText::new(t("Connecting to Zotero…")).small().weak());
                     }
                     let close = crate::components::button(ui, t("Close"), crate::components::Kind::Secondary);
                     if *focus {
@@ -427,7 +434,7 @@ impl StackDialog for AppDialog {
                     });
                 }
             }
-            AppDialog::Doi { input, url, error, preview, focus } => {
+            AppDialog::Doi { input, url, error, preview, busy, focus } => {
                 ui.label(egui::RichText::new(t("Crossref is contacted only after Fetch metadata. No project file is sent.")).small().weak());
                 ui.horizontal(|ui| {
                     ui.label(t("DOI"));
@@ -448,8 +455,11 @@ impl StackDialog for AppDialog {
                     });
                 }
                 ui.horizontal_wrapped(|ui| {
-                    if crate::components::button_with(ui, t("Fetch metadata"), crate::components::Kind::Primary, None, crate::components::Density::Regular, !input.trim().is_empty()).clicked() {
+                    if crate::components::button_with(ui, t("Fetch metadata"), crate::components::Kind::Primary, None, crate::components::Density::Regular, !*busy && !input.trim().is_empty()).clicked() {
                         result = Some(AppDialogResult::DoiFetch(input.clone()));
+                    }
+                    if *busy {
+                        ui.label(egui::RichText::new(t("Contacting Crossref…")).small().weak());
                     }
                     if preview.is_some() && crate::components::button(ui, t("Add to bibliography"), crate::components::Kind::Primary).clicked() {
                         result = Some(AppDialogResult::DoiAdd);
