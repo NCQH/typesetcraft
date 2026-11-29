@@ -19,7 +19,7 @@ Phạm vi sản phẩm ở [PRODUCT.vi.md](PRODUCT.vi.md); quy tắc giao diện
 ```text
 apps/
   typesetcraft/        vỏ eframe; gọi typesetcraft-ui-egui
-  typesetcraft-cli/    build | diagnose | bib, --json, --trust-project
+  typesetcraft-cli/    build | diagnose | bib, --json, --trust-project, --timeout; Ctrl+C dừng build
 crates/
   project/   thư mục project, tìm main, quét file, typesetcraft.toml, ProjectStore (projects.json)
   build/     dò toolchain, BuildPlan, staging → publish, chạy process, huỷ
@@ -49,8 +49,10 @@ Khoá trong `typesetcraft.toml`: `main`, `engine`, `output-dir`, `extra-args`, `
 ### 3.2. Soạn và lưu
 
 Buffer `TextEdit` thuộc `Session`. Lưu khi `Ctrl+S` hoặc autosave (1,5 s sau phím cuối): ghi file
-tạm cùng thư mục rồi rename; sau đó chụp snapshot history và checkpoint recovery. Nếu file trên
-đĩa đã đổi kể từ khi mở, lưu bị từ chối (`SourceChanged`).
+tạm cùng thư mục rồi rename; sau đó checkpoint recovery và chụp snapshot history. `Ctrl+S` và Save
+All luôn chụp (Save All chụp một lần cho mọi file); autosave chỉ chụp khi đã qua
+`AUTOSAVE_HISTORY_INTERVAL` (5 phút) từ lần chụp trước, để snapshot không đẩy nhau ra khỏi lịch sử.
+Nếu file trên đĩa đã đổi kể từ khi mở, lưu bị từ chối (`SourceChanged`).
 
 ### 3.3. Build
 

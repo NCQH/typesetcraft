@@ -42,7 +42,7 @@ tài liệu riêng, không dựng trang như TeX (xem UI-PLAN, phase V).
 | Chính tả | Qua `aspell` cục bộ (tuỳ chọn), từ điển người dùng | Không kiểm tra ngữ pháp; ≤ 1 MiB |
 | AI (tắt mặc định) | Giải thích lỗi; sửa ngữ pháp/viết gọn vùng chọn; luôn xem trước request và bấm Send | Xem [AI-PLAN.vi.md](AI-PLAN.vi.md) |
 | Khác | Đếm từ, cài đặt (Editor, Compiler, Appearance, Spelling, AI), sáng/tối, tiếng Anh + tiếng Việt | Chuỗi chưa dịch hiện tiếng Anh |
-| CLI | `typesetcraft-cli build|diagnose|bib … [--json]` dùng chung engine | — |
+| CLI | `typesetcraft-cli build|diagnose|bib … [--json]` dùng chung engine; Ctrl+C dừng build cùng tiến trình TeX (mã 130), `--timeout SECONDS` (mã 124) | — |
 
 ## 4. Chưa có (có thể làm sau)
 
