@@ -854,10 +854,29 @@ impl Session {
     }
 
     pub fn doi_fetch(&self, doi: &str) -> Result<Value> {
-        let entry = doi::fetch(doi).map_err(EngineError::Io)?;
+        self.doi_fetch_job(doi)()
+    }
+
+    /// The Crossref lookup of [`Session::doi_fetch`] as a job for a worker thread, since the
+    /// request can take seconds. The project's citation keys are read now, so the job owns all it
+    /// needs.
+    pub fn doi_fetch_job(&self, doi: &str) -> impl FnOnce() -> Result<Value> + Send + 'static {
+        let doi = doi.to_string();
         let existing: Vec<String> = self.bibliography.citation_keys().into_iter().map(str::to_string).collect();
-        let entry = doi::entry_with_unique_key(entry, &existing);
-        serde_json::to_value(entry).map_err(|error| EngineError::Io(error.to_string()))
+        move || {
+            let entry = doi::fetch(&doi).map_err(EngineError::Io)?;
+            let entry = doi::entry_with_unique_key(entry, &existing);
+            serde_json::to_value(entry).map_err(|error| EngineError::Io(error.to_string()))
+        }
+    }
+
+    /// The Zotero listing of `bib.zotero.list` as a job for a worker thread.
+    pub fn zotero_fetch_job(&self) -> impl FnOnce() -> Result<Value> + Send + 'static {
+        let existing: Vec<String> = self.bibliography.citation_keys().into_iter().map(str::to_string).collect();
+        move || {
+            let items = zotero::fetch(&existing).map_err(EngineError::Io)?;
+            Ok(json!({ "items": items }))
+        }
     }
 
     pub fn add_bib_entry(&mut self, entry: &str, key: &str) -> Result<Value> {
@@ -1182,8 +1201,13 @@ impl Session {
     }
 
     pub fn restore_history(&mut self, id: &str) -> Result<Value> {
-        let history = self.history.as_ref().ok_or_else(|| EngineError::Io("history is unavailable for this project".into()))?;
-        let restored = history.restore(id).map_err(|error| EngineError::Io(error.to_string()))?;
+        let (history, project) = match (self.history.as_ref(), self.project.as_ref()) {
+            (Some(history), Some(project)) => (history, project),
+            _ => return Err(EngineError::Io("history is unavailable for this project".into())),
+        };
+        let unsaved: Vec<(PathBuf, String)> =
+            self.documents.iter().filter(|document| document.dirty).map(|document| (document.path.clone(), document.text.clone())).collect();
+        let restored = history.restore(id, project, &unsaved).map_err(|error| EngineError::Io(error.to_string()))?;
         for (path, text) in &restored {
             if let Some(document) = self.documents.iter_mut().find(|document| document.path == *path) {
                 document.text = text.clone();
@@ -1529,11 +1553,7 @@ impl Session {
                 let path = string_param(params, "path")?;
                 self.import_bib_file(&path)
             }
-            "bib.zotero.list" => {
-                let existing: Vec<String> = self.bibliography.citation_keys().into_iter().map(str::to_string).collect();
-                let items = zotero::fetch(&existing).map_err(EngineError::Io)?;
-                Ok(json!({ "items": items }))
-            }
+            "bib.zotero.list" => self.zotero_fetch_job()(),
             "bib.add_entry" => {
                 let entry = string_param(params, "entry")?;
                 let key = string_param(params, "key")?;
@@ -2800,6 +2820,47 @@ mod tests {
         assert_eq!(session.active_document().unwrap().text, "first one\n");
         assert!(!session.active_document().unwrap().dirty);
         assert_eq!(fs::read_to_string(root.path().join("main.tex")).unwrap(), "first one\n");
+    }
+
+    #[test]
+    fn history_restore_first_keeps_unsaved_edits_as_a_snapshot() {
+        let root = tempfile::tempdir().unwrap();
+        let storage = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("main.tex"), "one\n").unwrap();
+        let mut session = Session::with_recovery(storage.path().to_path_buf());
+        session.open_project(root.path()).unwrap();
+        session.execute("file.insert", &json!({ "text": "saved " })).unwrap();
+        session.save_active().unwrap();
+        let saved = session.execute("history.list", &json!({})).unwrap()["entries"][0]["id"].as_str().unwrap().to_string();
+        session.execute("file.insert", &json!({ "text": "unsaved " })).unwrap();
+        assert!(session.active_document().unwrap().dirty);
+        session.execute("history.restore", &json!({ "id": saved })).unwrap();
+        assert_eq!(session.active_document().unwrap().text, "saved one\n");
+        // The edit that was only in the editor is now the newest snapshot, so it can be restored.
+        let newest = session.execute("history.list", &json!({})).unwrap()["entries"][0]["id"].as_str().unwrap().to_string();
+        assert_ne!(newest, saved);
+        let files = session.execute("history.files", &json!({ "id": newest })).unwrap();
+        assert_eq!(files["files"][0]["text"], "unsaved saved one\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn history_restore_does_not_write_through_a_symlinked_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let storage = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        fs::create_dir(root.path().join("sections")).unwrap();
+        fs::write(root.path().join("main.tex"), "\\input{sections/a}\n").unwrap();
+        fs::write(root.path().join("sections/a.tex"), "a\n").unwrap();
+        let mut session = Session::with_recovery(storage.path().to_path_buf());
+        session.open_project(root.path()).unwrap();
+        let id = session.execute("history.capture", &json!({})).unwrap()["entry"]["id"].as_str().unwrap().to_string();
+        // The folder is swapped for a symlink to somewhere outside the project.
+        fs::remove_dir_all(root.path().join("sections")).unwrap();
+        std::os::unix::fs::symlink(outside.path(), root.path().join("sections")).unwrap();
+        let error = session.execute("history.restore", &json!({ "id": id })).unwrap_err();
+        assert!(error.to_string().contains("symlink"), "{error}");
+        assert!(!outside.path().join("a.tex").exists());
     }
 
     #[test]

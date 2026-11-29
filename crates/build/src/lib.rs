@@ -82,13 +82,17 @@ impl Toolchain {
         }
     }
 
-    /// Pick the requested engine. Only a missing latexmk (or no request) falls back to another TeX
-    /// engine; a requested pdfLaTeX/XeLaTeX/LuaLaTeX is never swapped for a different one, since a
-    /// `fontspec` document cannot build with pdfLaTeX and latexmk would call the missing program.
+    /// Pick the program that runs the requested engine. Only a missing latexmk (or no request)
+    /// falls back to another TeX engine; a requested pdfLaTeX/XeLaTeX/LuaLaTeX is never swapped for
+    /// a different one, since a `fontspec` document cannot build with pdfLaTeX and latexmk would
+    /// call the missing program. When both latexmk and the requested engine are installed, latexmk
+    /// drives that engine (`-pdf`, `-xelatex`, `-lualatex`) so cross-references, the table of
+    /// contents and the bibliography get every pass they need.
     pub fn choose(&self, requested: Option<Engine>) -> Option<Engine> {
         if let Some(engine) = requested {
             if self.tool(engine).is_some() {
-                return Some(engine);
+                let drivable = matches!(engine, Engine::PdfLatex | Engine::XeLatex | Engine::LuaLatex);
+                return Some(if drivable && self.latexmk.is_some() { Engine::Latexmk } else { engine });
             }
             if engine != Engine::Latexmk {
                 return None;
@@ -200,6 +204,9 @@ pub struct BuildPlan {
     main: PathBuf,
     tex_source_dirs: Vec<PathBuf>,
     staging_arg: usize,
+    /// Bibliography programs for a direct engine run; latexmk calls its own.
+    bibtex: Option<PathBuf>,
+    biber: Option<PathBuf>,
 }
 
 impl BuildPlan {
@@ -351,7 +358,21 @@ fn build_plan(
     tex_source_dirs.sort_unstable();
     tex_source_dirs.dedup();
 
-    Ok(BuildPlan { engine, program: tool.path.clone(), args, cwd, pdf_path, log_path, synctex_path, display, main, tex_source_dirs, staging_arg })
+    Ok(BuildPlan {
+        engine,
+        program: tool.path.clone(),
+        args,
+        cwd,
+        pdf_path,
+        log_path,
+        synctex_path,
+        display,
+        main,
+        tex_source_dirs,
+        staging_arg,
+        bibtex: toolchain.bibtex.as_ref().map(|tool| tool.path.clone()),
+        biber: toolchain.biber.as_ref().map(|tool| tool.path.clone()),
+    })
 }
 
 // ponytail: reject all symlink components rather than resolving aliases. These are point-in-time
@@ -441,23 +462,50 @@ pub fn run(plan: &BuildPlan, cancel: Arc<AtomicBool>) -> Result<BuildOutcome, Bu
         arg
     };
 
-    let mut command = Command::new(&plan.program);
-    command.args(args).current_dir(&plan.cwd);
-    if typst {
-        command.env("NO_COLOR", "1");
-    } else {
-        command
-            .env("openout_any", "p")
-            .env("TEXMFOUTPUT", stage.path())
-            .env("max_print_line", "1000")
-            .env("error_line", "254")
-            .env("half_error_line", "238");
+    let engine_pass = || {
+        let mut command = Command::new(&plan.program);
+        command.args(&args).current_dir(&plan.cwd);
+        if typst {
+            command.env("NO_COLOR", "1");
+        } else {
+            command
+                .env("openout_any", "p")
+                .env("TEXMFOUTPUT", stage.path())
+                .env("max_print_line", "1000")
+                .env("error_line", "254")
+                .env("half_error_line", "238");
+        }
+        run_captured(&mut command, &plan.program, &cancel)
+    };
+    let (mut exit_code, mut stdout, mut stderr) = engine_pass()?;
+    if matches!(plan.engine, Engine::PdfLatex | Engine::XeLatex | Engine::LuaLatex) {
+        // Without latexmk, repeat what it would do: the bibliography after the first pass, then
+        // passes until the auxiliary files stop changing and the log asks for no rerun.
+        let stem = log_file.file_stem().unwrap_or_default().to_os_string();
+        let mut previous: Option<Vec<(PathBuf, String)>> = None;
+        let mut bibliography_ran = false;
+        for _ in 1..MAX_TEX_PASSES {
+            if exit_code != Some(0) || cancel.load(Ordering::Relaxed) {
+                break;
+            }
+            let current = auxiliary_files(stage.path());
+            let log = read_artifact(stage.path(), &log_file)?.unwrap_or_default();
+            let mut again = log_asks_rerun(&log)
+                || match &previous {
+                    None => !trivial_auxiliary(&current),
+                    Some(previous) => *previous != current,
+                };
+            if !bibliography_ran {
+                bibliography_ran = true;
+                again |= run_bibliography(plan, stage.path(), &stem, &cancel)?;
+            }
+            if !again || cancel.load(Ordering::Relaxed) {
+                break;
+            }
+            previous = Some(current);
+            (exit_code, stdout, stderr) = engine_pass()?;
+        }
     }
-    let (mut child, mut stdout_file, mut stderr_file) =
-        spawn_captured(&mut command).map_err(|source| BuildError::Spawn { program: plan.program.display().to_string(), source })?;
-    let exit_code = wait_for(&mut child, || cancel.load(Ordering::Relaxed))?.and_then(|status| status.code());
-    let stdout = captured_text(&mut stdout_file)?;
-    let stderr = captured_text(&mut stderr_file)?;
 
     let log = if typst { Some(stderr.clone()) } else { read_artifact(stage.path(), &log_file)? };
     let bibliography_log = if typst { None } else { read_artifact(stage.path(), &blg)? };
@@ -569,6 +617,100 @@ fn publish_text(root: &Path, dest: &Path, text: &str) -> Result<(), BuildError> 
         Ok(())
     };
     write().map_err(|source| BuildError::Publish { path: dest.to_path_buf(), source })
+}
+
+/// Most engine runs a direct pdfLaTeX/XeLaTeX/LuaLaTeX build makes (latexmk's own default is 5).
+const MAX_TEX_PASSES: usize = 5;
+/// Files a TeX pass writes and the next pass reads back.
+const AUXILIARY_EXTENSIONS: [&str; 9] = ["aux", "toc", "lof", "lot", "loa", "lol", "out", "nav", "snm"];
+
+/// Runs `command` to completion (or cancellation) and returns its exit code and output.
+fn run_captured(command: &mut Command, program: &Path, cancel: &AtomicBool) -> Result<(Option<i32>, String, String), BuildError> {
+    let (mut child, mut stdout_file, mut stderr_file) =
+        spawn_captured(command).map_err(|source| BuildError::Spawn { program: program.display().to_string(), source })?;
+    let exit_code = wait_for(&mut child, || cancel.load(Ordering::Relaxed))?.and_then(|status| status.code());
+    Ok((exit_code, captured_text(&mut stdout_file)?, captured_text(&mut stderr_file)?))
+}
+
+/// The auxiliary files in the staging directory (including `\include` subdirectories), sorted by
+/// path. Symlinks are skipped.
+fn auxiliary_files(stage: &Path) -> Vec<(PathBuf, String)> {
+    fn walk(dir: &Path, depth: usize, found: &mut Vec<(PathBuf, String)>) {
+        let Ok(entries) = fs::read_dir(dir) else { return };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(meta) = path.symlink_metadata() else { continue };
+            if meta.is_dir() && depth < 8 {
+                walk(&path, depth + 1, found);
+            } else if meta.is_file()
+                && path.extension().and_then(|extension| extension.to_str()).is_some_and(|extension| AUXILIARY_EXTENSIONS.contains(&extension))
+                && let Ok(bytes) = fs::read(&path)
+            {
+                found.push((path, String::from_utf8_lossy(&bytes).into_owned()));
+            }
+        }
+    }
+    let mut found = Vec::new();
+    walk(stage, 0, &mut found);
+    found.sort();
+    found
+}
+
+/// Whether a first pass wrote nothing a second pass would use: only `.aux` files holding the
+/// lines every document writes, and empty lists.
+fn trivial_auxiliary(files: &[(PathBuf, String)]) -> bool {
+    files.iter().all(|(path, text)| {
+        let aux = path.extension().is_some_and(|extension| extension == "aux");
+        text.lines().map(str::trim).all(|line| {
+            line.is_empty()
+                || (aux
+                    && (line == "\\relax"
+                        || line.starts_with("\\gdef \\@abspage@last{")
+                        || line.starts_with("\\providecommand")
+                        || line.starts_with("\\babel@aux{")))
+        })
+    })
+}
+
+fn log_asks_rerun(log: &str) -> bool {
+    let log = log.to_lowercase();
+    ["rerun to get", "label(s) may have changed", "please rerun", "rerun latex"].iter().any(|phrase| log.contains(phrase))
+}
+
+/// Runs biber (for a `.bcf`) or BibTeX (for `\bibdata` in the main `.aux`) in the staging
+/// directory, finding the project's `.bib` and `.bst` files from its root. Returns whether one ran;
+/// its problems are read from the `.blg` like latexmk's.
+fn run_bibliography(plan: &BuildPlan, stage: &Path, stem: &std::ffi::OsStr, cancel: &AtomicBool) -> Result<bool, BuildError> {
+    let with_extension = |extension: &str| {
+        let mut name = stem.to_os_string();
+        name.push(extension);
+        stage.join(name)
+    };
+    // A job name starting with `-` would read as an option.
+    let mut job = OsString::from(if stem.to_string_lossy().starts_with('-') { "./" } else { "" });
+    job.push(stem);
+    let mut command = if let Some(biber) = &plan.biber
+        && artifact_metadata(stage, &with_extension(".bcf"))?.is_some()
+    {
+        let mut command = Command::new(biber);
+        command.arg("--input-directory").arg(stage).arg("--output-directory").arg(stage).arg(&job).current_dir(&plan.cwd);
+        command
+    } else if let Some(bibtex) = &plan.bibtex
+        && read_artifact(stage, &with_extension(".aux"))?.is_some_and(|aux| aux.contains("\\bibdata{"))
+    {
+        let mut command = Command::new(bibtex);
+        command.arg(&job).current_dir(stage).env("openout_any", "p").env("TEXMFOUTPUT", stage);
+        // A trailing empty entry keeps kpathsea's default search path after the project root.
+        if let Ok(path) = std::env::join_paths([plan.cwd.as_os_str(), std::ffi::OsStr::new("")]) {
+            command.env("BIBINPUTS", &path).env("BSTINPUTS", &path);
+        }
+        command
+    } else {
+        return Ok(false);
+    };
+    let program = PathBuf::from(command.get_program());
+    run_captured(&mut command, &program, cancel)?;
+    Ok(true)
 }
 
 fn spawn_captured(command: &mut Command) -> io::Result<(Child, File, File)> {
@@ -759,7 +901,142 @@ mod tests {
         let toolchain = Toolchain { pdflatex: Some(Tool { path: PathBuf::from("pdflatex"), version: "test".into() }), ..toolchain() };
         assert!(matches!(plan(&project, &toolchain, Some(Engine::XeLatex)), Err(BuildError::MissingEngine("XeLaTeX"))));
         assert!(matches!(plan(&project, &toolchain, Some(Engine::LuaLatex)), Err(BuildError::MissingEngine("LuaLaTeX"))));
-        assert_eq!(plan(&project, &toolchain, Some(Engine::PdfLatex)).unwrap().engine, Engine::PdfLatex);
+        let direct = Toolchain { latexmk: None, ..toolchain.clone() };
+        assert_eq!(plan(&project, &direct, Some(Engine::PdfLatex)).unwrap().engine, Engine::PdfLatex);
+    }
+
+    #[test]
+    fn latexmk_drives_a_requested_engine_when_both_are_installed() {
+        let (_dir, project) = project();
+        let tool = |name: &str| Some(Tool { path: PathBuf::from(name), version: "test".into() });
+        let toolchain = Toolchain { pdflatex: tool("pdflatex"), xelatex: tool("xelatex"), lualatex: tool("lualatex"), ..toolchain() };
+        for (engine, flag) in [(Engine::PdfLatex, "-pdf"), (Engine::XeLatex, "-xelatex"), (Engine::LuaLatex, "-lualatex")] {
+            let plan = plan(&project, &toolchain, Some(engine)).unwrap();
+            assert_eq!(plan.engine, Engine::Latexmk, "{engine:?}");
+            assert!(plan.args.iter().any(|arg| arg == flag), "{engine:?}: {:?}", plan.args);
+        }
+    }
+
+    /// A stand-in for pdfLaTeX: counts its runs in the project root, writes a label to the `.aux`
+    /// (plus a `\bibcite` once a `.bbl` exists) and asks for a rerun on the first pass.
+    #[cfg(unix)]
+    fn fake_engine(dir: &Path, bibdata: bool) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let script = dir.join("fake-pdflatex");
+        let bib = if bibdata { "printf '\\\\bibdata{refs}\\n' >> \"$out/main.aux\"" } else { "" };
+        fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\nfor a; do case $a in -output-directory=*) out=${{a#-output-directory=}};; esac; done\n\
+                 n=$(cat runs 2>/dev/null || echo 0); n=$((n+1)); echo $n > runs\n\
+                 printf '\\\\relax\\n\\\\newlabel{{x}}{{{{1}}}}\\n' > \"$out/main.aux\"\n{bib}\n\
+                 [ -f \"$out/main.bbl\" ] && printf '\\\\bibcite{{k}}{{1}}\\n' >> \"$out/main.aux\"\n\
+                 if [ $n -eq 1 ]; then echo 'LaTeX Warning: Label(s) may have changed. Rerun to get cross-references right.' > \"$out/main.log\"; else echo ok > \"$out/main.log\"; fi\n\
+                 printf '%%PDF-1.4' > \"$out/main.pdf\"\n"
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        script
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_direct_engine_reruns_until_references_settle() {
+        let (dir, project) = project();
+        let tools = tempfile::tempdir().unwrap();
+        let direct = Toolchain { pdflatex: Some(Tool { path: fake_engine(tools.path(), false), version: "test".into() }), ..Default::default() };
+        let plan = plan(&project, &direct, None).unwrap();
+        assert_eq!(plan.engine, Engine::PdfLatex);
+        let outcome = run(&plan, Arc::new(AtomicBool::new(false))).unwrap();
+        assert!(outcome.success && outcome.pdf_ready);
+        // Pass 1 asks for a rerun; pass 2 writes the same .aux, so the build stops there.
+        assert_eq!(fs::read_to_string(dir.path().join("runs")).unwrap().trim(), "2");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_direct_engine_runs_bibtex_and_then_settles() {
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, project) = project();
+        let tools = tempfile::tempdir().unwrap();
+        let bibtex = tools.path().join("fake-bibtex");
+        // BibTeX runs in the staging directory, beside the .aux it reads.
+        fs::write(&bibtex, "#!/bin/sh\n[ -f \"$1.aux\" ] && touch \"$1.bbl\"\n").unwrap();
+        fs::set_permissions(&bibtex, fs::Permissions::from_mode(0o755)).unwrap();
+        let direct = Toolchain {
+            pdflatex: Some(Tool { path: fake_engine(tools.path(), true), version: "test".into() }),
+            bibtex: Some(Tool { path: bibtex, version: "test".into() }),
+            ..Default::default()
+        };
+        let plan = plan(&project, &direct, None).unwrap();
+        let outcome = run(&plan, Arc::new(AtomicBool::new(false))).unwrap();
+        assert!(outcome.success && outcome.pdf_ready);
+        // Pass 1, BibTeX, pass 2 (adds \bibcite), pass 3 (unchanged).
+        assert_eq!(fs::read_to_string(dir.path().join("runs")).unwrap().trim(), "3");
+    }
+
+    /// Runs the real pdfLaTeX and BibTeX when installed (latexmk is left out on purpose); skipped
+    /// otherwise.
+    #[test]
+    fn real_pdflatex_without_latexmk_resolves_references_and_citations() {
+        let detected = Toolchain::detect();
+        if detected.pdflatex.is_none() || detected.bibtex.is_none() {
+            return;
+        }
+        let direct = Toolchain { latexmk: None, ..detected };
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join("sections")).unwrap();
+        fs::write(
+            dir.path().join("main.tex"),
+            "\\documentclass{article}\n\\begin{document}\n\\tableofcontents\n\\section{One}\\label{s:one}\nSee \\ref{s:two} and \\cite{k}.\n\\include{sections/two}\n\\bibliographystyle{plain}\n\\bibliography{refs}\n\\end{document}\n",
+        )
+        .unwrap();
+        fs::write(dir.path().join("sections/two.tex"), "\\section{Two}\\label{s:two}\nBack to \\ref{s:one}.\n").unwrap();
+        fs::write(dir.path().join("refs.bib"), "@book{k, title={A Book}, author={Ann Author}, year={2026}, publisher={P}}\n").unwrap();
+        let project = Project::open(dir.path()).unwrap();
+        let plan = plan(&project, &direct, Some(Engine::PdfLatex)).unwrap();
+        let outcome = run(&plan, Arc::new(AtomicBool::new(false))).unwrap();
+        assert!(outcome.success && outcome.pdf_ready, "{}", outcome.stdout);
+        let log = outcome.log.unwrap_or_default();
+        assert!(!log.contains("undefined"), "{log}");
+        assert!(!log_asks_rerun(&log), "{log}");
+    }
+
+    /// Runs the real pdfLaTeX and biber (biblatex) when installed, without latexmk; skipped
+    /// otherwise.
+    #[test]
+    fn real_pdflatex_without_latexmk_runs_biber() {
+        let detected = Toolchain::detect();
+        if detected.pdflatex.is_none() || detected.biber.is_none() {
+            return;
+        }
+        let direct = Toolchain { latexmk: None, ..detected };
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("main.tex"),
+            "\\documentclass{article}\n\\usepackage[backend=biber]{biblatex}\n\\addbibresource{refs.bib}\n\\begin{document}\nSee \\cite{k}.\n\\printbibliography\n\\end{document}\n",
+        )
+        .unwrap();
+        fs::write(dir.path().join("refs.bib"), "@book{k, title={A Book}, author={Ann Author}, year={2026}, publisher={P}}\n").unwrap();
+        let project = Project::open(dir.path()).unwrap();
+        let plan = plan(&project, &direct, Some(Engine::PdfLatex)).unwrap();
+        let outcome = run(&plan, Arc::new(AtomicBool::new(false))).unwrap();
+        assert!(outcome.success && outcome.pdf_ready, "{}", outcome.stdout);
+        let log = outcome.log.unwrap_or_default();
+        assert!(!log.contains("undefined"), "{log}");
+        assert!(!log.to_lowercase().contains("rerun"), "{log}");
+        assert!(outcome.bibliography_log.is_some_and(|blg| blg.contains("biber")));
+    }
+
+    #[test]
+    fn first_pass_aux_with_only_boilerplate_needs_no_rerun() {
+        let aux = |text: &str| vec![(PathBuf::from("main.aux"), text.to_string())];
+        assert!(trivial_auxiliary(&aux("\\relax \n\\gdef \\@abspage@last{1}\n")));
+        assert!(!trivial_auxiliary(&aux("\\relax\n\\newlabel{x}{{1}{1}}\n")));
+        assert!(!trivial_auxiliary(&[(PathBuf::from("main.toc"), "\\contentsline {section}{1}\n".into())]));
+        assert!(log_asks_rerun("LaTeX Warning: Label(s) may have changed. Rerun to get cross-references right."));
+        assert!(!log_asks_rerun("Output written on main.pdf"));
     }
 
     #[test]

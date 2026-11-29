@@ -60,13 +60,25 @@ impl History {
     }
 
     pub fn capture(&self, project: &Project) -> std::io::Result<Option<Entry>> {
+        self.capture_with(project, &[])
+    }
+
+    /// [`History::capture`], taking the text of the files in `unsaved` from the editor instead of
+    /// the disk.
+    fn capture_with(&self, project: &Project, unsaved: &[(PathBuf, String)]) -> std::io::Result<Option<Entry>> {
         let mut files = Vec::new();
         let mut bytes = 0_u64;
         for file in project.files() {
             if !source(file.kind) {
                 continue;
             }
-            let Ok(text) = project.read_text(&file.path) else { continue };
+            let text = match unsaved.iter().find(|(path, _)| *path == file.path) {
+                Some((_, text)) => text.clone(),
+                None => {
+                    let Ok(text) = project.read_text(&file.path) else { continue };
+                    text
+                }
+            };
             bytes = bytes.saturating_add(text.len() as u64);
             if bytes > MAX_BYTES {
                 break;
@@ -171,13 +183,21 @@ impl History {
         Ok(entries)
     }
 
-    pub fn restore(&self, id: &str) -> std::io::Result<Vec<(PathBuf, String)>> {
+    /// Writes snapshot `id` back into the project. The current state, with the editor's `unsaved`
+    /// text in place of those files, is captured first so the restore can itself be undone; if
+    /// that capture fails, or any target would leave the project through a symlink or replace
+    /// something other than a regular file, nothing is written.
+    pub fn restore(&self, id: &str, project: &Project, unsaved: &[(PathBuf, String)]) -> std::io::Result<Vec<(PathBuf, String)>> {
         let snapshot = self.checked(id)?;
-        let mut restored = Vec::new();
-        for file in snapshot.files {
+        for file in &snapshot.files {
             if !valid_relative(&file.path) {
                 return Err(std::io::Error::other("history entry has an invalid path"));
             }
+            check_target(&self.root, &file.path)?;
+        }
+        self.capture_with(project, unsaved)?;
+        let mut restored = Vec::new();
+        for file in snapshot.files {
             let path = self.root.join(&file.path);
             if let Some(parent) = path.parent() {
                 fs::create_dir_all(parent)?;
@@ -206,6 +226,29 @@ impl History {
 
 fn source(kind: FileKind) -> bool {
     matches!(kind, FileKind::Tex | FileKind::Typst | FileKind::Bib | FileKind::Class | FileKind::Style)
+}
+
+/// Every existing directory on the way to `relative` must be a real directory (not a symlink),
+/// and the file itself, if it exists, a regular file.
+fn check_target(root: &Path, relative: &Path) -> std::io::Result<()> {
+    let mut path = root.to_path_buf();
+    let mut components = relative.components().peekable();
+    while let Some(component) = components.next() {
+        path.push(component);
+        let last = components.peek().is_none();
+        match fs::symlink_metadata(&path) {
+            Ok(meta) if (last && meta.is_file()) || (!last && meta.is_dir()) => {}
+            Ok(_) => {
+                return Err(std::io::Error::other(format!(
+                    "{} is a symlink or not a regular file; the snapshot was not restored",
+                    relative.display()
+                )));
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
 }
 
 fn valid_relative(path: &Path) -> bool {

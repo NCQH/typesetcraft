@@ -2,6 +2,30 @@
 
 use super::*;
 
+/// A DOI or Zotero request on a worker thread, so a slow network never freezes the window.
+pub(crate) struct BibFetch {
+    rx: std::sync::mpsc::Receiver<Result<serde_json::Value, String>>,
+}
+
+impl BibFetch {
+    pub(crate) fn spawn(job: impl FnOnce() -> typesetcraft_engine::Result<serde_json::Value> + Send + 'static) -> Self {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(job().map_err(|error| error.to_string()));
+        });
+        Self { rx }
+    }
+
+    /// The result once the worker is done; `None` while it is still running.
+    fn finished(&self) -> Option<Result<serde_json::Value, String>> {
+        match self.rx.try_recv() {
+            Ok(result) => Some(result),
+            Err(std::sync::mpsc::TryRecvError::Empty) => None,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => Some(Err(i18n::t("The request stopped unexpectedly").to_string())),
+        }
+    }
+}
+
 impl TypesetCraftApp {
     pub(crate) fn refresh_bibliography(&mut self) {
         match self.session.execute("bib.refresh", &serde_json::json!({})) {
@@ -201,8 +225,19 @@ impl TypesetCraftApp {
         }
     }
 
+    /// Starts the Crossref request on a worker thread; [`Self::poll_bib_fetch`] shows the result.
     pub(crate) fn fetch_doi(&mut self) {
-        match self.session.execute("bib.doi.fetch", &serde_json::json!({ "doi": self.doi_input })) {
+        if self.doi_fetch.is_some() {
+            return;
+        }
+        self.doi_preview = None;
+        self.doi_error = None;
+        self.doi_fetch = Some(BibFetch::spawn(self.session.doi_fetch_job(&self.doi_input)));
+        self.sync_bib_fetch_dialogs();
+    }
+
+    fn finish_doi(&mut self, result: Result<serde_json::Value, String>) {
+        match result {
             Ok(value) => match serde_json::from_value::<DoiPreview>(value) {
                 Ok(preview) => {
                     self.doi_url = Some(preview.url.clone());
@@ -211,7 +246,7 @@ impl TypesetCraftApp {
                 }
                 Err(error) => self.doi_error = Some(format!("could not read the Crossref result: {error}")),
             },
-            Err(error) => self.doi_error = Some(error.to_string()),
+            Err(error) => self.doi_error = Some(error),
         }
     }
 
@@ -278,16 +313,70 @@ impl TypesetCraftApp {
         });
     }
 
+    /// Starts the Zotero request on a worker thread; [`Self::poll_bib_fetch`] shows the result.
     pub(crate) fn fetch_zotero(&mut self) {
-        match self.session.execute("bib.zotero.list", &serde_json::json!({})) {
+        if self.zotero_fetch.is_some() {
+            return;
+        }
+        self.zotero_error = None;
+        self.zotero_fetch = Some(BibFetch::spawn(self.session.zotero_fetch_job()));
+        self.sync_bib_fetch_dialogs();
+    }
+
+    fn finish_zotero(&mut self, result: Result<serde_json::Value, String>) {
+        match result {
             Ok(value) => {
                 self.zotero_items = serde_json::from_value(value["items"].clone()).unwrap_or_default();
                 self.zotero_error = None;
             }
             Err(error) => {
                 self.zotero_items.clear();
-                self.zotero_error = Some(error.to_string());
+                self.zotero_error = Some(error);
             }
+        }
+    }
+
+    /// Applies finished DOI and Zotero requests and refreshes their dialogs if they are open.
+    pub(crate) fn poll_bib_fetch(&mut self, ctx: &egui::Context) {
+        let mut changed = false;
+        if let Some(result) = self.doi_fetch.as_ref().and_then(BibFetch::finished) {
+            self.doi_fetch = None;
+            self.finish_doi(result);
+            changed = true;
+        }
+        if let Some(result) = self.zotero_fetch.as_ref().and_then(BibFetch::finished) {
+            self.zotero_fetch = None;
+            self.finish_zotero(result);
+            changed = true;
+        }
+        if changed {
+            self.sync_bib_fetch_dialogs();
+            ctx.request_repaint();
+        }
+        if self.doi_fetch.is_some() || self.zotero_fetch.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
+    }
+
+    /// Copies the request state into the open DOI and Zotero dialogs (found by key, so another
+    /// dialog over them does not hide them), leaving the typed DOI alone.
+    fn sync_bib_fetch_dialogs(&mut self) {
+        let doi_busy = self.doi_fetch.is_some();
+        if let Some(dialogs::AppDialog::Doi { url, error, preview, busy, .. }) =
+            self.dialogs.get_mut_by_id::<dialogs::AppDialog>(craft_ui::dialog::dialog_id(dialogs::DOI))
+        {
+            url.clone_from(&self.doi_url);
+            error.clone_from(&self.doi_error);
+            preview.clone_from(&self.doi_preview);
+            *busy = doi_busy;
+        }
+        let zotero_busy = self.zotero_fetch.is_some();
+        if let Some(dialogs::AppDialog::Zotero { items, error, busy, .. }) =
+            self.dialogs.get_mut_by_id::<dialogs::AppDialog>(craft_ui::dialog::dialog_id(dialogs::ZOTERO))
+        {
+            items.clone_from(&self.zotero_items);
+            error.clone_from(&self.zotero_error);
+            *busy = zotero_busy;
         }
     }
 
@@ -313,11 +402,14 @@ impl TypesetCraftApp {
         self.dialogs.open(dialogs::AppDialog::Zotero {
             items: self.zotero_items.clone(),
             error: self.zotero_error.clone(),
+            busy: self.zotero_fetch.is_some(),
             focus: self.zotero_focus,
         });
     }
 
-    pub(crate) fn show_doi_window(&mut self, _ctx: &egui::Context) {
+    pub(crate) fn show_doi_window(&mut self, ctx: &egui::Context) {
+        // Polled here, every frame, whether or not a dialog is open (as the AI flows are).
+        self.poll_bib_fetch(ctx);
         if !self.doi_open || self.host_has_dialog(dialogs::DOI) {
             return;
         }
@@ -326,6 +418,7 @@ impl TypesetCraftApp {
             url: self.doi_url.clone(),
             error: self.doi_error.clone(),
             preview: self.doi_preview.clone(),
+            busy: self.doi_fetch.is_some(),
             focus: self.doi_focus,
         });
     }

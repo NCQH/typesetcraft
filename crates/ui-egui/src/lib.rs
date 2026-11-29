@@ -648,6 +648,10 @@ pub struct TypesetCraftApp {
     zotero_focus: bool,
     zotero_items: Vec<DoiPreview>,
     zotero_error: Option<String>,
+    /// The Crossref request running on a worker thread, if any.
+    doi_fetch: Option<bibliography::BibFetch>,
+    /// The Zotero request running on a worker thread, if any.
+    zotero_fetch: Option<bibliography::BibFetch>,
     bib_import_open: bool,
     bib_import_focus: bool,
     bib_import_items: Vec<DoiPreview>,
@@ -804,6 +808,8 @@ impl TypesetCraftApp {
             zotero_focus: false,
             zotero_items: Vec::new(),
             zotero_error: None,
+            doi_fetch: None,
+            zotero_fetch: None,
             bib_import_open: false,
             bib_import_focus: false,
             bib_import_items: Vec::new(),
