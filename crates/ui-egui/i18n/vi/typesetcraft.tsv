@@ -1,0 +1,501 @@
+@id	language.name	Tiếng Việt
+	New from template	Mẫu mới
+	Insert symbol	Chèn ký hiệu
+	Cancel	Huỷ
+	Create	Tạo
+	Rename	Đổi tên
+	Delete	Xoá
+	Save	Lưu
+	Close	Đóng
+	Untitled	Chưa đặt tên
+	Add	Thêm
+	Restore	Khôi phục
+	Snapshot now	Tạo bản chụp
+	Project history	Lịch sử dự án
+	Import bibliography	Nhập thư mục
+	Import from Zotero	Nhập từ Zotero
+	Import DOI	Nhập DOI
+	Edit bibliography entry	Sửa mục thư mục
+	AI settings	Cài đặt AI
+	Rewrite selection	Viết lại đoạn chọn
+	Problem explanation	Giải thích lỗi
+	Spelling	Chính tả
+	Keyboard shortcuts	Phím tắt
+	About TypesetCraft	Giới thiệu TypesetCraft
+	Unsaved changes	Thay đổi chưa lưu
+	Restore history snapshot?	Khôi phục bản chụp lịch sử?
+	Restore unsaved changes?	Khôi phục thay đổi chưa lưu?
+	Compile project	Biên dịch dự án
+	Trust this project?	Tin cậy dự án này?
+	Insert citation	Chèn trích dẫn
+	New file	Tệp mới
+	Rename file	Đổi tên tệp
+	Delete file	Xoá tệp
+	Path	Đường dẫn
+	Title	Tiêu đề
+	Author	Tác giả
+	Year	Năm
+	Venue	Nơi công bố
+	Provider	Nhà cung cấp
+	Model	Mô hình
+	Base URL	URL gốc
+	Language	Ngôn ngữ
+	Default	Mặc định
+	Default ({language})	Mặc định ({language})
+	Recheck	Kiểm tra lại
+	Ignore	Bỏ qua
+	Ignore all	Bỏ qua tất cả
+	Add to dictionary	Thêm vào từ điển
+	Apply suggestion	Áp dụng gợi ý
+	Ask AI…	Hỏi AI…
+	Send request	Gửi yêu cầu
+	Cancel AI request	Huỷ yêu cầu AI
+	Cancel AI rewrite	Huỷ viết lại AI
+	Apply rewrite	Áp dụng viết lại
+	Back	Quay lại
+	Connect	Kết nối
+	Fetch metadata	Lấy metadata
+	Add to bibliography	Thêm vào thư mục
+	No snapshots yet. A snapshot is taken when a file is saved.	Chưa có bản chụp. Bản chụp được tạo khi lưu tệp.
+	No possible spelling issues.	Không có lỗi chính tả.
+	Save all	Lưu tất cả
+	Discard	Bỏ thay đổi
+	Continue	Tiếp tục
+	Later	Để sau
+	OK	Đồng ý
+	File	Tệp
+	Edit	Sửa
+	Compile	Biên dịch
+	Insert	Chèn
+	View	Xem
+	Go	Đi tới
+	Help	Trợ giúp
+	Layout	Bố cục
+	Export PDF	Xuất PDF
+	History	Lịch sử
+	Dashboard	Bảng điều khiển
+	Quit	Thoát
+	New project	Dự án mới
+	Project	Dự án
+	Outline	Dàn ý
+	Problems	Lỗi
+	Compile log	Log biên dịch
+	Bibliography	Thư mục
+	Project Search	Tìm trong dự án
+	Preview	Xem trước
+	Find	Tìm
+	Fit width	Vừa chiều rộng
+	Ready	Sẵn sàng
+	A local-first LaTeX authoring environment for researchers, students and engineers.	Môi trường soạn thảo LaTeX chạy trên máy, dành cho nhà nghiên cứu, sinh viên và kỹ sư.
+	A local-first authoring environment for LaTeX and Typst.	Môi trường soạn thảo LaTeX và Typst chạy trên máy.
+	AI settings…	Cài đặt AI…
+	AI explanation (optional)	Giải thích bằng AI (tuỳ chọn)
+	AI explanation (unverified)	Giải thích bằng AI (chưa kiểm chứng)
+	Add tag…	Thêm thẻ…
+	After (unverified)	Sau (chưa kiểm chứng)
+	Archive	Lưu trữ
+	Archive selected	Lưu trữ mục đã chọn
+	Autosave	Tự động lưu
+	Before	Trước
+	Compiling uses your installed TeX or Typst tools and needs your approval.	Biên dịch dùng TeX hoặc Typst đã cài trên máy và cần bạn cho phép.
+	Stop compiling	Dừng biên dịch
+	Cancel search	Huỷ tìm kiếm
+	Check spelling…	Kiểm tra chính tả…
+	Checked with the local aspell command. Suggestions are never applied automatically.	Kiểm tra bằng lệnh aspell trên máy. Gợi ý không bao giờ được tự động áp dụng.
+	Citation…	Trích dẫn…
+	Cite	Trích dẫn
+	Clear selection	Bỏ chọn
+	Close find	Đóng tìm kiếm
+	Command suggestions	Gợi ý lệnh
+	Compilation uses the TeX distribution installed on this machine. Nothing from TeX Live, MiKTeX or MacTeX is bundled.	Biên dịch dùng bản phân phối TeX đã cài trên máy. Không đóng gói kèm thành phần nào của TeX Live, MiKTeX hay MacTeX.
+	Compiler: Typst	Trình biên dịch: Typst
+	Copy text	Sao chép chữ
+	Create a project, import a folder, or open the sample.	Tạo dự án, nhập một thư mục hoặc mở dự án mẫu.
+	Crossref is contacted only after Fetch metadata. No project file is sent.	Chỉ liên hệ Crossref sau khi bấm Lấy metadata. Không gửi tệp nào của dự án.
+	Equation	Phương trình
+	Export PDF…	Xuất PDF…
+	Figure	Hình
+	File outline	Dàn ý tệp
+	File tree	Cây tệp
+	Find and replace…	Tìm và thay thế…
+	Find in PDF…	Tìm trong PDF…
+	Find in project	Tìm trong dự án
+	Find in project…	Tìm trong dự án…
+	Find…	Tìm…
+	Fix grammar	Sửa ngữ pháp
+	Go to definition	Đi tới định nghĩa
+	History…	Lịch sử…
+	Import bibliography file…	Nhập tệp thư mục…
+	Import DOI…	Nhập DOI…
+	Import from Zotero…	Nhập từ Zotero…
+	Imported entries are added one at a time. Review the generated BibTeX before adding.	Mỗi lần chỉ thêm một mục. Hãy xem lại BibTeX được tạo trước khi thêm.
+	Jump PDF to cursor	Nhảy PDF tới con trỏ
+	LaTeX Engine	Engine LaTeX
+	License: MIT OR Apache-2.0 (application code).	Giấy phép: MIT OR Apache-2.0 (mã nguồn ứng dụng).
+	Locate…	Tìm vị trí…
+	Make concise	Viết gọn lại
+	Missing	Không tìm thấy
+	New LaTeX project…	Dự án LaTeX mới…
+	New project…	Dự án mới…
+	New Typst project…	Dự án Typst mới…
+	New from template…	Tạo từ mẫu…
+	Next	Tiếp
+	No diagnostics. Compile to check the document.	Không có chẩn đoán. Biên dịch để kiểm tra tài liệu.
+	No logs at this level.	Không có log ở mức này.
+	No matching bibliography entries.	Không có mục thư mục nào khớp.
+	No project is open.	Chưa mở dự án nào.
+	No safe automatic fix. Edit the source line, then compile again.	Không có cách sửa tự động an toàn. Hãy sửa dòng nguồn rồi biên dịch lại.
+	Not applied: the rewrite changed protected content.	Chưa áp dụng: bản viết lại đã thay đổi nội dung được bảo vệ.
+	Not yet: collaboration, shared history, MCP and WASM.	Chưa có: cộng tác, lịch sử dùng chung, MCP và WASM.
+	Open	Mở
+	Open file…	Mở tệp…
+	Open folder…	Mở thư mục…
+	Open project…	Mở dự án…
+	Open sample	Mở dự án mẫu
+	PDF preview uses the shared craft-pdf / hayro stack.	Xem trước PDF dùng bộ craft-pdf / hayro dùng chung.
+	Previous	Trước
+	Project history…	Lịch sử dự án…
+	Project and outline	Dự án và dàn ý
+	Prototype: PDF preview and diagnostics after compiling; SyncTeX for LaTeX only.	Bản thử nghiệm: xem trước PDF và chẩn đoán sau khi biên dịch; SyncTeX chỉ cho LaTeX.
+	Refresh	Làm mới
+	Refresh bibliography	Làm mới thư mục
+	Remove from list	Xoá khỏi danh sách
+	Remove from list…	Xoá khỏi danh sách…
+	Rename project…	Đổi tên dự án…
+	Rename…	Đổi tên…
+	Replace	Thay thế
+	Replace all in file	Thay thế tất cả trong tệp
+	Replace with	Thay bằng
+	Restore unsaved changes…	Khôi phục thay đổi chưa lưu…
+	START FROM A TEMPLATE	BẮT ĐẦU TỪ MẪU
+	Search	Tìm kiếm
+	Search project	Tìm trong dự án
+	Search by key, title or author	Tìm theo khoá, tiêu đề hoặc tác giả
+	Search in all projects…	Tìm trong tất cả dự án…
+	Section heading	Tiêu đề mục
+	Status: prototype. Not yet an official Craft app.	Trạng thái: bản thử nghiệm. Chưa phải ứng dụng Craft chính thức.
+	Symbol…	Ký hiệu…
+	Table	Bảng
+	Templates are small and local; they do not download packages.	Mẫu nhỏ và nằm trên máy; không tải gói nào về.
+	The citation is inserted at the editor cursor.	Trích dẫn được chèn tại con trỏ trong trình soạn thảo.
+	This file has an unsaved draft. Use File → Restore Unsaved Changes to continue editing.	Tệp này có bản nháp chưa lưu. Dùng Tệp → Khôi phục thay đổi chưa lưu để tiếp tục soạn.
+	Trash	Thùng rác
+	Trash selected	Chuyển mục đã chọn vào thùng rác
+	Unarchive	Bỏ lưu trữ
+	Use a path inside the project, for example sections/new.tex.	Dùng đường dẫn bên trong dự án, ví dụ sections/new.tex.
+	Waiting for the provider…	Đang chờ nhà cung cấp…
+	We can't find any sections or subsections in this file.	Không tìm thấy section hay subsection nào trong tệp này.
+	You can still create or open a project; it will not be remembered here.	Bạn vẫn có thể tạo hoặc mở dự án; dự án đó sẽ không được ghi nhớ ở đây.
+	Zoom	Thu phóng
+	Zoom in	Phóng to
+	Zoom out	Thu nhỏ
+	Zotero must be running with its local API. The request stays on localhost; no account or cloud data is used.	Zotero phải đang chạy với API cục bộ. Yêu cầu chỉ đi tới localhost; không dùng tài khoản hay dữ liệu đám mây.
+	in PDF	trong PDF
+	key, title, author, year	khoá, tiêu đề, tác giả, năm
+	Will request {url}	Sẽ gửi yêu cầu tới {url}
+	Delete {path}? This cannot be undone.	Xoá {path}? Không thể hoàn tác.
+	Sends to {provider} ({model}). This exact request will be sent:	Gửi tới {provider} ({model}). Yêu cầu sau sẽ được gửi đúng như vậy:
+	Replace “{before}” with “{after}”.	Thay “{before}” bằng “{after}”.
+	Checked {path}	Đã kiểm tra {path}
+	Sends only the selected passage to the provider you chose, which returns text for you to review. No full project files, log, settings or credentials. Keys come from the environment and are never stored. Nothing is applied until you choose Apply.	Chỉ gửi đoạn đã chọn tới nhà cung cấp bạn chọn; họ trả về văn bản để bạn xem lại. Không gửi toàn bộ tệp dự án, log, cài đặt hay thông tin đăng nhập. Khoá lấy từ biến môi trường và không bao giờ được lưu. Không có gì được áp dụng cho tới khi bạn chọn Áp dụng.
+	Sends only the problem, relative file name, line and source excerpt to the provider you chose. No full project files, log, settings or credentials. Keys come from the environment and are never stored. The answer is text only and is never applied to the document.	Chỉ gửi lỗi, tên tệp tương đối, số dòng và đoạn mã nguồn tới nhà cung cấp bạn chọn. Không gửi toàn bộ tệp dự án, log, cài đặt hay thông tin đăng nhập. Khoá lấy từ biến môi trường và không bao giờ được lưu. Câu trả lời chỉ là văn bản và không bao giờ được áp dụng vào tài liệu.
+	Select {title}	Chọn {title}
+	Open {title}	Mở {title}
+	Remove “{title}” from the list? The project files stay on disk.	Xoá “{title}” khỏi danh sách? Các tệp của dự án vẫn còn trên đĩa.
+	Page {page} of {count}	Trang {page} / {count}
+	Ln {line}, Col {column}	Dòng {line}, Cột {column}
+	Save your changes before switching projects?	Lưu thay đổi trước khi chuyển dự án?
+	Save your changes before going to the Dashboard?	Lưu thay đổi trước khi về Bảng điều khiển?
+	Save your changes before quitting?	Lưu thay đổi trước khi thoát?
+	this file	tệp này
+	Save changes before closing {file}? Discard affects only that file.	Lưu thay đổi trước khi đóng {file}? Bỏ thay đổi chỉ ảnh hưởng tới tệp đó.
+	Replace the project files with this snapshot? Unsaved changes in the editor will be lost.	Thay các tệp dự án bằng bản chụp này? Thay đổi chưa lưu trong trình soạn thảo sẽ bị mất.
+	Found {count} local drafts for this project. Restore opens them as unsaved edits without writing source files. Discard permanently removes the drafts.	Tìm thấy {count} bản nháp trên máy cho dự án này. Khôi phục sẽ mở chúng như thay đổi chưa lưu mà không ghi vào tệp nguồn. Bỏ sẽ xoá vĩnh viễn các bản nháp.
+	Discard drafts	Bỏ bản nháp
+	Restore drafts	Khôi phục bản nháp
+	Some files have unsaved changes. Choose whether to save them before compiling.	Một số tệp có thay đổi chưa lưu. Chọn có lưu chúng trước khi biên dịch hay không.
+	Save and compile	Lưu và biên dịch
+	Compile saved files	Biên dịch các tệp đã lưu
+	The external Typst compiler can read project files and resolve packages over the network.	Trình biên dịch Typst bên ngoài có thể đọc tệp dự án và tải gói qua mạng.
+	LaTeX files and compile settings can run programs with your permissions.	Tệp LaTeX và cài đặt biên dịch có thể chạy chương trình với quyền của bạn.
+	Trust this folder only if you trust its contents. Approval lasts until you open another project.	Chỉ tin cậy thư mục này nếu bạn tin nội dung của nó. Sự cho phép có hiệu lực tới khi bạn mở dự án khác.
+	Trust, save and compile	Tin cậy, lưu và biên dịch
+	Trust and compile	Tin cậy và biên dịch
+	1 possible spelling issue	1 lỗi chính tả có thể có
+	{count} possible spelling issues	{count} lỗi chính tả có thể có
+	Added {key} to {file}	Đã thêm {key} vào {file}
+	the bibliography	thư mục
+	Added {word} to the spelling dictionary	Đã thêm {word} vào từ điển chính tả
+	Applied the rewrite. Compile again to confirm.	Đã áp dụng bản viết lại. Biên dịch lại để kiểm tra.
+	Applied the suggestion. Compile again to confirm.	Đã áp dụng gợi ý. Biên dịch lại để kiểm tra.
+	Autosave failed: {error}	Tự động lưu thất bại: {error}
+	Bibliography: {entries} entries, {errors} errors	Thư mục: {entries} mục, {errors} lỗi
+	Compiling stopped	Đã dừng biên dịch
+	Compiling failed; see Problems	Biên dịch thất bại; xem Lỗi
+	Compiled	Đã biên dịch
+	Compile the project before exporting a PDF	Hãy biên dịch dự án trước khi xuất PDF
+	Stopping compiling…	Đang dừng biên dịch…
+	Could not create the project: {error}	Không tạo được dự án: {error}
+	Could not export the PDF: {error}	Không xuất được PDF: {error}
+	Could not read the explanation: {error}	Không đọc được phần giải thích: {error}
+	Could not read {path}: {error}	Không đọc được {path}: {error}
+	Could not update the project library: {error}	Không cập nhật được thư viện dự án: {error}
+	Dismiss AI answer	Đóng câu trả lời AI
+	Drafts restored as unsaved changes	Đã khôi phục bản nháp thành thay đổi chưa lưu
+	Drafts restored. Some source files changed on disk; copy those drafts elsewhere before discarding them.	Đã khôi phục bản nháp. Một số tệp nguồn đã thay đổi trên đĩa; hãy sao chép các bản nháp đó ra chỗ khác trước khi bỏ chúng.
+	Exported PDF to {path}	Đã xuất PDF ra {path}
+	File created	Đã tạo tệp
+	File deleted	Đã xoá tệp
+	File renamed	Đã đổi tên tệp
+	Imported {file}	Đã nhập {file}
+	Inserted citation {key}	Đã chèn trích dẫn {key}
+	Main file path is not valid UTF-8	Đường dẫn tệp chính không phải UTF-8 hợp lệ
+	No SyncTeX entry at this position	Không có mục SyncTeX tại vị trí này
+	No SyncTeX entry; compile with SyncTeX enabled first	Không có mục SyncTeX; hãy biên dịch với SyncTeX bật trước
+	No definition found for this key	Không tìm thấy định nghĩa cho khoá này
+	No file is open	Chưa mở tệp nào
+	No possible spelling issues	Không có lỗi chính tả
+	Open a .tex file before inserting a citation	Hãy mở một tệp .tex trước khi chèn trích dẫn
+	Open a source file before inserting text	Hãy mở một tệp nguồn trước khi chèn nội dung
+	Open the source file before applying a rewrite	Hãy mở tệp nguồn trước khi áp dụng bản viết lại
+	Open the source file before applying a suggestion	Hãy mở tệp nguồn trước khi áp dụng gợi ý
+	Opened {file}	Đã mở {file}
+	PDF page {page}	Trang PDF {page}
+	Project path is not valid UTF-8	Đường dẫn dự án không phải UTF-8 hợp lệ
+	Recovery drafts discarded	Đã bỏ các bản nháp khôi phục
+	Restored snapshot ({count} files)	Đã khôi phục bản chụp ({count} tệp)
+	Sample project not found	Không tìm thấy dự án mẫu
+	Saved	Đã lưu
+	Saved all files	Đã lưu tất cả tệp
+	The active file changed; open the problem again	Tệp đang mở đã thay đổi; hãy mở lại lỗi
+	The active file changed; select the text again	Tệp đang mở đã thay đổi; hãy chọn lại đoạn văn
+	The source file is no longer active	Tệp nguồn không còn đang mở
+	The spelling check belongs to another file or the text changed; recheck spelling.	Kết quả kiểm tra chính tả thuộc tệp khác hoặc nội dung đã thay đổi; hãy kiểm tra lại.
+	Updated bibliography entry {key}	Đã cập nhật mục thư mục {key}
+	{count} project warning(s); see the project panel	{count} cảnh báo dự án; xem bảng Dự án
+	YOUR TAGS	THẺ CỦA BẠN
+	Back to editor	Quay lại trình soạn thảo
+	Search projects	Tìm dự án
+	Line wrapping	Tự xuống dòng
+	No projects yet	Chưa có dự án nào
+	No projects match	Không có dự án nào khớp
+	Import project…	Nhập dự án…
+	Owner	Chủ sở hữu
+	Showing {shown} out of {total} projects	Hiển thị {shown} trên {total} dự án
+	All projects	Tất cả dự án
+	Templates	Mẫu
+	Workspace	Không gian làm việc
+	Files	Tệp
+	{count} words	{count} từ
+	AI	AI
+	AI settings are unavailable.	Không đọc được cài đặt AI.
+	Appearance	Giao diện
+	Auto compile	Tự động biên dịch
+	Compile after each save, including autosave	Biên dịch sau mỗi lần lưu, kể cả tự động lưu
+	Compiler	Trình biên dịch
+	Dark	Tối
+	Dictionary used by Check Spelling; it comes from the local aspell	Từ điển dùng khi kiểm tra chính tả, lấy từ aspell trên máy
+	Draft mode (skip images)	Chế độ nháp (bỏ ảnh)
+	Draw frames instead of images to compile faster; latexmk only	Vẽ khung thay cho ảnh để biên dịch nhanh hơn; chỉ với latexmk
+	Editor	Trình soạn thảo
+	Editor font size	Cỡ chữ trình soạn thảo
+	Interface language	Ngôn ngữ giao diện
+	LaTeX engine for this window; Project default follows typesetcraft.toml	Engine LaTeX cho cửa sổ này; Mặc định dự án theo typesetcraft.toml
+	Light	Sáng
+	Light, dark, or follow the system	Sáng, tối hoặc theo hệ thống
+	Menus and messages; missing translations show in English	Menu và thông báo; chỗ chưa dịch hiện tiếng Anh
+	No aspell dictionaries were found on this computer.	Không tìm thấy từ điển aspell nào trên máy.
+	Project default ({engine})	Mặc định dự án ({engine})
+	Save edited files after a short pause	Lưu tệp đã sửa sau một khoảng dừng ngắn
+	Settings	Cài đặt
+	Settings saved	Đã lưu cài đặt
+	Settings…	Cài đặt…
+	Size of the source text, in points	Cỡ chữ mã nguồn, tính bằng point
+	Spellcheck language	Ngôn ngữ kiểm tra chính tả
+	Spelling and language	Chính tả và ngôn ngữ
+	Stop TeX at the first error instead of trying to finish the PDF	Dừng TeX ở lỗi đầu tiên thay vì cố tạo xong PDF
+	Stop on first error	Dừng ở lỗi đầu tiên
+	System	Hệ thống
+	Theme	Chủ đề
+	Typst projects always compile with the typst command	Dự án Typst luôn biên dịch bằng lệnh typst
+	Wrap long source lines to the editor width	Ngắt dòng nguồn dài theo chiều rộng trình soạn thảo
+	Actions for {file}	Thao tác cho {file}
+	Copied {path}	Đã sao chép {path}
+	Copy path	Sao chép đường dẫn
+	Delete…	Xoá…
+	Drop files to import them into the project	Thả tệp vào đây để nhập vào dự án
+	Editor only	Chỉ trình soạn thảo
+	Go to PDF location in code	Đến vị trí của PDF trong mã
+	Go to code location in PDF	Đến vị trí của mã trong PDF
+	Import a file into the project	Nhập một tệp vào dự án
+	Import file…	Nhập tệp…
+	New file…	Tệp mới…
+	Open a project before importing files	Hãy mở một dự án trước khi nhập tệp
+	PDF only	Chỉ PDF
+	Split view	Chia đôi
+	The main file cannot be deleted	Không thể xoá tệp chính
+	Bold	Đậm
+	Bullet list	Danh sách gạch đầu dòng
+	Citation	Trích dẫn
+	Cross reference	Tham chiếu chéo
+	Decrease indentation	Giảm thụt lề
+	Format	Định dạng
+	Increase indentation	Tăng thụt lề
+	Italic	Nghiêng
+	Italics	Nghiêng
+	Link	Liên kết
+	Math	Toán
+	More editor toolbar items	Thêm công cụ soạn thảo
+	Normal	Bình thường
+	Numbered list	Danh sách đánh số
+	Paragraph	Paragraph
+	Redo	Làm lại
+	Section	Section
+	Section heading level	Cấp tiêu đề
+	Select all	Chọn tất cả
+	Subparagraph	Subparagraph
+	Subsection	Subsection
+	Subsubsection	Subsubsection
+	Symbol	Ký hiệu
+	Toggle comment	Bật/tắt chú thích
+	Undo	Hoàn tác
+	Add label	Thêm nhãn
+	Added	Đã thêm
+	All history	Toàn bộ lịch sử
+	Changes	Thay đổi
+	Choose a snapshot on the right to see what it changed.	Chọn một bản chụp ở bên phải để xem nó đã thay đổi gì.
+	Deleted	Đã xoá
+	Edited	Đã sửa
+	Label name	Tên nhãn
+	No file changed in this snapshot.	Bản chụp này không đổi tệp nào.
+	Rename label	Đổi tên nhãn
+	Restore snapshot from {time}	Khôi phục bản chụp lúc {time}
+	Viewing {time}	Đang xem {time}
+	{added} added, {removed} removed in {file}	{added} dòng thêm, {removed} dòng bỏ trong {file}
+	{count} files	{count} tệp
+	Characters	Ký tự
+	Characters (no spaces)	Ký tự (không tính khoảng trắng)
+	Download source (.zip)…	Tải mã nguồn (.zip)…
+	Headers	Tiêu đề
+	In {file}; comments and commands are not counted.	Trong {file}; không tính chú thích và lệnh.
+	Math display	Toán khối
+	Math inline	Toán trong dòng
+	Non-empty lines	Dòng có nội dung
+	Saved {count} files to {path}	Đã lưu {count} tệp vào {path}
+	Show breadcrumbs	Hiện đường dẫn vị trí
+	Total words	Tổng số từ
+	Word count	Đếm từ
+	Equation preview	Xem trước phương trình
+	Show equation preview	Hiện xem trước phương trình
+	Approve compiling to see equation previews	Hãy cho phép biên dịch để xem trước phương trình
+	Show the formula under the cursor, typeset by your TeX install once you approve compiling	Hiện công thức tại con trỏ, dựng bằng TeX trên máy sau khi bạn cho phép biên dịch
+	Requests go only to this provider, after a preview and your Send	Yêu cầu chỉ gửi tới nhà cung cấp này, sau khi xem trước và bạn bấm Gửi
+	The model name the provider expects	Tên model mà nhà cung cấp dùng
+	Ends in /v1, for example http://localhost:11434/v1; plain http only for localhost	Kết thúc bằng /v1, ví dụ http://localhost:11434/v1; http thường chỉ cho localhost
+	the provider's key	khoá của nhà cung cấp
+	Key available from {env}	Đã có khoá từ {env}
+	No key found. Set {env} in the environment before sending a request.	Không tìm thấy khoá. Đặt {env} trong biến môi trường trước khi gửi yêu cầu.
+	No key required. Set {env} if this endpoint needs one.	Không cần khoá. Đặt {env} nếu endpoint này yêu cầu.
+	API key	Khoá API
+	Read from the environment; never stored or logged	Đọc từ biến môi trường; không bao giờ được lưu hay ghi log
+	Hide panel	Ẩn panel
+	Project search	Tìm trong dự án
+	Searching project…	Đang tìm trong dự án…
+	{count} matches for “{query}”	{count} kết quả cho “{query}”
+	Partial results: {text}	Kết quả một phần: {text}
+	; {count} files skipped	; bỏ qua {count} tệp
+	Open a project to search its source files.	Mở một dự án để tìm trong các tệp nguồn.
+	Search source files and unsaved edits in this project.	Tìm trong tệp nguồn và các thay đổi chưa lưu của dự án.
+	Search bibliography	Tìm trong thư mục
+	{count} entries	{count} mục
+	Rename project	Đổi tên dự án
+	Project name	Tên dự án
+	Changes the name shown in the project list. The folder and its files keep their names.	Đổi tên hiển thị trong danh sách dự án. Thư mục và các tệp giữ nguyên tên.
+	Project renamed. Files and folder were not changed.	Đã đổi tên dự án. Thư mục và các tệp không bị thay đổi.
+	Reading	Chế độ đọc
+	Code	Code
+	Find in file	Tìm trong tệp
+	Editor settings	Cài đặt trình soạn thảo
+	Sort by this column	Sắp xếp theo cột này
+	Last modified	Sửa lần cuối
+	Page thumbnails	Ảnh thu nhỏ trang
+	Invert PDF preview colors	Đảo màu xem trước PDF
+	Back to PDF	Quay lại PDF
+	Compile log, 1 warning	Log biên dịch, 1 cảnh báo
+	Compile log, {count} warnings	Log biên dịch, {count} cảnh báo
+	Compile log, 1 error	Log biên dịch, 1 lỗi
+	Compile log, {count} errors	Log biên dịch, {count} lỗi
+	Compiling…	Đang biên dịch…
+	Errors	Lỗi
+	Warnings	Cảnh báo
+	Info	Thông tin
+	Raw log	Log gốc
+	Import file	Nhập tệp
+	Close {file}	Đóng {file}
+	Bibliography issues ({count})	Vấn đề thư mục ({count})
+	Copy selected PDF text	Sao chép chữ đã chọn trong PDF
+	Page	Trang
+	Next page	Trang sau
+	Previous page	Trang trước
+	Previous search match	Kết quả trước
+	Next search match	Kết quả sau
+	Rendering preview…	Đang dựng bản xem trước…
+	No PDF yet. Compile the project to see the preview.	Chưa có PDF. Hãy biên dịch dự án để xem trước.
+	Page {page}	Trang {page}
+	DOI	DOI
+	Go to {word}	Đến {word}
+	{count} selected	Đã chọn {count}
+	Tag	Thẻ
+	Add tag	Thêm thẻ
+	Paper with sections, maths and references	Bài báo có mục, công thức và tài liệu tham khảo
+	Longer document with chapters	Tài liệu dài có các chương
+	Formal letter with address and signature	Thư trang trọng có địa chỉ và chữ ký
+	Book with front matter and chapters	Sách có phần mở đầu và các chương
+	Presentation slides	Slide trình chiếu
+	Short note with headings and maths	Ghi chú ngắn có tiêu đề và công thức
+	Report with title page and sections	Báo cáo có trang bìa và các mục
+	Letter with sender and recipient blocks	Thư có khối người gửi và người nhận
+	main	chính
+	Main file: compiling starts here	Tệp chính: biên dịch bắt đầu từ đây
+	First snapshot: nothing earlier to compare with	Bản chụp đầu tiên: chưa có bản nào trước đó để so sánh
+	Compiling failed	Biên dịch thất bại
+	Log view	Chế độ xem log
+	Copy log	Sao chép log
+	All	Tất cả
+	Problem filter	Lọc vấn đề
+	No problems	Không có vấn đề
+	Nothing here	Không có gì ở đây
+	No log yet	Chưa có log
+	Loading	Đang tải
+	Error	Lỗi
+	Warning	Cảnh báo
+	Try another search or tag.	Thử từ khoá hoặc tag khác.
+	No archived projects	Không có project lưu trữ
+	Projects you archive appear here.	Project bạn lưu trữ sẽ hiện ở đây.
+	Trash is empty	Thùng rác trống
+	Projects you move to the trash appear here.	Project bạn chuyển vào thùng rác sẽ hiện ở đây.
+	No snapshots yet	Chưa có snapshot
+	Show PDF	Hiện PDF
+	Show compile log	Hiện log biên dịch
+	Type a command or a file name	Gõ lệnh hoặc tên file
+	Command palette	Bảng lệnh
+	Command palette…	Bảng lệnh…
+	No command or file matches.	Không có lệnh hoặc file nào khớp.
+	Commands	Lệnh
+	Source of {file}	Mã nguồn {file}
+	Search citations	Tìm trích dẫn
+	Find in PDF	Tìm trong PDF
+	Visual	Trực quan
+	No bibliography yet	Chưa có thư mục tham khảo
+	Import a .bib file, or a DOI from the File menu.	Nhập tệp .bib, hoặc DOI từ menu Tệp.
+	No matches	Không có kết quả
+	No source file in this project contains the text.	Không tệp nguồn nào trong dự án chứa đoạn này.
+	Import .bib file…	Nhập tệp .bib…
+	Select all projects	Chọn mọi dự án
+	Show document preamble	Hiện phần mở đầu
+	Figure: {path}	Hình: {path}
+	Typesetting the formula…	Đang dựng công thức…
+	Approve compiling to see the typeset formula	Cho phép biên dịch để xem công thức đã dựng
+	Caption:	Chú thích:
+	Search the log	Tìm trong log
+	{count} matching lines	{count} dòng khớp

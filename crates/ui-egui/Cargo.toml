@@ -1,0 +1,41 @@
+[package]
+name = "typesetcraft-ui-egui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+typesetcraft-engine.workspace = true
+typesetcraft-project.workspace = true
+typesetcraft-build.workspace = true
+typesetcraft-log.workspace = true
+typesetcraft-synctex.workspace = true
+typesetcraft-bib.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+craft-pdf.workspace = true
+craft-ui.workspace = true
+craft-theme.workspace = true
+craft-i18n.workspace = true
+craft-behavior.workspace = true
+craft-host.workspace = true
+craft-window.workspace = true
+egui.workspace = true
+eframe.workspace = true
+rfd.workspace = true
+kurbo.workspace = true
+# PNG figures in Visual mode (already in the workspace for snapshots; PNG only).
+image.workspace = true
+
+[build-dependencies]
+craft-i18n-build.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
+# Snapshot tests: renders screens with wgpu (lavapipe in CI) and compares PNGs.
+egui_kittest.workspace = true
+
+[lints]
+workspace = true

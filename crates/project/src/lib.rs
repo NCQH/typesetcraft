@@ -1,0 +1,580 @@
+//! Project discovery: the root folder, main document, source files and local settings.
+//!
+//! This crate is pure: it reads files and returns data. It does not run a compiler, render PDFs or know
+//! about the UI.
+
+#![forbid(unsafe_code)]
+
+use std::{
+    collections::HashSet,
+    fs,
+    io::{self, Read},
+    path::{Path, PathBuf},
+};
+
+use serde::{Deserialize, Serialize};
+
+pub mod library;
+
+pub use library::{ProjectRecord, ProjectStore, project_id};
+
+/// The largest source file we read while looking for the main document.
+const MAX_SCAN_BYTES: u64 = 2 * 1024 * 1024;
+/// The largest source file the editor opens in the prototype.
+pub const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
+
+#[derive(Debug, thiserror::Error)]
+pub enum ProjectError {
+    #[error("{path}: {source}")]
+    Io {
+        path: String,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error("{path}: {message}")]
+    Config { path: String, message: String },
+    #[error("no .tex, .ltx or .typ file found under {0}")]
+    NoTexFiles(String),
+    #[error("{path}: {message}")]
+    InvalidMain { path: String, message: &'static str },
+    #[error("could not choose a main document among: {0}")]
+    AmbiguousMain(String),
+    #[error("{path} is too large to open ({size} bytes)")]
+    TooLarge { path: String, size: u64 },
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Engine {
+    #[default]
+    Latexmk,
+    PdfLatex,
+    XeLatex,
+    LuaLatex,
+    Typst,
+}
+
+impl Engine {
+    pub const ALL: [Self; 5] = [Self::Latexmk, Self::PdfLatex, Self::XeLatex, Self::LuaLatex, Self::Typst];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Latexmk => "latexmk",
+            Self::PdfLatex => "pdflatex",
+            Self::XeLatex => "xelatex",
+            Self::LuaLatex => "lualatex",
+            Self::Typst => "typst",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Latexmk => "Latexmk (recommended)",
+            Self::PdfLatex => "pdfLaTeX",
+            Self::XeLatex => "XeLaTeX",
+            Self::LuaLatex => "LuaLaTeX",
+            Self::Typst => "Typst",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "latexmk" | "auto" => Some(Self::Latexmk),
+            "pdflatex" | "pdf" => Some(Self::PdfLatex),
+            "xelatex" | "xe" => Some(Self::XeLatex),
+            "lualatex" | "lua" => Some(Self::LuaLatex),
+            "typst" => Some(Self::Typst),
+            _ => None,
+        }
+    }
+}
+
+/// Local project settings, saved as `typesetcraft.toml` in the project root.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct ProjectConfig {
+    /// Main `.tex`, `.ltx` or `.typ` file, relative to the project root.
+    pub main: Option<String>,
+    /// Preferred engine; `None` means select the default for the main document.
+    pub engine: Option<String>,
+    /// Output directory, relative to the project root.
+    #[serde(alias = "output_dir")]
+    pub output_dir: Option<String>,
+    /// Extra arguments appended to the TeX command.
+    #[serde(alias = "extra_args")]
+    pub extra_args: Vec<String>,
+    /// Opt in to `-shell-escape`. Off by default.
+    #[serde(alias = "shell_escape")]
+    pub shell_escape: bool,
+}
+
+impl ProjectConfig {
+    pub fn engine(&self) -> Option<Engine> {
+        self.engine.as_deref().and_then(Engine::parse)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileKind {
+    Tex,
+    Typst,
+    Bib,
+    Class,
+    Style,
+    Image,
+    Other,
+}
+
+impl FileKind {
+    pub fn from_path(path: &Path) -> Self {
+        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
+        match ext.as_str() {
+            "tex" | "ltx" => Self::Tex,
+            "typ" => Self::Typst,
+            "bib" => Self::Bib,
+            "cls" => Self::Class,
+            "sty" | "def" | "clo" => Self::Style,
+            "png" | "jpg" | "jpeg" | "pdf" | "eps" | "svg" | "gif" | "bmp" | "tif" | "tiff" => Self::Image,
+            _ => Self::Other,
+        }
+    }
+
+    pub fn is_text(self) -> bool {
+        matches!(self, Self::Tex | Self::Typst | Self::Bib | Self::Class | Self::Style | Self::Other)
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct ProjectFile {
+    pub path: PathBuf,
+    pub relative: String,
+    pub kind: FileKind,
+}
+
+#[derive(Clone, Debug)]
+pub struct Project {
+    root: PathBuf,
+    main: PathBuf,
+    files: Vec<ProjectFile>,
+    config: ProjectConfig,
+    warnings: Vec<String>,
+}
+
+impl Project {
+    /// Open a project rooted at `root` and choose its main document.
+    pub fn open(root: impl AsRef<Path>) -> Result<Self, ProjectError> {
+        Self::open_with_main(root, None)
+    }
+
+    /// Open a project with an explicit main document (from the CLI or a file picker).
+    pub fn open_with_main(root: impl AsRef<Path>, explicit_main: Option<&Path>) -> Result<Self, ProjectError> {
+        let root = root.as_ref();
+        let root = root.canonicalize().map_err(|source| io_error(root, source))?;
+        if !root.is_dir() {
+            return Err(io_error(&root, io::Error::new(io::ErrorKind::NotADirectory, "not a directory")));
+        }
+
+        let config = load_config(&root)?;
+        let files = scan_files(&root)?;
+        let mut warnings = Vec::new();
+        let candidate = explicit_main.or_else(|| config.main.as_deref().map(Path::new));
+        let main = match candidate {
+            Some(path) => validate_main(&root, &root.join(path))?,
+            None => validate_main(&root, &choose_main(&root, &files, &mut warnings)?.path)?,
+        };
+        Ok(Self { root, main, files, config, warnings })
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    pub fn main(&self) -> &Path {
+        &self.main
+    }
+
+    pub fn is_typst(&self) -> bool {
+        FileKind::from_path(&self.main) == FileKind::Typst
+    }
+
+    pub fn main_relative(&self) -> String {
+        self.relative(&self.main)
+    }
+
+    pub fn files(&self) -> &[ProjectFile] {
+        &self.files
+    }
+
+    pub fn config(&self) -> &ProjectConfig {
+        &self.config
+    }
+
+    pub fn warnings(&self) -> &[String] {
+        &self.warnings
+    }
+
+    pub fn relative(&self, path: &Path) -> String {
+        path.strip_prefix(&self.root).map(|p| p.to_string_lossy().replace('\\', "/")).unwrap_or_else(|_| path.to_string_lossy().into_owned())
+    }
+
+    pub fn contains(&self, path: &Path) -> bool {
+        path.starts_with(&self.root)
+    }
+
+    pub fn tex_files(&self) -> impl Iterator<Item = &ProjectFile> {
+        self.files.iter().filter(|f| f.kind == FileKind::Tex)
+    }
+
+    pub fn read_text(&self, path: &Path) -> Result<String, ProjectError> {
+        read_text_bounded(path, MAX_FILE_BYTES)
+    }
+
+    /// Refresh the file list from disk, keeping the chosen main document when it still exists.
+    pub fn refresh_files(&mut self) -> Result<(), ProjectError> {
+        self.files = scan_files(&self.root)?;
+        Ok(())
+    }
+}
+
+fn io_error(path: &Path, source: io::Error) -> ProjectError {
+    ProjectError::Io { path: path.display().to_string(), source }
+}
+
+fn load_config(root: &Path) -> Result<ProjectConfig, ProjectError> {
+    let path = root.join("typesetcraft.toml");
+    match fs::symlink_metadata(&path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(ProjectConfig::default()),
+        Err(error) => return Err(io_error(&path, error)),
+        Ok(_) => {}
+    }
+    let text = read_text_bounded(&path, MAX_FILE_BYTES)?;
+    let config: ProjectConfig =
+        toml::from_str(&text).map_err(|error| ProjectError::Config { path: path.display().to_string(), message: error.to_string() })?;
+    if let Some(value) = &config.engine
+        && config.engine().is_none()
+    {
+        return Err(ProjectError::Config { path: path.display().to_string(), message: format!("unknown engine `{value}`") });
+    }
+    Ok(config)
+}
+
+fn validate_main(root: &Path, path: &Path) -> Result<PathBuf, ProjectError> {
+    let invalid = |message| ProjectError::InvalidMain { path: path.display().to_string(), message };
+    let kind = FileKind::from_path(path);
+    if !matches!(kind, FileKind::Tex | FileKind::Typst) {
+        return Err(invalid("main document must be a .tex, .ltx or .typ file"));
+    }
+    let main = path.canonicalize().map_err(|source| io_error(path, source))?;
+    if !main.starts_with(root) {
+        return Err(invalid("main document is outside the project root"));
+    }
+    if FileKind::from_path(&main) != kind || !fs::metadata(&main).map_err(|source| io_error(&main, source))?.is_file() {
+        return Err(invalid("main document must resolve to a regular file of the same source kind"));
+    }
+    Ok(main)
+}
+
+fn choose_main<'a>(root: &Path, files: &'a [ProjectFile], warnings: &mut Vec<String>) -> Result<&'a ProjectFile, ProjectError> {
+    let (tex_files, typst_files): (Vec<_>, Vec<_>) =
+        files.iter().filter(|f| matches!(f.kind, FileKind::Tex | FileKind::Typst)).partition(|f| f.kind == FileKind::Tex);
+    match (tex_files.as_slice(), typst_files.as_slice()) {
+        ([], []) => Err(ProjectError::NoTexFiles(root.display().to_string())),
+        ([], [file]) => Ok(file),
+        ([], typst) => {
+            let main = root.join("main.typ");
+            typst.iter().copied().find(|f| f.path == main).ok_or_else(|| ambiguous_main(typst))
+        }
+        (tex, []) => choose_tex_main(tex, warnings),
+        _ => Err(ProjectError::AmbiguousMain("both TeX and Typst sources; specify --main or set main in typesetcraft.toml".to_string())),
+    }
+}
+
+fn choose_tex_main<'a>(tex_files: &[&'a ProjectFile], warnings: &mut Vec<String>) -> Result<&'a ProjectFile, ProjectError> {
+    let mut full_documents = Vec::new();
+    let mut document_classes = Vec::new();
+    for file in tex_files {
+        if let Ok(bytes) = read_bounded(&file.path, MAX_SCAN_BYTES) {
+            let text = String::from_utf8_lossy(&bytes);
+            let has_class = text.contains("\\documentclass");
+            let has_document = text.contains("\\begin{document}");
+            if has_class && has_document {
+                full_documents.push(*file);
+            } else if has_class {
+                document_classes.push(*file);
+            }
+        }
+    }
+
+    if full_documents.len() == 1 {
+        return Ok(full_documents[0]);
+    }
+    if full_documents.len() > 1 {
+        if let Some(chosen) = by_common_name(&full_documents) {
+            warnings.push(format!("several files look like main documents; chose {}", chosen.relative));
+            return Ok(chosen);
+        }
+        return Err(ambiguous_main(&full_documents));
+    }
+
+    if document_classes.len() == 1 {
+        return Ok(document_classes[0]);
+    }
+    if let [file] = tex_files {
+        return Ok(file);
+    }
+    by_common_name(tex_files).ok_or_else(|| ambiguous_main(tex_files))
+}
+
+fn ambiguous_main(files: &[&ProjectFile]) -> ProjectError {
+    ProjectError::AmbiguousMain(files.iter().map(|f| f.relative.as_str()).collect::<Vec<_>>().join(", "))
+}
+
+fn by_name<'a>(files: &[&'a ProjectFile], name: &str) -> Option<&'a ProjectFile> {
+    files.iter().copied().find(|f| f.relative.eq_ignore_ascii_case(name))
+}
+
+fn by_common_name<'a>(files: &[&'a ProjectFile]) -> Option<&'a ProjectFile> {
+    const COMMON: [&str; 8] = ["main.tex", "root.tex", "thesis.tex", "paper.tex", "document.tex", "report.tex", "article.tex", "manuscript.tex"];
+    COMMON.into_iter().find_map(|name| by_name(files, name))
+}
+
+fn read_text_bounded(path: &Path, limit: u64) -> Result<String, ProjectError> {
+    let bytes = read_bounded(path, limit)?;
+    String::from_utf8(bytes).map_err(|source| io_error(path, io::Error::new(io::ErrorKind::InvalidData, source.utf8_error())))
+}
+
+fn read_bounded(path: &Path, limit: u64) -> Result<Vec<u8>, ProjectError> {
+    let check = |metadata: fs::Metadata| {
+        if !metadata.is_file() {
+            Err(io_error(path, io::Error::new(io::ErrorKind::InvalidInput, "not a regular file")))
+        } else if metadata.len() > limit {
+            Err(ProjectError::TooLarge { path: path.display().to_string(), size: metadata.len() })
+        } else {
+            Ok(())
+        }
+    };
+    let map_io = |source| io_error(path, source);
+    check(fs::metadata(path).map_err(map_io)?)?;
+    let file = fs::File::open(path).map_err(map_io)?;
+    check(file.metadata().map_err(map_io)?)?;
+    let mut bytes = Vec::new();
+    file.take(limit + 1).read_to_end(&mut bytes).map_err(map_io)?;
+    if bytes.len() as u64 > limit {
+        return Err(ProjectError::TooLarge { path: path.display().to_string(), size: bytes.len() as u64 });
+    }
+    Ok(bytes)
+}
+
+fn scan_files(root: &Path) -> Result<Vec<ProjectFile>, ProjectError> {
+    let mut files = Vec::new();
+    let mut seen_dirs = HashSet::new();
+    walk(root, root, 0, &mut files, &mut seen_dirs)?;
+    files.sort_by_key(|file| file.relative.to_lowercase());
+    Ok(files)
+}
+
+fn walk(root: &Path, dir: &Path, depth: usize, files: &mut Vec<ProjectFile>, seen_dirs: &mut HashSet<PathBuf>) -> Result<(), ProjectError> {
+    if depth > 12 || files.len() > 4000 {
+        return Ok(());
+    }
+    let canonical = match dir.canonicalize() {
+        Ok(path) => path,
+        Err(_) => return Ok(()),
+    };
+    if !seen_dirs.insert(canonical) {
+        return Ok(());
+    }
+
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(_) => return Ok(()),
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') {
+            continue;
+        }
+        let file_type = match entry.file_type() {
+            Ok(kind) => kind,
+            Err(_) => continue,
+        };
+        if file_type.is_dir() {
+            if is_ignored_dir(&name) {
+                continue;
+            }
+            walk(root, &path, depth + 1, files, seen_dirs)?;
+        } else if file_type.is_file() {
+            if is_build_artifact(&name) {
+                continue;
+            }
+            let kind = FileKind::from_path(&path);
+            let relative = path.strip_prefix(root).map(|p| p.to_string_lossy().replace('\\', "/")).unwrap_or_else(|_| name.clone());
+            files.push(ProjectFile { path, relative, kind });
+        }
+    }
+    Ok(())
+}
+
+fn is_ignored_dir(name: &str) -> bool {
+    matches!(name.to_ascii_lowercase().as_str(), "target" | "node_modules" | "vendor" | "_minted" | "auto" | "cache" | ".git" | ".svn" | ".hg")
+}
+
+/// Build artefacts are hidden from the project tree by default.
+pub fn is_build_artifact(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    if name.ends_with(".synctex.gz") || name.ends_with(".fdb_latexmk") || name.ends_with(".run.xml") {
+        return true;
+    }
+    matches!(
+        Path::new(&name).extension().and_then(|e| e.to_str()),
+        Some(
+            "aux"
+                | "log"
+                | "out"
+                | "toc"
+                | "lof"
+                | "lot"
+                | "fls"
+                | "bbl"
+                | "blg"
+                | "bcf"
+                | "nav"
+                | "snm"
+                | "vrb"
+                | "idx"
+                | "ind"
+                | "ilg"
+                | "glo"
+                | "gls"
+                | "glg"
+                | "acn"
+                | "acr"
+                | "alg"
+                | "loa"
+                | "lol"
+                | "dvi"
+                | "xdv"
+                | "synctex"
+        )
+    )
+}
+
+/// A short human-readable summary for the window title and welcome screen.
+pub fn project_summary(project: &Project) -> String {
+    format!("{} files · main {} · {}", project.files.len(), project.main_relative(), project.root.display())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn write(path: &Path, text: &str) {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).unwrap();
+        }
+        fs::write(path, text).unwrap();
+    }
+
+    #[test]
+    fn detects_a_single_full_document() {
+        let dir = tempfile::tempdir().unwrap();
+        write(&dir.path().join("notes.tex"), "\\documentclass{article}\n\\begin{document}Hi\\end{document}\n");
+        let project = Project::open(dir.path()).unwrap();
+        assert_eq!(project.main_relative(), "notes.tex");
+    }
+
+    #[test]
+    fn prefers_common_names_among_several_documents() {
+        let dir = tempfile::tempdir().unwrap();
+        write(&dir.path().join("draft.tex"), "\\documentclass{article}\n\\begin{document}Draft\\end{document}\n");
+        write(&dir.path().join("main.tex"), "\\documentclass{article}\n\\begin{document}Main\\end{document}\n");
+        let project = Project::open(dir.path()).unwrap();
+        assert_eq!(project.main_relative(), "main.tex");
+    }
+
+    #[test]
+    fn config_wins_over_detection() {
+        let dir = tempfile::tempdir().unwrap();
+        write(&dir.path().join("main.tex"), "\\documentclass{article}\n\\begin{document}Main\\end{document}\n");
+        write(&dir.path().join("other.tex"), "not a document\n");
+        write(&dir.path().join("typesetcraft.toml"), "main = \"other.tex\"\n");
+        let project = Project::open(dir.path()).unwrap();
+        assert_eq!(project.main_relative(), "other.tex");
+    }
+
+    #[test]
+    fn hides_build_artifacts() {
+        let dir = tempfile::tempdir().unwrap();
+        write(&dir.path().join("main.tex"), "\\documentclass{article}\n\\begin{document}Hi\\end{document}\n");
+        write(&dir.path().join("main.aux"), "aux");
+        write(&dir.path().join("main.synctex.gz"), "gz");
+        let project = Project::open(dir.path()).unwrap();
+        let names: Vec<_> = project.files().iter().map(|f| f.relative.as_str()).collect();
+        assert!(names.contains(&"main.tex"));
+        assert!(!names.contains(&"main.aux"));
+        assert!(!names.contains(&"main.synctex.gz"));
+    }
+
+    #[test]
+    fn typst_discovery_requires_a_clear_main() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write(&root.join("chapters/intro.typ"), "Intro");
+        assert!(Project::open(root).unwrap().is_typst());
+        write(&root.join("chapters/main.typ"), "Not the root main");
+        assert!(matches!(Project::open(root), Err(ProjectError::AmbiguousMain(_))));
+        write(&root.join("main.typ"), "Main");
+        assert_eq!(Project::open(root).unwrap().main_relative(), "main.typ");
+        write(&root.join("main.tex"), "TeX source");
+        assert!(matches!(Project::open(root), Err(ProjectError::AmbiguousMain(_))));
+
+        write(&root.join("typesetcraft.toml"), "main = 'chapters/intro.typ'\nengine = 'typst'\n");
+        let project = Project::open(root).unwrap();
+        assert_eq!(project.main_relative(), "chapters/intro.typ");
+        assert_eq!(project.config().engine(), Some(Engine::Typst));
+        let explicit = Project::open_with_main(root, Some(Path::new("chapters/../main.tex"))).unwrap();
+        assert!(!explicit.is_typst());
+        assert_eq!(explicit.main(), root.join("main.tex").canonicalize().unwrap());
+    }
+
+    #[test]
+    fn invalid_main_or_config_does_not_fall_back_to_discovery() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("project");
+        write(&root.join("main.tex"), "TeX source");
+        write(&root.join("notes.txt"), "Not a main document");
+        write(&dir.path().join("outside.typ"), "Not in the project");
+        for path in ["missing.tex", "notes.txt", "../outside.typ"] {
+            assert!(Project::open_with_main(&root, Some(Path::new(path))).is_err());
+        }
+        write(&root.join("typesetcraft.toml"), "main = 'missing.typ'\n");
+        assert!(Project::open(&root).is_err());
+        write(&root.join("typesetcraft.toml"), "shell-escape = [");
+        assert!(matches!(Project::open(&root), Err(ProjectError::Config { .. })));
+    }
+
+    #[test]
+    fn text_reads_reject_binary_directories_and_oversized_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let path = root.join("main.typ");
+        write(&path, "Hi");
+        let project = Project::open(root).unwrap();
+        assert_eq!(project.read_text(&path).unwrap(), "Hi");
+        fs::write(&path, [0xff]).unwrap();
+        assert!(matches!(project.read_text(&path), Err(ProjectError::Io { source, .. }) if source.kind() == io::ErrorKind::InvalidData));
+        assert!(project.read_text(root).is_err());
+        fs::File::create(&path).unwrap().set_len(MAX_FILE_BYTES + 1).unwrap();
+        assert!(matches!(project.read_text(&path), Err(ProjectError::TooLarge { .. })));
+    }
+
+    #[test]
+    fn reports_ambiguity() {
+        let dir = tempfile::tempdir().unwrap();
+        write(&dir.path().join("a.tex"), "\\documentclass{article}\n\\begin{document}A\\end{document}\n");
+        write(&dir.path().join("b.tex"), "\\documentclass{article}\n\\begin{document}B\\end{document}\n");
+        let error = Project::open(dir.path()).unwrap_err();
+        assert!(matches!(error, ProjectError::AmbiguousMain(_)));
+    }
+}

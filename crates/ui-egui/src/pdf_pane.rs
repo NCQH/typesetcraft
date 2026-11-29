@@ -1,0 +1,360 @@
+//! The right pane: the PDF preview, its toolbar, SyncTeX jumps and the build log.
+
+use super::*;
+
+impl TypesetCraftApp {
+    pub(crate) fn show_right_panel(&mut self, ui: &mut Ui) -> egui::Rect {
+        let tokens = theme::tokens(ui);
+        let panel = egui::Panel::right("typesetcraft-pdf")
+            .show_separator_line(false)
+            .resizable(true)
+            .default_size(theme::size::PDF_PANE)
+            .frame(
+                Frame::new()
+                    .fill(if self.right_tab == RightTab::Preview { tokens.canvas } else { tokens.surface })
+                    .corner_radius(theme::radius::CONTAINER)
+                    .outer_margin(Margin { left: theme::size::UNIT as i8, right: theme::size::UNIT as i8, top: 0, bottom: theme::size::UNIT as i8 }),
+            )
+            .show(ui, |ui| self.show_pdf_pane(ui));
+        panel.response.rect
+    }
+
+    /// The Compile toolbar, then the log or the PDF: the right pane in Split, the whole centre in PDF only.
+    pub(crate) fn show_pdf_pane(&mut self, ui: &mut Ui) {
+        // The toolbar strip sits on `surface` with the card's top corners; the pages below fill
+        // the card on `canvas`, so no band of another colour frames them.
+        let tokens = theme::tokens(ui);
+        let round = theme::radius::CONTAINER as u8;
+        // No gap between the strip and its rule: a gap shows the canvas (grey in the light theme)
+        // as a band above the rule.
+        let gap = ui.spacing().item_spacing.y;
+        ui.spacing_mut().item_spacing.y = 0.0;
+        Frame::new()
+            .fill(tokens.surface)
+            .corner_radius(egui::CornerRadius { nw: round, ne: round, sw: 0, se: 0 })
+            .inner_margin(Margin::symmetric(theme::size::PAD as i8, 0))
+            .show(ui, |ui| self.show_pdf_toolbar(ui));
+        theme::rule(ui);
+        ui.spacing_mut().item_spacing.y = gap;
+        // Pages and log stay clear of the rounded corners by a few points of the card's own fill.
+        let inset = (theme::radius::CONTAINER / 2.0) as i8;
+        Frame::new().inner_margin(Margin { left: inset, right: inset, top: 0, bottom: inset }).show(ui, |ui| self.show_pdf_body(ui));
+    }
+
+    pub(crate) fn show_pdf_toolbar(&mut self, ui: &mut Ui) {
+        // As tall as the editor's tab row (the strip sits on its rule with no gap), so the rules
+        // under the file tree title, the editor tabs and this bar meet at one height.
+        let height = theme::size::TAB_BAR;
+        ui.horizontal(|ui| {
+            ui.set_min_height(height);
+            // Compile, or Cancel build while one runs; the arrow holds the build options and engines.
+            let busy = self.session.status().is_running();
+            let entries = self.build_entries();
+            let (label, icon) = if busy { (i18n::t("Stop compiling"), icons::CLOSE) } else { (i18n::t("Compile"), icons::BUILD) };
+            let split = widgets::split_action(ui, "compile", icon, label, i18n::t("Compile options"), &entries, true);
+            if split.activated {
+                if busy {
+                    self.cancel_build();
+                } else {
+                    self.build(ui.ctx());
+                }
+            }
+            if let Some(pick) = split.chosen {
+                self.apply_build_pick(ui.ctx(), pick);
+            }
+            if busy {
+                components::spinner(ui);
+            }
+            let (errors, warnings) =
+                self.session.diagnostics().iter().fold((0usize, 0usize), |(errors, warnings), diagnostic| match diagnostic.severity {
+                    Severity::Error => (errors + 1, warnings),
+                    Severity::Warning => (errors, warnings + 1),
+                    _ => (errors, warnings),
+                });
+            if self.right_tab == RightTab::Log {
+                if components::secondary_button(ui, i18n::t("Back to PDF")).clicked() {
+                    self.right_tab = RightTab::Preview;
+                }
+            } else {
+                let log_label = match (errors, warnings) {
+                    (0, 0) => i18n::t("Compile log").to_owned(),
+                    (0, 1) => i18n::t("Compile log, 1 warning").to_owned(),
+                    (0, warnings) => i18n::tf("Compile log, {count} warnings", &[("count", &warnings.to_string())]),
+                    (1, _) => i18n::t("Compile log, 1 error").to_owned(),
+                    (errors, _) => i18n::tf("Compile log, {count} errors", &[("count", &errors.to_string())]),
+                };
+                // A hairline after Compile, then the log and export, the same size; the log's count
+                // sits on its corner, as on Overleaf's logs button.
+                theme::vrule(ui);
+                let log = icons::icon_button(ui, icons::LOG, &log_label);
+                let tokens = theme::tokens(ui);
+                if errors > 0 {
+                    widgets::count_over(ui, log.response.rect, errors, tokens.error);
+                } else if warnings > 0 {
+                    widgets::count_over(ui, log.response.rect, warnings, tokens.warning);
+                }
+                if log.clicked() {
+                    self.right_tab = RightTab::Log;
+                }
+            }
+            if self.right_tab == RightTab::Preview {
+                if icons::icon_button_enabled(ui, icons::EXPORT, i18n::t("Export PDF"), self.loaded_pdf.is_some()).clicked() {
+                    self.export_pdf();
+                }
+                self.pdf.toolbar(ui);
+            }
+        });
+    }
+
+    pub(crate) fn show_pdf_body(&mut self, ui: &mut Ui) {
+        if self.right_tab == RightTab::Log {
+            self.show_log_cards(ui);
+            return;
+        }
+        self.pdf.body(ui, !self.is_typst());
+        if let Some((page, x, y)) = self.pdf.take_click() {
+            if let Some(point) = self.session.sync_inverse(page, x, y) {
+                self.open_file_at(&point.file, point.line);
+            } else {
+                self.notify_error(i18n::t("No SyncTeX entry at this position"));
+            }
+        }
+    }
+
+    /// Overleaf's → / ← buttons on the divider: code to PDF, and PDF (the page in view) to code.
+    pub(crate) fn show_sync_buttons(&mut self, ctx: &egui::Context, pdf: egui::Rect) {
+        // Syncing needs this build's SyncTeX index, not just a PDF found on disk.
+        if self.is_typst() || self.loaded_pdf.is_none() || self.session.synctex().is_none() || self.right_tab != RightTab::Preview {
+            return;
+        }
+        let tokens = theme::tokens_ctx(ctx);
+        egui::Area::new(Id::unique("typesetcraft-sync-buttons"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(pos2(pdf.left() - 15.0, pdf.center().y - 30.0))
+            .show(ctx, |ui| {
+                Frame::new()
+                    .fill(tokens.raised)
+                    .stroke(egui::Stroke::new(1.0, tokens.separator))
+                    .corner_radius(theme::radius::MD)
+                    .inner_margin(Margin::same((theme::spacing::XS / 2.0) as i8))
+                    .show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        if icons::icon_button(ui, icons::SYNC_TO_PDF, i18n::t("Go to code location in PDF")).clicked() {
+                            self.sync_forward();
+                        }
+                        if icons::icon_button(ui, icons::SYNC_TO_CODE, i18n::t("Go to PDF location in code")).clicked() {
+                            match self.pdf.view_anchor().and_then(|(page, x, y)| self.session.sync_inverse(page, x, y)) {
+                                Some(point) => self.open_file_at(&point.file, point.line),
+                                None => self.notify_error(i18n::t("No SyncTeX entry at this position")),
+                            }
+                        }
+                    });
+            });
+    }
+
+    /// The compiler's log in the code font. Only the lines in view are laid out, so a long log
+    /// scrolls as fast as a short one.
+    pub(crate) fn show_raw_log(&mut self, ui: &mut Ui) {
+        let tokens = theme::tokens(ui);
+        let log = self.session.log_text().to_owned();
+        if log.is_empty() {
+            components::empty_state(ui, icons::FILE, i18n::t("No log yet"), i18n::t("No diagnostics. Compile to check the document."), None);
+            return;
+        }
+        // Search: only the lines that contain the text (ignoring case), the matches marked.
+        ui.add_space(theme::spacing::XS);
+        components::field(
+            ui,
+            i18n::t("Search the log"),
+            &mut self.log_query,
+            components::FieldOptions { search: true, fill: true, placeholder: Some(i18n::t("Search the log")), ..Default::default() },
+        );
+        let query = self.log_query.trim().to_lowercase();
+        let lines: Vec<&str> = log.lines().filter(|line| query.is_empty() || line.to_lowercase().contains(&query)).collect();
+        if !query.is_empty() {
+            let count = i18n::tf("{count} matching lines", &[("count", &lines.len().to_string())]);
+            let status = ui.label(RichText::new(count).small().color(tokens.text_secondary));
+            ui.ctx().accesskit_node_builder(status.id, |node| node.set_live(egui::accesskit::Live::Polite));
+        }
+        ui.add_space(theme::spacing::XS);
+        let row = ui.text_style_height(&fonts::code_small());
+        let font = ui.style().text_styles.get(&fonts::code_small()).cloned().unwrap_or_default();
+        let mark = theme::pdf_search(ui);
+        ScrollArea::both().id_salt("raw-log").auto_shrink([false, false]).show_rows(ui, row, lines.len(), |ui, range| {
+            for line in &lines[range] {
+                let job = log_line_job(line, &query, &font, tokens.text_secondary, mark);
+                ui.add(egui::Label::new(job).extend());
+            }
+        });
+    }
+
+    pub(crate) fn show_log_cards(&mut self, ui: &mut Ui) {
+        let diagnostics = self.session.diagnostics().to_vec();
+        let count = |severity: Severity| diagnostics.iter().filter(|diagnostic| diagnostic.severity == severity).count();
+        ui.add_space(theme::spacing::SM);
+        ui.horizontal(|ui| {
+            // Problems as cards, or the compiler's own log.
+            let views = [Entry::new(false, i18n::t("Problems")), Entry::new(true, i18n::t("Raw log"))];
+            components::segmented(ui, i18n::t("Log view"), &mut self.log_raw, &views);
+            if self.log_raw {
+                let (kind, density) = (components::Kind::Ghost, components::Density::Compact);
+                if components::button_with(ui, i18n::t("Copy log"), kind, None, density, true).clicked() {
+                    ui.ctx().copy_text(self.session.log_text().to_owned());
+                }
+            }
+        });
+        if self.log_raw {
+            self.show_raw_log(ui);
+            return;
+        }
+        if !diagnostics.is_empty() {
+            let filters = [
+                Entry::new(LogFilter::All, format!("{} {}", i18n::t("All"), diagnostics.len())),
+                Entry::new(LogFilter::Errors, format!("{} {}", i18n::t("Errors"), count(Severity::Error))),
+                Entry::new(LogFilter::Warnings, format!("{} {}", i18n::t("Warnings"), count(Severity::Warning))),
+                Entry::new(LogFilter::Info, format!("{} {}", i18n::t("Info"), count(Severity::Info))),
+            ];
+            components::segmented(ui, i18n::t("Problem filter"), &mut self.log_filter, &filters);
+        }
+        ui.add_space(theme::spacing::XS);
+        let shown: Vec<(usize, &typesetcraft_log::Diagnostic)> =
+            diagnostics.iter().enumerate().filter(|(_, diagnostic)| self.log_filter.matches(diagnostic.severity)).collect();
+        let mut clicked = None;
+        ScrollArea::vertical().id_salt("build-log").auto_shrink([false, false]).show(ui, |ui| {
+            if diagnostics.is_empty() {
+                components::empty_state(ui, icons::CHECK, i18n::t("No problems"), i18n::t("No diagnostics. Compile to check the document."), None);
+            } else if shown.is_empty() {
+                components::empty_state(ui, icons::CHECK, i18n::t("Nothing here"), i18n::t("No logs at this level."), None);
+            }
+            let mut nav = widgets::KeyNav::default();
+            for (index, diagnostic) in shown {
+                let tone = match diagnostic.severity {
+                    Severity::Error => components::Tone::Bad,
+                    Severity::Warning => components::Tone::Warn,
+                    _ => components::Tone::Neutral,
+                };
+                let place = diagnostic.file.as_ref().map(|file| format!("{file}:{}", diagnostic.line.unwrap_or(0)));
+                // The whole card opens the source and explains the problem.
+                let response = components::problem_card(
+                    ui,
+                    ui.scope_id().with(("problem", index)),
+                    i18n::t(diagnostic.severity.label()),
+                    tone,
+                    place.as_deref(),
+                    &diagnostic.message,
+                    diagnostic.detail.as_deref(),
+                );
+                nav.add(&response, None, None);
+                if response.clicked()
+                    && let (Some(file), Some(line)) = (&diagnostic.file, diagnostic.line)
+                {
+                    clicked = Some((file.clone(), line, index));
+                }
+                ui.add_space(theme::spacing::SM);
+            }
+            nav.finish(ui);
+        });
+        if let Some((file, line, index)) = clicked
+            && let Some(project) = self.session.project()
+        {
+            let path = Path::new(&file);
+            let path = if path.is_absolute() { path.to_path_buf() } else { project.root().join(path) };
+            if project.contains(&path) {
+                self.open_file_at(&path, line);
+                self.explain_diagnostic(index);
+            }
+        }
+    }
+
+    pub(crate) fn load_pdf(&mut self) {
+        let built = self.session.last_good_pdf().map(Path::to_path_buf);
+        let existing = self.session.project().map(|project| project.main().with_extension("pdf")).filter(|path| path.is_file());
+        let Some(path) = built.or(existing) else {
+            self.pdf.clear();
+            self.loaded_pdf = None;
+            return;
+        };
+        match std::fs::read(&path) {
+            Ok(bytes) => {
+                self.pdf.load(bytes);
+                self.loaded_pdf = Some(path);
+            }
+            Err(error) => {
+                self.notify_error(i18n::tf("Could not read {path}: {error}", &[("path", &path.display().to_string()), ("error", &error.to_string())]))
+            }
+        }
+    }
+
+    pub(crate) fn export_pdf(&mut self) {
+        let Some(source) = self.loaded_pdf.clone() else {
+            self.notify_error(i18n::t("Compile the project before exporting a PDF"));
+            return;
+        };
+        let name = source.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_else(|| "document.pdf".into());
+        let Some(target) = rfd::FileDialog::new().set_title("Export PDF").set_file_name(name).add_filter("PDF", &["pdf"]).save_file() else {
+            return;
+        };
+        if target == source {
+            return;
+        }
+        match std::fs::copy(&source, &target) {
+            Ok(_) => self.notify(i18n::tf("Exported PDF to {path}", &[("path", &target.display().to_string())])),
+            Err(error) => self.notify_error(i18n::tf("Could not export the PDF: {error}", &[("error", &error.to_string())])),
+        }
+    }
+
+    pub(crate) fn sync_forward(&mut self) {
+        let Some(document) = self.session.active_document() else {
+            self.notify_error(i18n::t("No file is open"));
+            return;
+        };
+        let path = document.path.clone();
+        let line = self.cursor.0;
+        match self.session.sync_forward(&path, line) {
+            Some(point) => {
+                self.pdf.set_highlight(point.page, point.x, point.y);
+                self.notify(i18n::tf("PDF page {page}", &[("page", &point.page.to_string())]));
+            }
+            None => self.notify_error(i18n::t("No SyncTeX entry; compile with SyncTeX enabled first")),
+        }
+    }
+}
+
+/// A log line with every occurrence of `query` (lower case; empty for none) on the search fill.
+/// Matching ignores case by comparing lower-cased text where it keeps byte offsets (ASCII and
+/// most scripts); a line whose lower case changes length is shown without marks.
+fn log_line_job(line: &str, query: &str, font: &egui::FontId, color: egui::Color32, mark: egui::Color32) -> egui::text::LayoutJob {
+    let mut job = egui::text::LayoutJob::default();
+    let plain = egui::TextFormat { font_id: font.clone(), color, ..Default::default() };
+    let marked = egui::TextFormat { background: mark, ..plain.clone() };
+    let lower = line.to_lowercase();
+    if query.is_empty() || lower.len() != line.len() {
+        job.append(line, 0.0, plain);
+        return job;
+    }
+    let mut at = 0;
+    for (start, found) in lower.match_indices(query) {
+        if !line.is_char_boundary(start) || !line.is_char_boundary(start + found.len()) {
+            continue;
+        }
+        job.append(&line[at..start], 0.0, plain.clone());
+        job.append(&line[start..start + found.len()], 0.0, marked.clone());
+        at = start + found.len();
+    }
+    job.append(&line[at..], 0.0, plain);
+    job
+}
+
+#[test]
+fn log_search_marks_every_match_ignoring_case() {
+    let font = egui::FontId::monospace(12.0);
+    let job = log_line_job("Error: undefined error here", "error", &font, egui::Color32::GRAY, egui::Color32::YELLOW);
+    let marked: Vec<&str> = job
+        .sections
+        .iter()
+        .filter(|section| section.format.background == egui::Color32::YELLOW)
+        .map(|section| &job.text[section.byte_range.start.0..section.byte_range.end.0])
+        .collect();
+    assert_eq!(marked, vec!["Error", "error"]);
+    assert_eq!(job.text, "Error: undefined error here");
+}

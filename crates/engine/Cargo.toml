@@ -1,0 +1,22 @@
+[package]
+name = "typesetcraft-engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+typesetcraft-project.workspace = true
+typesetcraft-log.workspace = true
+typesetcraft-synctex.workspace = true
+typesetcraft-build.workspace = true
+typesetcraft-bib.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+flate2.workspace = true
+tempfile = "3"
+thiserror.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,564 @@
+# Kế hoạch UI TypesetCraft
+
+**Cập nhật:** 2026-11-29. **Phạm vi:** chỉ giao diện và hiệu năng của giao diện. TeX/Typst vẫn
+là process ngoài; không đổi build, lệnh engine hay định dạng project.
+
+**Mục tiêu:** một phong cách **hiện đại, thống nhất** trên mọi màn hình — nhìn một góc bất kỳ cũng
+nhận ra cùng một sản phẩm — và **nhanh**: không tốn CPU khi đứng yên, gõ không trễ với file lớn.
+
+File này mô tả *đích đến* và *thứ tự làm*. Phần nào làm xong thì chuyển vào
+[DESIGN-SYSTEM.vi.md](DESIGN-SYSTEM.vi.md) (nơi mô tả cái đang có).
+
+---
+
+## 1. Trạng thái (2026-11-29)
+
+| Phần | Trạng thái |
+|---|---|
+| P0–P7: đo, kit, toolbar, menu, rào chắn, snapshot | Xong; rào chắn ở §8 chạy trong `scripts/ui-check.sh` |
+| P2b: editor nhanh | `TextEdit` gõ ~3,5 ms (5.000 dòng); editor riêng (`line_editor.rs`) ~1,5 ms, dùng cho Visual, chưa mặc định cho Code |
+| P8: sửa theo review | Xong cả 9 bước; Codex 7,5/10 (`reviews/2026-11-29-p8-codex.md`) |
+| Phase V: Visual | V1–V5 xong, sửa theo review Codex; vẫn là lựa chọn, Code là mặc định |
+| Sau P8 | Tìm trong log, skeleton trang PDF, ảnh thu nhỏ dashboard, palette cuộn, PDF đọc/chọn bằng bàn phím và trình đọc màn hình, phím tắt theo Overleaf, chữ "Compile" thống nhất |
+
+**Còn lại:**
+
+- Thử tay: gõ tiếng Việt bằng bộ gõ thật trong Visual (vào/ra khối gập), Ctrl+K thật (vòng
+  focus), Orca/NVDA (cần bật trợ năng của desktop).
+- agy review Visual và gallery khi có hạn mức; chạy CI thật lần đầu.
+- Quyết định: editor riêng làm mặc định cho Code; font có chân cho Visual (cần tải).
+- MCP và danh mục lệnh (`crates/mcp`, chưa có).
+
+Diễn biến chi tiết từng phase, số đo và lỗi đã gặp ở §10.
+
+## 2. Ngôn ngữ thiết kế đích
+
+**Tinh thần:** công cụ chuyên nghiệp, yên tĩnh, gọn — kiểu editor hiện đại (phẳng, phân lớp bằng
+màu, ít viền, một màu nhấn). Nội dung (code, PDF) sáng rõ nhất; khung app lùi về sau.
+
+### 2.1. Bảy quy tắc
+
+1. **Nội dung nổi, khung chìm.** Chữ trên khung (`frame`) dùng `text_secondary`; chỉ nội dung và
+   mục đang chọn dùng `text_primary`.
+2. **Một màu nhấn, bốn việc:** hành động chính, mục đang chọn, focus, link. Không dùng accent để
+   trang trí. Màu trạng thái (`success`/`warning`/`error`) chỉ cho trạng thái.
+3. **Độ sâu bằng lớp, không bằng viền.** Hai vùng khác lớp tự tách nhau bằng màu; chỉ vùng *cùng
+   lớp* mới cần đường kẻ `separator`. Bóng đổ chỉ cho thứ nổi (`raised`).
+4. **Hình học theo cỡ:** bán kính tăng theo kích thước vật (§2.3); vật lồng nhau thì bán kính trong
+   = bán kính ngoài − khoảng đệm.
+5. **Một nhịp:** mọi khoảng cách thuộc thang 4/8/12/16/24/32; mọi chiều cao control 24/28/32.
+6. **Mọi thứ tương tác dùng một bộ trạng thái** (nghỉ → hover → nhấn → chọn → focus → tắt), cùng
+   màu, cùng thời gian chuyển.
+7. **Chữ ít cỡ, rõ vai:** bốn cỡ, ba độ đậm; câu viết hoa chữ đầu, nút bắt đầu bằng động từ.
+
+### 2.2. Chữ
+
+| Vai | Font | Cỡ / dòng | Đậm | Dùng cho |
+|---|---|---|---|---|
+| Heading | Inter | 24 / 32 | 600 | Tiêu đề trang ("All projects") |
+| Title | Inter | 16 / 24 | 600 | Tiêu đề dialog, panel |
+| Body | Inter | 13 / 20 | 400 | Chữ thường, mục danh sách |
+| Label | Inter | 13 / 20 | 500 | Nút, tab, nhãn field, tiêu đề cột |
+| Small | Inter | 12 / 16 | 400 | Gợi ý, đường dẫn, status bar, badge |
+| Code | JetBrains Mono | 13 / 20 (10–22) | 400/700 | Editor, log thô, mã trong dialog |
+
+Số đếm và thời gian dùng chữ số đều độ rộng (tabular) nếu font hỗ trợ.
+
+### 2.3. Hình học và độ nổi
+
+| Cỡ vật | Ví dụ | Bán kính | Viền | Bóng |
+|---|---|---|---|---|
+| Nhỏ | badge, checkbox, ô màu | 4 | `control_border` nếu là control | — |
+| Control | field, tab, row, segmented (nút, badge, switch: viên thuốc của craft-ui) | 6 | field: `control_border`; nút phụ: `separator` | — |
+| Vùng chứa | card, pane, bảng | 8 | `separator` khi cùng lớp với nền | — |
+| Nổi | menu, popup, tooltip, toast | 8 | `separator` | bóng 1: y 4, blur 12 |
+| Dialog | hộp thoại | 12 | `separator` | bóng 2: y 12, blur 32 + scrim |
+
+### 2.4. Mật độ và kích thước
+
+- Control: **28** (`Density::Regular`), **24** (`Density::Compact`, toolbar dày). craft-ui chỉ có hai cỡ, nên bỏ cỡ 32.
+- Đệm ngang nút 12 (8 nếu có icon trước chữ); khoảng icon–chữ 6; icon 16 trong control, 20 ở rail.
+- Thanh: top bar 32, tab 32, toolbar 36, status 24 (giữ như hiện nay).
+- Dialog rộng cố định ba cỡ: 400 / 560 / 720; đệm 20; khoảng giữa các nhóm 16.
+
+### 2.5. Chuyển động
+
+- Hover/nhấn/chọn: 100 ms ease-out, chỉ đổi màu nền.
+- Mở/đóng thư mục, menu, popup: 120 ms; panel ẩn/hiện: 160 ms.
+- Tắt hết khi bật giảm chuyển động. Không lặp, không nảy; chuyển động không được gây repaint khi
+  đã xong.
+
+### 2.6. Icon và chữ trên UI
+
+- Material Symbols Outlined, một độ đậm; 16 trong control, 20 ở rail. Icon màu `text_secondary`,
+  đang chọn `accent_text`, nguy hiểm `error`.
+- Icon-only luôn có tooltip + tên AccessKit. Không dùng icon để trang trí cạnh mọi nhãn.
+- Câu viết hoa chữ đầu ("Open folder", không "Open Folder"); "…" chỉ khi mở dialog hỏi thêm.
+
+## 3. Bộ component (đích)
+
+Mọi màn hình chỉ được dùng các component này. Mỗi cái có test AccessKit + bàn phím và ảnh chụp
+hai theme.
+
+| Component | Biến thể | Ghi chú |
+|---|---|---|
+| `Button` | primary, secondary, ghost, danger; cỡ 24/28/32; có icon | Thay toàn bộ `ui.button`/`egui::Button` |
+| `IconButton` | ghost, toggle | 28 (16 icon), rail 36 (20 icon) — đã có một phần |
+| `SplitButton` | primary | Compile ▾ |
+| `SegmentedControl` | 2–4 mục, có số đếm | Lọc lỗi, chọn chế độ |
+| `Tabs` | editor (đóng được), panel | Một component cho tab file và tab Problems/Log |
+| `Row` / `TreeRow` | icon, mô tả phụ, phần đuôi | Đã có; thêm dòng phụ và badge |
+| `Field` | text, search, number, select | Nhãn trên, lỗi dưới, cao 28 |
+| `Checkbox`, `Switch`, `Radio` | — | Switch cho bật/tắt cài đặt |
+| `Menu` / `ContextMenu` | mục, phím tắt, phân nhóm, mục nguy hiểm | Thay menu egui mặc định: cao mục 28, lớp `raised` |
+| `Tooltip` | chữ, chữ + phím tắt | — |
+| `Card` | thường, chọn được | Bảng project, thẻ lỗi, template |
+| `Table` | tiêu đề sắp xếp, hàng chọn | Dashboard |
+| `Dialog` | 400/560/720, footer phải | Trên `DialogHost` (đã có) |
+| `Toast` | info/success/warning/error, có hành động | Xếp chồng, tự ẩn |
+| `Badge` | trung tính, trạng thái, số đếm | — |
+| `EmptyState` | icon, câu, hành động | Không còn màn hình trống trơn |
+| `Skeleton`, `Spinner`, `Progress` | — | Đang tải / đang build |
+| `CommandPalette` | lệnh + file | Dùng `Row` + `KeyNav` |
+
+craft-ui đã có gần hết bộ này; kit chỉ bọc lại để áp quy tắc §2. Các phase sau dùng tiếp component
+craft-ui thay vì tự vẽ: `ToastStack`/`Notice` cho toast, `Menu`/`MenuItem` cho menu,
+`FindingsList` cho Problems, `CommandSearch` cho command palette, `Table` cho dashboard,
+`Popover`/tooltip cho lớp phủ. Chỉ tự vẽ khi craft-ui không có (card, empty state, skeleton, rail,
+tab file, hàng cây đã có).
+
+## 4. Đích từng màn hình
+
+| Màn hình | Đích |
+|---|---|
+| Khung chung | Top bar, rail, status bar trên `frame`, chữ `text_secondary`; các pane là `surface` bo 8 cách nhau khe 4 |
+| Dashboard | Sidebar `Row`; tiêu đề Heading; thanh công cụ (Field tìm kiếm, nút chính 32); `Table` trong `Card`; thumbnail trang 1; `EmptyState` cho Archive/Trash rỗng |
+| Editor | `Tabs`; một toolbar 36 gồm nhóm định dạng · công tắc Code/Visual · breadcrumbs gộp vào bên phải; gutter mờ, dòng hiện tại nhạt; thanh tìm nổi trên `raised` |
+| PDF | Toolbar 36: `SplitButton` Compile có tiến độ, trang `n / N`, zoom dạng `Menu`; trang trên `canvas` có bóng nhẹ; `Skeleton` khi render |
+| Problems / Log | `Tabs` panel; `SegmentedControl` lọc có số; mỗi lỗi là `Card` (icon mức độ, file:dòng, thông điệp, Giải thích mở tại chỗ) |
+| Settings | Dialog 720: nav trái `Row`, nội dung phải theo nhóm có tiêu đề; `Switch` cho bật/tắt |
+| History | Danh sách snapshot `Row`; diff font code, cuộn ngang, tô từ thay đổi |
+| Thông báo | Một kiểu `Toast` góc dưới trái; lỗi build mở được Problems từ toast |
+
+## 5. Hiệu năng (điều kiện "xong" của mọi phase)
+
+Build release, tài liệu mẫu 5.000 dòng sinh trong test.
+
+| Chỉ số | Ngân sách |
+|---|---|
+| Đứng yên (không build, không toast) | 0 repaint/giây |
+| Một frame khi gõ trong 5.000 dòng | ≤ 4 ms (p95) |
+| Tô màu sau một phím | chỉ đoạn bị sửa |
+| Cuộn PDF 3 trang ở 100% | không frame > 16 ms khi texture đã có |
+| Dashboard 200 project | ≤ 50 ms tới frame đầu; thumbnail nạp nền, cache đĩa |
+| Chuyển động | dừng repaint ngay khi xong |
+
+Đo bằng HUD frame-time (`F12` khi build debug, chỉ đếm `unstable_dt` và số repaint); `puffin`
+(MIT/Apache) chỉ khi cần khoanh vùng sâu hơn.
+
+## 6. Cần duyệt trước (tải về / dependency)
+
+| Mục | Đề xuất | Giấy phép |
+|---|---|---|
+| Font code | JetBrains Mono Regular + Bold — **đã thêm** | OFL-1.1 |
+| Inter Medium | Inter 500 cho vai Label — **đã thêm** | OFL-1.1 |
+| Snapshot test | spike `egui_kittest` (có trong fork egui) với wgpu/lavapipe | MIT/Apache |
+| craft-libs | chưa nâng rev | — |
+| JPEG trong Visual | tính năng `jpeg` của `image` (zune-jpeg, đã có trong lockfile qua hayro) | MIT/Apache/Zlib |
+
+Asset mới ghi vào `ATTRIBUTION.md`; không GPL/LGPL/AGPL.
+
+## 7. Các phase
+
+Mỗi phase xong khi: test, clippy, fmt xanh; không màu thô; ảnh chụp sáng + tối; checklist
+DESIGN-SYSTEM §8; dòng tiếng Việt cho chuỗi mới; ngân sách §5 không xấu đi; DESIGN-SYSTEM cập nhật.
+
+| Phase | Nội dung | Kết quả nhìn thấy |
+|---|---|---|
+| **P0 Đo và sửa nóng** | HUD frame-time; cache tô màu theo đoạn; bỏ repaint định kỳ khi không có việc | Gõ mượt với file lớn, CPU 0 khi đứng yên |
+| **P1 Nền móng** | Token chữ (§2.2) thành `TextStyle` có tên; token bán kính, độ nổi, khoảng cách, thời gian chuyển động; font code + Inter Medium; nền editor = `surface`; một bóng chuẩn cho `raised` qua `install()` | Chữ, góc, bóng đều nhau ở mọi nơi |
+| **P2b Editor nhanh** | Bỏ quét cả file mỗi frame; galley theo dòng dưới `TextEdit`; spike editor riêng `--line-editor` (gõ ~1,5 ms, p95 ~2 ms); đo bằng `editor_frame_timing`, `highlight_timing` và HUD. Còn lại: thử IME và trình đọc màn hình thật rồi mới bật mặc định | Gõ ≤ 4 ms với 5.000 dòng |
+| **P2 Bộ component** | Làm đủ §3 trong `components.rs`/`widgets.rs`; một trang "gallery" ẩn (`--gallery`) hiện mọi component, mọi trạng thái, hai theme | Có chỗ duy nhất để nhìn và chụp cả bộ |
+| **P3 Khung + Editor** | Áp §4 cho khung, tab, toolbar, breadcrumbs, gutter, thanh tìm | Màn hình chính thống nhất |
+| **P4 PDF + Problems** | Toolbar PDF, skeleton; Problems/Log dạng thẻ, log thô cuộn ảo | — |
+| **P5 Dashboard + Settings + History** | Bảng, thumbnail, empty state; Settings 720; diff cuộn ngang | Mọi màn hình cùng một ngôn ngữ |
+| **P6 Lớp phủ** | Toast, menu, tooltip, command palette (`Ctrl+Shift+P`) | — |
+| **P7 Khoá lại** | Rào chắn §8 thành lỗi CI; snapshot test nếu spike §6 chạy được | Không quay lại kiểu cũ |
+| **V Trình soạn thảo Visual** | Công tắc Code \| Visual; Visual chạy trên `line_editor.rs`: sửa mã nguồn, dòng ngoài con trỏ vẽ đã định dạng; các bước ở mục V bên dưới | Soạn LaTeX như Overleaf Visual |
+| **P8 Hoàn thiện theo review** | Review từng màn hình bởi agy (6/10) và Codex (7/10), 2026-11-28; các bước ở mục P8 bên dưới | Không còn chữ bị cắt, control lệch kit, hộp thoại mờ |
+
+P0 và P1 làm trước; P3–P6 chạy song song được sau P2.
+
+**P8 bước 1 và 2 xong (2026-11-28):** hộp thoại xác nhận vẽ với nút bình thường (chỉ phần nền
+bị tắt; test `a_confirmation_keeps_its_own_buttons_enabled`). Mọi ô nhập, ô chọn, checkbox, slider
+ngoài kit đã sang `field`/`select`/`check` của kit (dashboard, project search, bibliography,
+palette, history, Settings, các hộp thoại DOI/đường dẫn/sửa mục bib/đổi tên/trích dẫn/chính tả,
+tìm trong PDF). Project search: ô rộng hết panel, Enter để tìm, nút ở dòng dưới. Cỡ chữ editor là
+danh sách "13 pt". Còn 3 ô thô có lý do: ô Find/Replace của thanh tìm (Shift+Enter, Escape trả
+focus cho editor) và ô số trang PDF; rào chắn `raw_inputs` giữ con số này chỉ giảm. Palette đóng
+bằng Escape qua `escape_mods` vì craft-ui giữ Escape của text field đang focus.
+
+**Thanh Compile như Overleaf (2026-11-28):** `widgets::split_action` vẽ Compile thành thanh accent
+thon 26 px, góc `radius::MD`, icon và chữ, vạch mảnh, phần mũi tên 24 px mở menu craft-ui; hover và
+nhấn riêng từng phần. Sau Compile là vạch ngăn, rồi Log (icon trang có dòng, số lỗi đè ở góc) và
+Export cùng cỡ. Bên phải: ô trang "1 / 3" cao bằng thanh Compile, vạch ngăn, zoom. Hai nút vuông
+(thumbnail, đảo màu) và hai mũi tên chuyển trang chuyển vào menu zoom. Dashboard và History cũng
+chỉ tắt phần nền khi có hộp thoại xác nhận. Review sau bước 1–2 (agy, Codex) ở `docs/reviews/`:
+chưa xử lý là vòng focus của craft-ui chỉ hiện khi focus từ bàn phím (palette mở bằng cờ không có
+vòng; Ctrl+K cần thử tay), nút Primary tắt ở theme tối hơi tối, viền field sáng hơi nhạt, Provider
+và Model lệch mép trái, "71% ▾" còn dùng ký tự ▾ thay vì icon.
+
+**Sau review (2026-11-28):** thanh định dạng xếp lại theo nhóm, lề và khoảng cách đều; công tắc
+Code/Reading vẽ lại cao bằng các nút; tiêu đề File tree cùng độ cao với hàng tab và thẳng hàng với
+cây; nút chính đang tắt vẽ như nút phụ; viền control của craft-ui ghim vào `control_border`; dòng
+Settings có cột control cố định, Provider/Model chung mép, cảnh báo API key căn trái. Còn: mép phải
+ô Model ngắn hơn select khoảng 4 px.
+
+**P8 bước 5–8 xong (2026-11-29):** status bar thật sự cao 24 px (khung mặc định của panel ăn
+9 px và cắt chữ). Toolbar PDF cao bằng hàng tab, nên ba đường kẻ đầu pane cùng một độ cao. Hộp
+thoại dùng lề `roomy` của craft-ui. Settings: kẻ dưới tiêu đề và giữa cột điều hướng; mọi hàng là
+tiêu đề + mô tả bên trái, control bên phải, công tắc kết thúc ở mép phải của ô chọn; hiện mặc định
+thật ("Mặc định dự án (Latexmk)", "Mặc định (en_US)"); độ rộng không đổi giữa các tab. Token mới
+`divider` (line.divider) cho đường kẻ trên lớp nổi, vì ở theme tối `separator` trùng màu
+`raised`. Kit: `kbd` dạng phím; Danger đỏ đậm chữ trắng (ghim `StatusBadSolid*` và
+`TextOnStatus`); viền badge trung tính dùng `separator`; logo vuông 24 px. Empty state cho
+Bibliography (có "Nhập tệp .bib…") và cho tìm kiếm không có kết quả. History: "…/method.tex",
+trạng thái là badge, diff luôn hiện thanh cuộn. Dashboard: ô chọn tất cả, tên và đường dẫn giữa
+dòng. Gallery: công tắc Code | Visual.
+
+**P8 bước 9 (2026-11-29):** chụp lại 28 màn hình; Codex chấm 7,5/10
+(`docs/reviews/2026-11-29-p8-codex.md`), xác nhận các sửa ở bước 5–8. agy chưa review được (hết hạn
+mức, cần gửi lại khi reset). Đã sửa thêm theo Codex: theme sáng lộ dải canvas 4 px trên đường kẻ
+toolbar PDF (bỏ khe giữa toolbar và kẻ); trạng thái API key là câu đầy đủ chiều rộng dưới dòng thay
+vì bị ép trong cột control; hộp thoại Trust đặt đường dẫn trên dòng riêng. Còn lại, chuyển sang
+việc khác: Visual còn hiện mã preamble/`\input`/khoá nhãn thô (phase V2–V3, đã làm); chữ PDF hơi
+mờ ở 71% (**đã sửa 2026-11-29:** trang được dựng ở `zoom × ppp` nhưng làm tròn xuống, ví dụ
+435×563 px, rồi kéo giãn vào ô 436×564,2 px với lọc LINEAR nên mọi pixel bị nội suy lại; giờ vẽ
+đúng kích thước pixel của texture từ một góc pixel, lọc NEAREST, test
+`a_page_texture_is_drawn_one_texel_per_pixel`); chưa chụp tìm kiếm không có kết quả và menu đang mở để review.
+
+**Phase V, Trình soạn thảo Visual (từ 2026-11-28, thay chế độ Reading chỉ đọc):**
+
+- V1 (làm trước): Code \| Visual; Visual luôn dùng `line_editor.rs`. Dòng sau `\begin{document}` không
+  chứa con trỏ vẽ đã định dạng: `\section`… thành tiêu đề cỡ lớn, `\textbf`/`\textit`/`\emph`/
+  `\texttt`/`\underline`, `\item` thành dấu đầu dòng, `\label`/`\ref`/`\cite`/`\eqref` thành khoá màu
+  nhấn, `$…$` in nghiêng màu math, `\%`/`\&`/`~` thành ký tự, comment mờ. Dòng có con trỏ hiện mã thô.
+  Mỗi ký tự hiển thị nhớ vị trí byte nguồn, nên click, ↑/↓, chọn và trình đọc màn hình vẫn đúng chỗ.
+  Typst: `=` tiêu đề, `*đậm*`, `_nghiêng_`, `-` đầu dòng.
+  **V1 xong (2026-11-29):** `visual.rs` (định dạng một dòng, mỗi ký tự giữ byte nguồn) và
+  `line_editor.rs` (`Options::visual`: dòng ngoài con trỏ đã định dạng, dòng con trỏ là nguồn, chiều
+  cao dòng đo theo từng dòng, luôn ngắt dòng). Click, ↑/↓, vùng chọn, IME, undo, chính tả và trình
+  đọc màn hình đi qua bảng byte nguồn. Code vẫn là `TextEdit` (hoặc line editor với `--line-editor`);
+  Visual luôn là line editor. Chế độ Reading chỉ đọc đã bỏ. Chưa: công thức dạng ảnh, hình, bảng,
+  danh sách lồng thụt cấp, `\maketitle` hiện khối tiêu đề, thử IME thật trong Visual.
+- V2: công thức hiển thị bằng ảnh (dùng `math_preview` sau khi tin cậy project), `figure` hiện ảnh nhỏ.
+- V3: bảng `tabular` dạng lưới chỉ xem; danh sách lồng nhau thụt theo cấp.
+  **V2 và V3 xong (2026-11-29):** `visual::scan_latex` quét cả tài liệu (0,7 ms cho 5.000 dòng,
+  chạy lại sau mỗi sửa) để biết độ sâu danh sách và các *khối gập*: preamble, công thức hiển thị
+  (`equation`/`align`/… và `\[ \]`), `tabular`, dòng `\includegraphics`. Khi con trỏ ở ngoài, khối
+  gập là một dòng; con trỏ đi vào thì cả khối mở thành mã nguồn (như Overleaf). Preamble thành dòng
+  "› Phần mở đầu · N dòng"; `\maketitle` hiện tiêu đề và tác giả. Công thức là ảnh do TeX dựng (chỉ
+  khi đã cho phép build; trước đó là chữ nghiêng màu toán); hình là ảnh nhỏ (PNG, hoặc trang đầu của
+  PDF qua craft-pdf; JPEG đọc được từ 2026-11-29, decoder zune-jpeg đã có sẵn trong lockfile).
+  `visual_assets.rs` làm từng việc một trên luồng riêng, chỉ đọc file trong thư mục dự án. Bảng vẽ
+  thành lưới, hàng đầu đậm. Danh sách thụt theo cấp, dấu đổi theo cấp (• ◦ ▪), danh sách đánh số
+  dùng 1. / a. / i.; dòng chỉ có lệnh cấu trúc (`\begin{itemize}`, `\centering`) không chiếm chỗ.
+  `\ref`/`\cite` và `\label` là chip; `\input` là chip "→ đường dẫn". Ảnh xem lại:
+  `cargo test -p typesetcraft-ui-egui visual_picture -- --ignored` với `VISUAL_PICTURE=…png`.
+  Chưa: chú thích `figure` (caption) gắn với ảnh, bảng có `\multicolumn`, thử IME thật trong khối.
+- V4: toolbar (B, I, H, …) trong Visual áp vào vùng chọn như Code; IME và undo như Code.
+  **V4 xong (2026-11-29):** đã đúng sẵn qua đường lệnh chung (session → line editor nhận sửa đổi
+  từ ngoài thành một bước undo); test `visual_mode_takes_format_commands_undo_and_typing` khoá
+  lại: chọn chữ, Italic, một Undo/Redo lấy lại cả lệnh, gõ phím và IME tiếng Việt vào mã nguồn.
+  Phím tắt theo Overleaf (2026-11-29, theo lựa chọn của người dùng): Ctrl/⌘ Enter compile,
+  Ctrl/⌘ B in đậm, Ctrl/⌘ I in nghiêng (menu Format, palette, bảng phím tắt; test
+  `overleaf_shortcuts_format_and_compile`).
+- V5: chụp so với Overleaf, review agy/Codex, đặt Visual làm lựa chọn thường dùng.
+  **V5 (2026-11-29):** so với Visual của Overleaf (chỉ xem): preamble gập thành thanh rộng
+  "Hiện phần mở đầu ⌄" như Overleaf. Không theo: font có chân và nền trang trắng (cần font mới,
+  tức là tải về; app giữ theme của mình). Lựa chọn Code | Visual được nhớ giữa các lần mở
+  (`ui.json`, `editor_view`); mặc định vẫn là Code. Review Codex 6/10
+  (`docs/reviews/2026-11-29-visual-codex.md`, agy hết hạn mức). Đã sửa theo review: khối chỉ gập
+  khi đứng riêng trên dòng của nó (không nuốt chữ trước/sau, `\includegraphics…\caption` giữ
+  nguồn, chữ sau `\begin{document}` ra khỏi preamble); `\verb` và `verbatim`/`lstlisting`/`minted`
+  không bao giờ là cấu trúc; môi trường lồng nhau đóng đúng chỗ, khối chưa đóng giữ nguồn;
+  danh sách đọc theo thứ tự trên dòng, `\item` ngoài danh sách giữ nguồn; `\href` chỉ hiện nhãn,
+  `\url` gạch chân, lệnh lạ giữ cả nhóm ngoặc lồng; ngoặc thoát `\}` không đếm. Vùng chọn qua khối
+  gập phủ cả khối. Ảnh công thức khoá theo macro của preamble (đổi `\newcommand` thì dựng lại, lỗi
+  thì thử lại), hình xem lại thời điểm sửa file mỗi 2 giây, quá 256 texture thì làm lại từ đầu,
+  trang PDF được giới hạn 2.048 px một cạnh trước khi dựng. Công thức là mặt nạ tô màu chữ (không
+  còn thẻ trắng ở theme tối); bảng và hình căn lề trái như văn bản; chip tham chiếu tô nhạt màu
+  nhấn; công thức chưa có ảnh ghi lý do ("Cho phép build để xem công thức đã dựng").
+  Ba điểm còn lại của review đã sửa (2026-11-29): PageUp/PageDown đi theo khoảng cách hiển thị
+  (khối gập tính bằng chiều cao của nó; test `page_down_moves_by_what_is_drawn_not_by_folded_source_lines`);
+  thanh preamble là nút disclosure riêng (Tab tới được, Enter/Space/chuột/trình đọc màn hình mở
+  preamble, role Button, `expanded = false`, vòng focus; test
+  `the_folded_preamble_is_a_disclosure_button`); hình được mở trước rồi mới xác minh file đã mở
+  nằm trong dự án (device + inode), đọc qua chính handle đó, PNG giải mã có giới hạn 8.192 px một
+  cạnh và 256 MiB (test `a_figure_swapped_for_an_outside_file_is_not_read`). Còn: thử IME tiếng
+  Việt thật bằng tay trong khối gập.
+  **Thêm (2026-11-29):** môi trường tự định nghĩa giữ nguyên `\begin{…}{…}` như Overleaf; figure,
+  table, center không hiện dấu và ẩn tuỳ chọn vị trí `[h]`; `\caption` hiện "Chú thích:" rồi chữ
+  nghiêng; bảng hỗ trợ `\multicolumn` (ô gộp cột, không kẻ dọc bên trong).
+
+**P8, thứ tự đề xuất** (cả hai reviewer cùng nêu, hoặc đã kiểm lại trên ảnh chụp):
+
+1. Hộp thoại xác nhận bị mờ: `frame()` gọi `ui.disable()` lên cả cửa sổ trước `show_dialogs`, nên
+   Cancel và "Trust and build" trông như bị tắt. Chỉ tắt phần nền.
+2. Ô nhập và chọn ngoài kit: `TextEdit::singleline` (dashboard, project search, bibliography,
+   palette, model AI), `ComboBox` (mọi trang Settings), `Checkbox` (dashboard), `Slider` (cỡ chữ).
+   Dùng `search_field`, thêm `select` vào kit với độ rộng thống nhất; thêm hai mẫu này vào rào
+   chắn §8. Ô nhập phải thấy viền ở cả hai theme (sáng: lẫn vào nền; tối: hộp đen).
+3. Project search: nút bị cắt thành "Sea…"; ô nhập rộng hết panel, tìm bằng Enter.
+4. ~~Reading~~: thay bằng Visual (phase V); các lỗi của Reading không còn áp dụng.
+5. Hình học khung: status bar thấp hơn 24 px, pane PDF thiếu bo góc và có viền `surface` thừa,
+   ba đường kẻ đầu pane ở ba độ cao, toolbar editor thiếu `PAD`, nút log dùng icon file (cần
+   icon log/chẩn đoán vì Problems đã bỏ khỏi rail).
+6. Hộp thoại: padding 20 px, kẻ dưới tiêu đề Settings và giữa cột điều hướng; nhịp dòng đều;
+   "13 pt"; cảnh báo API key căn trái; hiện giá trị mặc định thực (engine, ngôn ngữ chính tả).
+7. Kit: `kbd` có dạng phím, nút Danger, viền badge trung tính nhẹ hơn, brand mark vuông, empty
+   state cho Search/Bibliography kèm hành động (thêm `.bib`, hướng dẫn API key). Mọi thay đổi
+   gallery gửi agy và Codex review.
+8. History và dashboard: cắt giữa tên file (`…/method.tex`), dấu hiệu cuộn ngang trong diff,
+   padding dòng bảng, chọn tất cả.
+9. Chụp lại mọi màn hình kèm trạng thái build, Problems/log thô, focus bàn phím; review lại.
+
+Chưa thống nhất: palette (agy: ô nhập thô, heading lệch, giới hạn 12 dòng; Codex: ổn); pane PDF
+(chỉ agy); status bar (chỉ Codex, ảnh chụp cho thấy chữ sát mép dưới).
+
+## 8. Rào chắn để giữ thống nhất
+
+**Đã bật** trong `scripts/ui-check.sh` (chạy trong CI), baseline ở `scripts/ui-baseline.txt`
+(2026-11-28, sau P7: tất cả bằng 0). Mỗi số chỉ được
+giảm; tăng thì script fail, giảm thì script nhắc hạ baseline. Mục tiêu về 0 ở P7.
+
+| Kiểm tra | Cho phép ở |
+|---|---|
+| `ui.button(`, `egui::Button::new`, `selectable_label`, `CollapsingHeader`, `ui.separator()` | `components.rs`, `widgets.rs` |
+| `corner_radius(<số>)`, `CornerRadius::same(<số>)` | `theme.rs`, `widgets.rs` |
+| `Margin::same/symmetric(<số>)`, `add_space(<số>)` | `theme.rs`, `components.rs` |
+| `.size(<số>)`, `.small()` trên `RichText` | `theme.rs`, `fonts.rs` |
+| `TextEdit::singleline`, `ComboBox::`, `egui::Checkbox`, `egui::Slider` (`raw_inputs`, baseline 1) | `components.rs`, `widgets.rs` |
+| `Color32::from_*` | `theme.rs` (đã có) |
+| Dòng dịch không ai dùng: mọi khoá trong `i18n/vi/typesetcraft.tsv` phải có trong mã nguồn | toàn bộ (thêm 2026-11-29) |
+
+## 9. Ngoài phạm vi
+
+Realtime/cloud, đổi build pipeline, LSP, theme do người dùng tự tạo (chỉ sáng/tối).
+
+## 10. Nhật ký tiến độ
+
+Ghi theo thời điểm, để biết vì sao code như hiện nay. Phần còn đúng đã chuyển vào
+[DESIGN-SYSTEM.vi.md](DESIGN-SYSTEM.vi.md) và [ARCHITECTURE.vi.md](ARCHITECTURE.vi.md).
+
+### 10.1. P0–P7 (2026-11-28)
+
+Đã có: bốn lớp màu có contrast test, widget tự vẽ (rail, tab, row, toggle) dùng chung một bộ
+trạng thái, phím mũi tên trong cây, lưới 4 px cho các thanh.
+
+**P7 (2026-11-28):** ratchet về **0** cho cả bốn số đếm và khoá ở 0 — từ giờ CI fail nếu một màn
+hình dùng lại nút egui thô (`ui.button`, `Button::new`, `selectable_label`, `CollapsingHeader`,
+`ui.separator()`) hoặc khoảng cách/bán kính/cỡ chữ viết số ngoài `theme.rs`/`components.rs`. Các nút
+dialog theo loại (Primary/Secondary/Ghost), danh sách trong dialog thành `row`/`menu_radio`, gợi ý lệnh
+là `components::chip` (vẽ bằng egui vì cần chuyển focus thật theo id), logo và chip math/citation của
+Reading view là component kit. **Snapshot test xong:** `egui_kittest` (feature `wgpu`, không dùng `snapshot`) render
+gallery và editor ở hai theme bằng wgpu/lavapipe, so với PNG trong `crates/ui-egui/tests/snapshots/`
+(`snapshots.rs`; ngưỡng ~25 pixel/1,28 M — đổi bán kính control từ 6 xuống 3 đã làm test fail; chạy
+lại 3 lần không lệch pixel nào). Cập nhật bằng `UPDATE_SNAPSHOTS=1`; máy không có Vulkan thì bỏ qua,
+trừ khi đặt `REQUIRE_SNAPSHOTS=1`. CI cài `mesa-vulkan-drivers` (lavapipe), đặt `REQUIRE_SNAPSHOTS=1` và
+tải `*.new.png` lên artifact `changed-snapshots` khi fail (chưa chạy thật trên CI). Snapshot đã bắt được ba lỗi thật: (1) cache galley của editor
+giữ layout cũ khi atlas font dựng lại → chữ rác (giờ khoá theo `atlas_generation`); (2) "▾" không có
+trong Inter → JetBrains Mono làm font dự phòng; (3) editor không có tên AccessKit (giờ "Source of
+<file>"). Test cần craft-ui nhận theme mỗi frame (`fonts::craft_input`) như `raw_input_hook` của app. Hiệu
+năng: test cấu trúc `an_edit_recolours_only_what_it_can_affect` chạy trong CI; số đo thời gian là test
+`highlight_timing` (`--ignored`, release).
+
+**P2b xong phần đo được (2026-11-28), chưa đạt p95:** đo cả frame app (test
+`editor_frame_timing`, `--ignored`, release, 5.000 dòng không dòng trống, 100 frame) thay vì chỉ
+phần tô màu. Hoá ra phần lớn thời gian không nằm ở `TextEdit` mà ở những việc quét cả file mỗi
+frame. Đã sửa, vẫn giữ `TextEdit` (IME, undo, chọn, AccessKit không đổi):
+
+- tìm công thức dưới con trỏ chỉ trong đoạn (TeX dừng math ở dòng trống, tối đa 200 dòng mỗi
+  phía) và bằng tìm byte (7 ms → ~0,1 ms);
+- số dòng, cột, độ dài dòng dài nhất lấy từ `text_index.rs`, chỉ vá phần bị sửa;
+- đếm từ ở status bar chờ 0,5 s sau phím cuối (5 ms mỗi phím);
+- gợi ý lệnh tìm vị trí byte của con trỏ theo khối 64 byte (`completion::byte_offset`);
+- gutter chỉ vẽ số dòng đang thấy;
+- `highlight::Cache::line_galley`: mỗi dòng một galley, một phím chỉ layout lại các dòng đã đổi
+  rồi ghép (`Galley::concat`), tách dòng đúng như cache của egui. Test
+  `line_galleys_match_a_whole_layout_after_every_edit` so hàng, mesh và `is_empty()` với layout cả
+  văn bản của egui. Trước đây, sau một frame đứng yên egui đã xoá cache đoạn nên phím kế tiếp
+  layout lại cả 5.000 dòng.
+
+| Frame (median / p95) | Trước | Sau |
+|---|---|---|
+| Đứng yên | 9,9 ms | 1,4 / 1,8–2,2 ms |
+| Gõ một phím | 23 ms | 3,4–3,7 / 4,6–5,3 ms |
+| Cuộn | 10,5 ms | 2,0–2,2 / 2,9–3,1 ms |
+
+Median đã dưới 4 ms; p95 thì chưa. Phần còn lại cố định là của `TextEdit` trong fork egui: mỗi
+phím nó chép cả buffer vài lần (`prev_text`, trạng thái undo, sự kiện `ValueChanged`), khoảng
+1,3 ms ở 5.000 dòng. Để xuống thêm cần sửa fork egui (thay đổi ở upstream) hoặc làm widget soạn
+thảo riêng. Spike widget riêng chưa làm: rủi ro chính là IME tiếng Việt. Chính tả vẫn đi đường
+layout cả văn bản, nhưng gạch chân chỉ có khi văn bản chưa sửa sau lần kiểm tra.
+
+**Spike editor riêng (2026-11-28, `--line-editor` hoặc `TYPESETCRAFT_LINE_EDITOR=1`):**
+`line_editor.rs` thay `TextEdit` khi bật cờ. Nó layout một dòng khi cần lần đầu, chỉ vẽ các dòng
+đang thấy, không chép cả buffer mỗi phím. Mặc định vẫn là `TextEdit`. Các phần giữ tương thích:
+
+- con trỏ và vùng chọn nằm trong `TextEditState` cùng id, nên go-to-line, find, completion,
+  format chạy không đổi;
+- IME đi qua `egui::ime_context::ImeContextTracker` của fork: pre-edit nằm trong buffer, commit
+  thay nó, surrounding text và ô con trỏ gửi cho nền tảng;
+- undo là hiệu giữa hai frame, nên sửa từ menu Format, rewrite, replace all cũng thành một bước;
+  ký tự gõ liền gộp một bước. Mỗi file giữ lịch sử undo riêng khi đổi tab; file bị sửa lúc vắng
+  mặt (nạp lại, thay thế trong cả project) quay lại với thay đổi đó là thêm một bước.
+- gạch chân chính tả như editor cũ (nét trong section của job), nhưng chỉ layout lại các dòng
+  được thêm hoặc bỏ dấu; gõ một phím bỏ dấu ngay trong frame đó. Test so ảnh: 0 pixel khác
+  `TextEdit` (`line_editor_underlines_spelling_like_text_edit`).
+- trình đọc màn hình nhận text run như `TextEdit` (mỗi run một chiều bidi, tối đa 255 ký tự,
+  xuống dòng nằm cuối run cuối của dòng), nhưng chỉ cho các dòng đang thấy cùng dòng của con trỏ
+  và đầu kia vùng chọn; vùng chọn đặt trên node editor; nhận `SetTextSelection`,
+  `ReplaceSelectedText`, `SetValue` (hoàn tác được). Cần thử với Orca/NVDA/VoiceOver thật: đọc
+  cả tài liệu bằng phím trình đọc có thể dừng ở mép phần đang thấy.
+
+Số đo cùng máy, cùng lúc (`editor_frame_timing` chạy cả hai, wrap bật, 5.000 dòng, 100 frame):
+
+| Frame (median / p95) | `TextEdit` | `--line-editor` |
+|---|---|---|
+| Đứng yên | 1,3–1,5 / 1,4–1,9 ms | 1,1 / 1,2–1,3 ms |
+| Gõ một phím | 3,1–3,2 / 3,7–4,1 ms | 1,4–1,5 / 2,0–2,2 ms |
+| Cuộn | 1,9 / 2,0–2,9 ms | 1,6 / 1,8–2,1 ms |
+
+(Máy lúc đo yên hơn lần đo P2b ở trên nên `TextEdit` cũng thấp hơn.)
+
+Đã kiểm: snapshot editor sáng và tối của spike trùng ảnh của `TextEdit`
+(`snapshot_line_editor_matches_text_edit`); test gõ, phím, chọn, clipboard, undo, sửa từ ngoài và
+một lần gõ "chào" qua pre-edit (`line_editor::tests`); chạy trong cửa sổ thật với `--sample`.
+
+Chưa có, cần trước khi bật mặc định:
+
+1. Thử IME thật: ibus-bamboo, fcitx5-unikey trên Linux, Telex trên macOS và Windows; và trình
+   đọc màn hình thật. Test chỉ bắn sự kiện egui giả lập.
+2. Chi tiết: không nhấp nháy con trỏ (đứng yên = 0 repaint). Home chỉ về đầu dòng. Không tự cuộn
+   khi kéo chọn ra ngoài mép. Ranh giới từ tự viết (chữ, số, `_`).
+
+**P6 xong phần chính (2026-11-28):** mọi menu (top bar, File/Edit/View/Insert/Format, Layout, menu
+cây file, menu ⋯ và File của dashboard, zoom) dùng hàng menu của kit (`components::menu_item`,
+`menu_item_key` có cột phím tắt, `menu_check`, `menu_radio`, `menu_separator`, `menu_heading`); toast có
+icon trạng thái, lỗi giữ 8 s; command palette `Ctrl+K` (`palette.rs`) tìm lệnh và file. Sửa lỗi:
+Ctrl+K và Ctrl+W giờ tiêu thụ phím — trước đó editor egui cũng xoá phần còn lại của dòng / từ trước
+con trỏ. Ratchet: 57 widget thô, 30 khoảng cách viết số. Chưa làm: P7 (snapshot test),
+chuyển sang menu/command registry của craft-ui.
+
+**P5 xong phần lớn (2026-11-28):**
+- Dashboard: trạng thái rỗng bằng `components::empty_state_with` (nhiều nút, căn giữa), mỗi mục nói
+  điều riêng (Archive, Trash, không khớp tìm kiếm); thanh chọn nhiều, form đổi tên/thêm tag và xác
+  nhận gỡ khỏi danh sách dùng nút kit; khoảng cách theo thang.
+- Settings: dialog rộng 720 (nav 200 + trang 500), tiêu đề trang, mỗi tuỳ chọn bật/tắt là `switch`
+  của craft-ui với mô tả bên dưới; đường kẻ bằng `theme::rule`.
+- History: thẻ snapshot dùng màu chọn chung + thanh nhấn; nút kit; diff chỉ layout dòng đang thấy,
+  dòng dài cuộn ngang, cao một dòng code (P1 đặt control 28 px, `ui.horizontal` thừa hưởng chiều cao
+  đó — nơi nào là dòng chữ chứ không phải control phải đặt lại `interact_size.y`).
+- **Chưa làm:** thumbnail trang 1 trên dashboard (cần worker render nền + cache đĩa, để riêng);
+  bảng dashboard vẫn vẽ tay (đã đúng token), menu ⋯ và menu File là P6; diff chưa tô từ thay đổi
+  trong dòng.
+
+**P4 xong (2026-11-28):** Compile là `SplitButton` của craft-ui (Compact) với menu là các entry
+đánh dấu được (Auto compile, Draft mode, Stop on first error, engine LaTeX, Settings…); khi đang build
+nút thành "Cancel build" kèm spinner; bỏ nút tự vẽ `primary_split`. Số lỗi/cảnh báo là `badge`.
+Toolbar PDF: Copy text, spinner, menu zoom dùng kit; bỏ nút −/+ trùng với menu zoom để vừa pane 480 px.
+Problems: `segmented` Problems/Raw log và bộ lọc mức độ có số đếm; mỗi lỗi là
+`components::problem_card` (badge mức độ, file:dòng, thông điệp, chi tiết bằng font code), một nút
+có tên AccessKit đầy đủ, đi bằng ↑/↓ (`KeyNav`); trạng thái rỗng bằng `empty_state`; Raw log chỉ layout
+dòng đang thấy (`show_rows`) và có "Copy log". Chưa có: tìm trong raw log, skeleton cho trang PDF
+(trang chưa render đã là khung trắng có chữ "Rendering preview…").
+
+**P3 xong phần editor (2026-11-28):** toolbar editor một hàng (Undo/Redo · H/B/I/… · breadcrumbs ·
+Code/Reading bằng `segmented` có track · cài đặt · tìm), bỏ hàng breadcrumbs riêng (chỉ hiện đường
+dẫn cho file trong thư mục); thanh tìm nổi trên `raised` với icon button và nút kit; khe giữa pane
+4 px; Settings nav dùng `row`. Chưa làm: menu của top bar (P6).
+
+**Review của agy (2026-11-28)** cho kit — đã sửa: hàng bo 6 và thanh chọn không cắt góc, thanh tab
+3 px, chevron 12 px cách icon thư mục, chấm chưa lưu 6 px, hover của hàng giữ khi con trỏ trên nút
+⋯, ←/→ trong cây vẽ lại ngay, label thường dùng `text_primary`, segmented có track, bỏ wrapper trùng
+trong `icons.rs` và `tag_chip`, bật ratchet §8. Còn lại, theo phase: `Kbd` chưa có viền phím, nút
+Danger và badge trung tính/số đếm quá nổi (style của craft-ui), kit chưa trả `Response`/`enabled`
+cho segmented/switch/field, chưa có token disabled, `raised` = `surface` ở theme sáng (cố ý, dựa vào
+viền + bóng).
+
+**Lỗi tìm thấy khi làm P3:**
+- Đã sửa: kit và `icons::icon_button` trả `Response` của egui, mà `clicked()` của egui bỏ qua
+  Enter/Space và AccessKit trên nút craft-ui. Giờ trả `ButtonOutput` (dùng quy tắc click của
+  craft-ui); menu mở bằng `components::menu_for`. Test headless giờ cài runtime craft-ui như app.
+- Đã sửa: khi runtime craft-ui chạy (như trong app), Escape lúc không có gì giữ focus, hoặc lúc một
+  control craft-ui giữ focus, không còn là phím của egui mà thành intent `Cancel` của cửa sổ. History
+  đọc phím thô nên Escape không huỷ nhãn đang sửa và không rời History; thanh tìm cũng không đóng sau
+  khi bấm ↑/↓. `widgets::escape_pressed` đọc cả hai nguồn (qua `with_window_intents`) và tiêu thụ
+  phím; History và thanh tìm dùng nó. Test cũ không thấy lỗi vì chạy không có runtime, và gửi Escape
+  liên tiếp không nhả phím (runtime coi là giữ phím).
+
+**P2 đã xong (2026-11-28):** kit trong `components.rs` bọc component craft-ui (Button, SplitButton,
+Segmented, Switch, Checkbox, TextField, Badge, Progress, Spinner, Kbd) và vẽ card, empty state,
+skeleton, section title; `--gallery` hiện toàn bộ. Màu hover/nhấn/chọn lấy từ craft-theme nên
+widget tự vẽ và craft-ui giống nhau. Xem [DESIGN-SYSTEM.vi.md](DESIGN-SYSTEM.vi.md) §5.
+
+**P0 và P1 đã xong (2026-11-28):** HUD `F9`; test đứng yên không repaint; toast thức một lần khi
+hết hạn thay vì poll 250 ms; cache galley editor; token chữ/góc/bóng/chuyển động; JetBrains Mono
+và Inter Medium; nền editor = `surface`; mọi cỡ chữ viết tay đã về thang. Tô màu theo đoạn:
+mỗi dòng mang trạng thái (trong math/verbatim), một phím gõ chỉ tô lại từ dòng bị sửa tới dòng
+đầu tiên khớp lại; các run cùng màu được gộp.
+
+Số đo (release, 5.000 dòng, một dòng nhiều markup trên năm dòng; test `highlight_timing`):
+
+| Việc | Trước | Sau |
+|---|---|---|
+| Frame không đổi chữ | ~4–8 ms (tô lại cả tài liệu) | 0,07 ms |
+| Tô màu sau một phím | 4,4 ms | 0,48 ms |
+| Cả frame một phím gõ | ~10 ms | 8,7 ms |
+
+Phần còn lại của frame gõ phím từng là layout cả tài liệu trong `TextEdit` (5,2 ms) và một bản
+sao job (3,1 ms). P2b thay bằng galley theo dòng, xem ghi chú P2b ở trên.
+
+Đo trên code ngày 2026-11-28:
+
+| Dấu hiệu | Số lượng | Hệ quả |
+|---|---|---|
+| Nút egui thô (`ui.button`, `egui::Button`) | ~150 | Nút mỗi chỗ một kiểu, không theo token |
+| Nút craft-ui (`components::*_button`) | 7 | Hệ component có nhưng gần như chưa dùng |
+| Bán kính góc viết số | 16 | Góc bo lệch nhau giữa card, menu, field |
+| `Margin`/`add_space` số lẻ (5, 6, 7, 10, 44…) | ~45 | Nhịp khoảng cách không đều |
+| Cỡ chữ viết tay (`size(..)`) | ~22 → 0 | Đã về thang (P1) |
+| Bóng đổ tự đặt | 1 → 0 | Hai bóng chuẩn (P1) |
+| `selectable_label`/`CollapsingHeader`/`ui.separator()` | ~53 | Hai ngôn ngữ thiết kế trong một màn hình |
+| Font code mặc định của egui; nền editor lệch lớp `surface` | đã sửa | JetBrains Mono, nền `surface` (P1) |
+| Tô màu cú pháp cả tài liệu mỗi frame | đã sửa | Cache galley + tô màu theo đoạn + galley theo dòng (P2b) |
+
+**Nguyên nhân gốc:** token có, nhưng không có *bộ component đủ dùng* và không có *rào chắn* nên
+mỗi màn hình tự dựng. Kế hoạch vì thế đi theo thứ tự: chốt ngôn ngữ → làm đủ bộ component → chuyển
+từng màn hình → khoá lại bằng kiểm tra tự động.
+
+### 10.2. Sau P8 (2026-11-29)
+
+**Sau P8 (2026-11-29):** log thô có ô tìm (chỉ dòng khớp, tô phần khớp, đếm dòng); trang PDF đang
+dựng là khung giả dòng chữ thay cho nhãn "Trang N"; dashboard có ảnh thu nhỏ trang 1 (luồng nền,
+cache PNG trong thư mục trạng thái theo đường dẫn, cỡ và thời điểm của PDF); palette liệt kê mọi
+kết quả và cuộn sau 12 dòng (dòng chọn bằng phím luôn trong tầm nhìn), tiêu đề nhóm thẳng lề chữ
+của dòng; trang PDF có lớp chữ cho trình đọc màn hình (mỗi dòng là một Paragraph trong node trang,
+có vị trí; test `pdf_pages_expose_their_text_lines_to_screen_readers`).
+
+**Sau P8, đợt 2 (2026-11-29):** PDF đọc và chọn được bằng bàn phím: Tab tới trang (vòng focus),
+mũi tên, Home/End di con trỏ đọc (qua trang), Shift chọn, Ctrl/⌘ A chọn cả trang, Ctrl/⌘ C chép;
+mỗi dòng là một TextRun có vị trí từng ký tự, trang báo con trỏ và vùng chọn cho trình đọc màn
+hình và nhận vùng chọn từ nó (test `pdf_text_is_read_and_selected_by_keyboard`). Chữ hiển thị
+thống nhất "Compile"/"Biên dịch" thay cho "Build" (thông báo, hộp thoại, trạng thái, log); lệnh
+CLI và tên trong mã giữ "build". Ảnh thu nhỏ dashboard tự làm lại khi PDF của dự án đổi lúc danh
+sách đang mở (xem lại mỗi 2 giây; test `a_new_build_is_noticed_while_the_list_is_open`).
+
+**Thử trên app thật (2026-11-29):** HiDPI 2× (`WINIT_X11_SCALE_FACTOR=2`): giao diện, chữ PDF và
+Visual nét. Lần thử lộ một lỗi đã sửa: mở file ở Visual thì con trỏ ở dòng 1 nên preamble luôn mở;
+giờ con trỏ xuống dòng đầu sau preamble khi file mở hoặc khi bật Visual (test
+`a_file_opened_in_visual_starts_with_the_preamble_folded`). Chưa thử được, cần người: gõ tiếng
+Việt bằng fcitx5 thật, Ctrl+K thật (máy không có công cụ giả lập phím; theo mã craft-ui, phím đi
+qua `raw_input_hook` bật vòng focus, còn test `palette_picture` bỏ qua lớp đó), Orca (trợ năng của
+desktop đang tắt nên AccessKit chưa lên AT-SPI). Thư mục dự án chưa là kho git.

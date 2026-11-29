@@ -1,0 +1,23 @@
+# NOTICE
+
+TypesetCraft
+Copyright (c) 2026 TypesetCraft contributors
+
+TypesetCraft is licensed under the MIT License or the Apache License, Version 2.0, at your option.
+See `LICENSE-MIT` and `LICENSE-APACHE`.
+
+This product includes software developed by the ArtCraft team and the Craft contributors:
+
+- `craft-pdf` and the shared Craft libraries, MIT OR Apache-2.0,
+  <https://github.com/storytold/craft-libs>
+- the patched `hayro` PDF reader, MIT OR Apache-2.0, <https://github.com/storytold/craft-libs>
+- `vello_cpu` and `vello_common`, MIT OR Apache-2.0, <https://github.com/storytold/craft-libs>
+
+The desktop UI uses `egui` and `eframe`, MIT OR Apache-2.0,
+<https://github.com/emilk/egui>. The native file dialogs use `rfd`, MIT OR Apache-2.0.
+
+The sample project in `sample/hello` is original work by the TypesetCraft contributors. It does not
+include a journal class, a third-party template, or a copied figure.
+
+TeX Live, MiKTeX and MacTeX are not included. TypesetCraft runs the user's installed TeX
+distribution as a separate process; their licences and notices stay with that distribution.
