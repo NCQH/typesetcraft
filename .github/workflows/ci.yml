@@ -1,8 +1,23 @@
 name: CI
 
+# Pushes to main, and pull requests: a branch with an open PR ran twice per commit (push and
+# pull_request), with the same result.
 on:
   push:
+    branches: [main]
   pull_request:
+  workflow_dispatch:
+
+# A newer commit on a pull request cancels the run for the older one; runs on main always finish.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # No debug info in CI builds: nothing reads it there, and it made linking and the cache larger.
+  # Local builds keep the profile in Cargo.toml.
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_INCREMENTAL: "0"
 
 jobs:
   test:
@@ -12,6 +27,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+      # Compiled dependencies, keyed by Cargo.lock and the compiler: without it every run built
+      # about 600 crates from scratch (14 of its 18 minutes).
+      - uses: Swatinem/rust-cache@v2
       - name: Linux window dependencies
         run: |
           sudo apt-get update
