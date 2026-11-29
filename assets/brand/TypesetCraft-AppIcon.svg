@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <rect width="256" height="256" rx="56" fill="#FFFFFF"/>
+  <!-- Letter T -->
+  <path d="M56 54 H200 V82 H142 V202 H114 V82 H56 Z" fill="#18181B"/>
+  <!-- Right Curly Brace -->
+  <path d="M164 102 C176 102 180 108 180 120 V132 C180 140 185 144 192 146 C185 148 180 152 180 160 V172 C180 184 176 190 164 190" fill="none" stroke="#0084FF" stroke-width="13" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Left Curly Brace merging into Nib -->
+  <path d="M92 102 C80 102 76 108 76 120 V132 C76 140 71 144 64 146 C71 148 76 152 76 160 V170 C76 184 84 190 100 190 C112 190 120 182 128 168" fill="none" stroke="#0084FF" stroke-width="13" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Fountain Pen Nib -->
+  <g transform="translate(136, 146) rotate(32)">
+    <path d="M0 -34 L18 10 L10 26 H-10 L-18 10 Z" fill="#0084FF" stroke="#FFFFFF" stroke-width="4" stroke-linejoin="round"/>
+    <circle cx="0" cy="-2" r="4.5" fill="#FFFFFF"/>
+    <line x1="0" y1="-34" x2="0" y2="-6" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round"/>
+  </g>
+</svg>

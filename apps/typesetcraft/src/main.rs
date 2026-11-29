@@ -1,8 +1,13 @@
 #![forbid(unsafe_code)]
 
 fn main() -> eframe::Result {
+    // The window and taskbar icon, drawn from assets/brand/TypesetCraft-AppIcon.svg.
+    let mut viewport = egui::ViewportBuilder::default();
+    if let Some(icon) = typesetcraft_ui_egui::window_icon(256) {
+        viewport = viewport.with_icon(icon);
+    }
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
+        viewport: viewport
             .with_app_id("ai.storyteller.typesetcraft")
             .with_title("TypesetCraft")
             .with_inner_size([1440.0, 900.0])

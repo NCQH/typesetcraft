@@ -22,6 +22,8 @@ craft-i18n.workspace = true
 craft-behavior.workspace = true
 craft-host.workspace = true
 craft-window.workspace = true
+# Rasterises the app icon SVG for the window and taskbar.
+craft-svg.workspace = true
 egui.workspace = true
 eframe.workspace = true
 rfd.workspace = true

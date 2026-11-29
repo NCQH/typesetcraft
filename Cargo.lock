@@ -5241,6 +5241,7 @@ dependencies = [
  "craft-i18n",
  "craft-i18n-build",
  "craft-pdf",
+ "craft-svg",
  "craft-theme",
  "craft-ui",
  "craft-window",

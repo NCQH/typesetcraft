@@ -1,4 +1,10 @@
-# TypesetCraft
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/TypesetCraft-Horizontal-Dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="assets/brand/TypesetCraft-Horizontal-Light.svg">
+    <img alt="TypesetCraft" src="assets/brand/TypesetCraft-Horizontal-Light.svg" width="340">
+  </picture>
+</h1>
 
 > **Independent prototype.** TypesetCraft is a personal project. It is not an official Craft app
 > and was not built in response to an upstream request. A separate

@@ -176,6 +176,8 @@ pub(crate) mod size {
     pub const CONTROL: f32 = 28.0;
     /// The slim action bar of a toolbar (Compile), and the controls that line up with it.
     pub const SLIM: f32 = 24.0;
+    /// The mark beside the name in the About dialog.
+    pub const ABOUT_MARK: f32 = 40.0;
     /// A toolbar switch (Code | Reading), two points taller than the bar for its inner padding.
     pub const SWITCH: f32 = 26.0;
     /// The arrow part of a split action.
@@ -326,7 +328,20 @@ pub(crate) struct Tokens {
     pub warning: Color32,
     pub error: Color32,
     pub focus_ring: Color32,
+    /// The TypesetCraft blue of the mark's braces and nib (`assets/brand/`): the files' `#0084FF`
+    /// in light mode, lifted in dark mode to hold 3:1 on the app's grey layers.
+    pub brand: Color32,
+    /// The fill craft-ui's `DialogHost` gives a dialog (the suite's panel surface): what sits
+    /// behind content drawn inside one.
+    pub dialog: Color32,
 }
+
+/// `#0084FF` from the logo files: 3.2:1 on the light frame, 3.7:1 on white.
+const BRAND: Color32 = Color32::from_rgb(0x00, 0x84, 0xFF);
+/// The same hue lightened for dark mode: `#0084FF` is 2.75:1 on the dark frame and 1.8:1 on the
+/// raised layer (the About dialog); this is 3.1:1 there and 4.6:1 on the frame. The files' own dark
+/// wordmark keeps `#0084FF` because it sits on near-black `#18181B`.
+const BRAND_DARK: Color32 = Color32::from_rgb(0x60, 0xB7, 0xFF);
 
 impl Tokens {
     pub(crate) fn from_visuals(visuals: &egui::Visuals) -> Self {
@@ -362,6 +377,8 @@ impl Tokens {
             warning: rgba(theme.color.status.warn.fg),
             error: rgba(theme.color.status.bad.fg),
             focus_ring: rgba(theme.color.line.focus),
+            brand: if dark { BRAND_DARK } else { BRAND },
+            dialog: rgba(theme.color.surface.panel),
         }
     }
 }
@@ -585,6 +602,11 @@ mod tests {
             }
             let on_accent = contrast(tokens.on_accent, tokens.accent);
             assert!(on_accent >= 4.5, "on-accent on accent ({mode}): {on_accent:.2}");
+            // The logo's blue is a graphic: 3:1 on every layer it is drawn on.
+            for (name, background) in [("frame", tokens.frame), ("surface", tokens.surface), ("raised", tokens.raised), ("dialog", tokens.dialog)] {
+                let brand = contrast(tokens.brand, background);
+                assert!(brand >= 3.0, "brand blue on {name} ({mode}): {brand:.2}");
+            }
         }
     }
 }
