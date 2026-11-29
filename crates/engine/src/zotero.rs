@@ -11,7 +11,8 @@ const MAX_ITEMS: usize = 100;
 
 pub fn fetch(existing: &[String]) -> Result<Vec<Entry>, String> {
     let output = Command::new("curl")
-        .args(["--fail", "--silent", "--show-error", "--max-time", "10", "--user-agent", "TypesetCraft/0.1", ENDPOINT])
+        // `-q` first: curl must not read the user's `~/.curlrc` (see `ai::request_http`).
+        .args(["-q", "--fail", "--silent", "--show-error", "--max-time", "10", "--user-agent", "TypesetCraft/0.1", ENDPOINT])
         .output()
         .map_err(|error| match error.kind() {
             std::io::ErrorKind::NotFound => "Zotero import needs the `curl` command on PATH".into(),
