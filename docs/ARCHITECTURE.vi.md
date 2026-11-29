@@ -19,10 +19,11 @@ Phạm vi sản phẩm ở [PRODUCT.vi.md](PRODUCT.vi.md); quy tắc giao diện
 ```text
 apps/
   typesetcraft/        vỏ eframe; gọi typesetcraft-ui-egui
-  typesetcraft-cli/    build | diagnose | bib, --json, --trust-project, --timeout; Ctrl+C dừng build
+  typesetcraft-cli/    build | diagnose | bib | setup, --json, --trust-project, --timeout; Ctrl+C dừng build
 crates/
   project/   thư mục project, tìm main, quét file, typesetcraft.toml, ProjectStore (projects.json)
   build/     dò toolchain, BuildPlan, staging → publish, chạy process, huỷ
+  setup/     tải Typst/TinyTeX/biber khi máy thiếu: manifest ghim SHA-256, curl, giải nén an toàn
   log/       log TeX/BibTeX/Typst → Diagnostic, chồng file đang mở
   bib/       phân tích BibTeX/BibLaTeX, kiểm tra
   synctex/   phân tích SyncTeX, truy vấn xuôi/ngược (LaTeX)
@@ -33,7 +34,7 @@ crates/
              bibliography, tree, dashboard, dialogs, theme/icon/widget/components, i18n
 ```
 
-Phụ thuộc một chiều: `ui-egui → engine → {project, build, log, bib, synctex}`. `engine` không biết
+Phụ thuộc một chiều: `ui-egui → engine → {project, build, setup, log, bib, synctex}`, `setup → build`. `engine` không biết
 gì về UI; CLI dùng chung `engine`. Chưa có `crates/mcp` hay `crates/tex`.
 
 ## 3. Luồng chính
@@ -98,7 +99,8 @@ ai), `bib.*`, `history.*`, `recovery.*`, `spell.*`, `view.sync_forward|sync_inve
 - Mở project không cấp quyền build; build cần xác nhận (desktop) hoặc `--trust-project` (CLI).
   Xác nhận không phải sandbox: TeX/Typst vẫn đọc/ghi file và Typst có thể dùng mạng.
 - Mọi đường dẫn thao tác file được kiểm tra nằm trong root; nhập file chặn thoát thư mục và ghi đè.
-- Mạng chỉ khi người dùng yêu cầu: DOI (Crossref), Zotero (localhost), AI; luôn hiện request trước.
+- Mạng chỉ khi người dùng yêu cầu: DOI (Crossref), Zotero (localhost), AI, cài trình biên dịch
+  ([TOOLCHAIN-SETUP.vi.md](TOOLCHAIN-SETUP.vi.md)); luôn hiện request trước.
 - Giới hạn kích thước khi đọc file (8 MiB/file), tìm kiếm, PDF, phản hồi AI.
 
 ## 6. Kiểm thử
@@ -119,6 +121,7 @@ ai), `bib.*`, `history.*`, `recovery.*`, `spell.*`, `view.sync_forward|sync_inve
 | A4 | UI trên egui fork + `craft-ui`; editor và canvas PDF tự vẽ | craft-ui không có editor LaTeX hay canvas PDF |
 | A5 | PDF bằng `craft-pdf`/hayro | Cùng hệ Craft; trích chữ không cần công cụ ngoài |
 | A6 | AI opt-in qua `curl`, adapter trong app | Không gửi mặc định; chuyển sang Craft AI khi pin được |
+| A8 | Tải Typst/TinyTeX bản chính thức theo yêu cầu, SHA-256 ghim trong mã | Máy thiếu trình biên dịch vẫn build được mà không đóng gói chúng |
 | A7 | Không cloud/realtime; Visual là mã nguồn được trang trí, không phải mô hình tài liệu riêng | Phạm vi chốt 2026-11-27, Visual thêm 2026-11-28 |
 
 ## 8. Nợ kỹ thuật

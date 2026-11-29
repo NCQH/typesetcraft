@@ -502,3 +502,32 @@
 	Connecting to Zotero…	Đang kết nối Zotero…
 	Contacting Crossref…	Đang liên hệ Crossref…
 	The request stopped unexpectedly	Yêu cầu bị dừng bất ngờ
+	Install compilers	Cài trình biên dịch
+	Install compilers…	Cài trình biên dịch…
+	TypesetCraft runs Typst and TeX as separate programs. When one is missing it can download the official release into your user folder. Nothing is downloaded until you confirm.	TypesetCraft chạy Typst và TeX như chương trình riêng. Khi thiếu, ứng dụng có thể tải bản phát hành chính thức vào thư mục người dùng của bạn. Không tải gì cho đến khi bạn xác nhận.
+	Installed	Đã cài
+	Install {name}…	Cài {name}…
+	Version {version} · {size} download	Phiên bản {version} · tải {size}
+	From	Nguồn
+	Download size	Dung lượng tải
+	Space after install (about)	Dung lượng sau khi cài (ước lượng)
+	SHA-256, checked before anything is unpacked	SHA-256, được kiểm trước khi giải nén
+	Integrity	Toàn vẹn
+	tlmgr checks every package against TeX Live's signed package database	tlmgr kiểm từng gói theo cơ sở dữ liệu gói có chữ ký của TeX Live
+	Installed into	Cài vào
+	Licence	Giấy phép
+	Only this folder is written; PATH and system settings are not changed. Remove the folder to uninstall.	Chỉ ghi vào thư mục này; không đổi PATH hay cài đặt hệ thống. Xoá thư mục để gỡ.
+	Download and install	Tải và cài
+	Downloading	Đang tải
+	Checking SHA-256	Đang kiểm SHA-256
+	Unpacking	Đang giải nén
+	Running tlmgr	Đang chạy tlmgr
+	Checking the installed program	Đang kiểm chương trình vừa cài
+	Starting	Đang bắt đầu
+	{stage} {name}: {done} of {total}	{stage} {name}: {done} / {total}
+	{stage} {name}…	{stage} {name}…
+	Closing this window cancels the install.	Đóng cửa sổ này sẽ huỷ việc cài.
+	{name} is installed: {version}	Đã cài {name}: {version}
+	Install cancelled	Đã huỷ cài
+	Install cancelled; nothing was installed.	Đã huỷ; không có gì được cài.
+	The install stopped unexpectedly.	Việc cài dừng bất ngờ.

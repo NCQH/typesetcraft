@@ -29,6 +29,8 @@ Layout:
   `typesetcraft.toml`.
 - `crates/build` — toolchain detection, command plan, staging/publishing, process runner and
   cancellation.
+- `crates/setup` — downloading Typst, TinyTeX and biber when a machine lacks them: pinned SHA-256
+  manifest, `curl`, safe `.tar.xz` unpacking, atomic per-user install (`docs/TOOLCHAIN-SETUP.vi.md`).
 - `crates/log` — TeX/BibTeX/Typst output to diagnostics.
 - `crates/bib` — BibTeX/BibLaTeX parsing, validation and the local bibliography.
 - `crates/synctex` — SyncTeX parser and forward/inverse queries (LaTeX only).
@@ -58,7 +60,9 @@ Conventions:
 - PDF preview uses `craft-pdf` from `storytold/craft-libs` at the pinned revision, with the
   `hayro`/`vello` patches copied into this workspace. A `rev` move is its own change.
 - The TeX distribution and the Typst compiler are external: run them as separate processes, never
-  bundle or link TeX Live, MiKTeX, MacTeX or Typst. Builds require explicit approval
+  bundle or link TeX Live, MiKTeX, MacTeX or Typst. `crates/setup` may download their official
+  releases into per-user folders only after an explicit confirmation, and only files whose
+  SHA-256 is pinned in its manifest. Builds require explicit approval
   (`--trust-project` on the CLI, confirmation in the desktop app). `-shell-escape` is off unless
   the project is trusted and opts in.
 - No GPL/LGPL/AGPL source is read or linked. TexLab is not used.
