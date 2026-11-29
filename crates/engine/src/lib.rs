@@ -138,6 +138,10 @@ pub struct BuildReport {
     pub error: Option<String>,
 }
 
+/// The shortest time between two history snapshots that autosave takes. Explicit saves always
+/// take one.
+pub const AUTOSAVE_HISTORY_INTERVAL: Duration = Duration::from_secs(5 * 60);
+
 pub struct Session {
     project: Option<Project>,
     documents: Vec<Document>,
@@ -154,6 +158,9 @@ pub struct Session {
     revision: u64,
     history_base: Option<PathBuf>,
     history: Option<history::History>,
+    /// When the last history snapshot was taken, so autosave snapshots at most every
+    /// [`AUTOSAVE_HISTORY_INTERVAL`].
+    last_history_capture: Option<Instant>,
     active: Option<usize>,
     toolchain: Option<Toolchain>,
     engine: Option<Engine>,
@@ -190,6 +197,7 @@ impl Default for Session {
             revision: 0,
             history_base: None,
             history: None,
+            last_history_capture: None,
             active: None,
             toolchain: None,
             engine: None,
@@ -1088,6 +1096,8 @@ impl Session {
         self.cancel_build();
         self.current_build = None;
         self.history = self.history_base.as_deref().and_then(|base| history::History::open(base, project.root()).ok());
+        // A new project's first autosave takes a snapshot, whatever the last project did.
+        self.last_history_capture = None;
         self.project = Some(project);
         self.documents = vec![Document { path, relative, original: text.clone(), text, dirty: false }];
         self.active = Some(0);
@@ -1132,12 +1142,22 @@ impl Session {
         self.save_document(index)
     }
 
+    /// Saves one document and takes a history snapshot (an explicit save, as Ctrl+S).
     pub fn save_document(&mut self, index: usize) -> Result<()> {
+        if self.write_dirty_document(index)? {
+            self.capture_history();
+        }
+        self.checkpoint_recovery()
+    }
+
+    /// Writes document `index` if it has unsaved changes. Returns whether it did; the history
+    /// snapshot is the caller's.
+    fn write_dirty_document(&mut self, index: usize) -> Result<bool> {
         let refresh_bib =
             self.documents.get(index).is_some_and(|document| document.path.extension().and_then(|extension| extension.to_str()) == Some("bib"));
         let document = self.documents.get_mut(index).ok_or(EngineError::NoProject)?;
         if !document.dirty {
-            return Ok(());
+            return Ok(false);
         }
         if document.path.canonicalize().ok().as_deref() != Some(document.path.as_path()) {
             return Err(EngineError::SourceChanged(document.path.clone()));
@@ -1156,12 +1176,12 @@ impl Session {
         } else {
             self.refresh_labels();
         }
-        self.capture_history();
-        self.checkpoint_recovery()
+        Ok(true)
     }
 
     fn capture_history(&mut self) {
         let (Some(history), Some(project)) = (self.history.as_ref(), self.project.as_ref()) else { return };
+        self.last_history_capture = Some(Instant::now());
         if let Err(error) = history.capture(project) {
             self.last_error = Some(format!("history: {error}"));
         }
@@ -1224,13 +1244,24 @@ impl Session {
         Ok(json!({ "restored": restored.len() }))
     }
 
+    /// Saves every edited document and takes one history snapshot for them all.
     pub fn save_all(&mut self) -> Result<usize> {
+        let saved = self.write_all_dirty()?;
+        if saved > 0 {
+            self.capture_history();
+        }
+        Ok(saved)
+    }
+
+    fn write_all_dirty(&mut self) -> Result<usize> {
         let mut saved = 0;
         for index in 0..self.documents.len() {
-            if self.documents[index].dirty {
-                self.save_document(index)?;
+            if self.write_dirty_document(index)? {
                 saved += 1;
             }
+        }
+        if saved > 0 {
+            self.checkpoint_recovery()?;
         }
         Ok(saved)
     }
@@ -1247,8 +1278,17 @@ impl Session {
         self.revision
     }
 
+    /// Saves every edited document, as [`Session::save_all`], but snapshots the history only when
+    /// [`AUTOSAVE_HISTORY_INTERVAL`] has passed since the last snapshot. Autosave runs after every
+    /// pause in typing; a snapshot each time read the whole project and wrote it out on the UI
+    /// thread, and pushed the older snapshots out of the history within minutes.
     pub fn autosave(&mut self) -> Result<usize> {
-        self.save_all()
+        let saved = self.write_all_dirty()?;
+        let due = self.last_history_capture.is_none_or(|last| last.elapsed() >= AUTOSAVE_HISTORY_INTERVAL);
+        if saved > 0 && due {
+            self.capture_history();
+        }
+        Ok(saved)
     }
 
     /// Re-read every `.bib` file in the project.
@@ -2820,6 +2860,43 @@ mod tests {
         assert_eq!(session.active_document().unwrap().text, "first one\n");
         assert!(!session.active_document().unwrap().dirty);
         assert_eq!(fs::read_to_string(root.path().join("main.tex")).unwrap(), "first one\n");
+    }
+
+    #[test]
+    fn autosave_snapshots_history_at_most_every_interval_but_explicit_saves_always_do() {
+        let root = tempfile::tempdir().unwrap();
+        let storage = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("main.tex"), "one\n").unwrap();
+        fs::write(root.path().join("other.tex"), "two\n").unwrap();
+        let mut session = Session::with_recovery(storage.path().to_path_buf());
+        session.open_project(root.path()).unwrap();
+        let count = |session: &mut Session| session.execute("history.list", &json!({})).unwrap()["entries"].as_array().unwrap().len();
+        // The first autosave in a project takes one.
+        session.execute("file.insert", &json!({ "text": "a " })).unwrap();
+        session.autosave().unwrap();
+        assert_eq!(count(&mut session), 1);
+        // Pauses in typing within the interval save the file but take no more.
+        for text in ["b ", "c ", "d "] {
+            session.execute("file.insert", &json!({ "text": text })).unwrap();
+            assert_eq!(session.autosave().unwrap(), 1);
+        }
+        assert_eq!(count(&mut session), 1);
+        assert_eq!(fs::read_to_string(root.path().join("main.tex")).unwrap(), "d c b a one\n");
+        // Once the interval has passed, the next autosave takes one.
+        session.last_history_capture = Some(Instant::now() - AUTOSAVE_HISTORY_INTERVAL);
+        session.execute("file.insert", &json!({ "text": "e " })).unwrap();
+        session.autosave().unwrap();
+        assert_eq!(count(&mut session), 2);
+        // An explicit save always takes one, even right after.
+        session.execute("file.insert", &json!({ "text": "f " })).unwrap();
+        session.save_active().unwrap();
+        assert_eq!(count(&mut session), 3);
+        // Save All with two edited files takes one snapshot, not one per file.
+        session.execute("file.insert", &json!({ "text": "g " })).unwrap();
+        session.open_file(root.path().join("other.tex")).unwrap();
+        session.execute("file.insert", &json!({ "text": "h " })).unwrap();
+        assert_eq!(session.save_all().unwrap(), 2);
+        assert_eq!(count(&mut session), 4);
     }
 
     #[test]
