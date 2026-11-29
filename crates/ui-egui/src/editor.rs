@@ -379,7 +379,7 @@ impl TypesetCraftApp {
             }
             // The code surface fills the whole editor area in one colour, not just the text box.
             // Rounded at the bottom with the card, so the code colour does not square its corners.
-            let round = theme::radius::CONTAINER as u8;
+            let round = theme::radius::PANE as u8;
             Frame::new().fill(palette.background).corner_radius(egui::CornerRadius { nw: 0, ne: 0, sw: round, se: round }).show(ui, |ui| {
                 scroll.show(ui, |ui| {
                     ui.set_width(content_width);

@@ -235,11 +235,6 @@ pub(crate) fn vdivider(ui: &mut Ui, height: f32) {
     ui.painter().vline(rect.center().x, rect.y_range(), egui::Stroke::new(1.0, tokens(ui).divider));
 }
 
-/// The hairline drawn along the bottom of a bar.
-pub(crate) fn bottom_rule(ui: &Ui, rect: egui::Rect) {
-    ui.painter().hline(rect.x_range(), rect.bottom() - 0.5, egui::Stroke::new(1.0, tokens(ui).separator));
-}
-
 /// Corner radii for controls and surfaces.
 pub(crate) mod radius {
     /// Small things: badges, checkboxes, swatches.
@@ -247,8 +242,11 @@ pub(crate) mod radius {
     /// Controls: fields, selects, icon buttons, tabs, rows (Overleaf's 4 px). Buttons with a label
     /// and toolbar switches are pills: half their height.
     pub const MD: f32 = 4.0;
-    /// Containers: panes, cards, tables.
+    /// Containers: cards, tables.
     pub const CONTAINER: f32 = 8.0;
+    /// The shell's panes (rail and file panel, editor, PDF): rounded cards `size::UNIT` apart on
+    /// the frame, as a code editor's floating panes.
+    pub const PANE: f32 = 6.0;
     /// Floating surfaces: menus, popups, tooltips, toasts.
     pub const FLOATING: f32 = 8.0;
     /// Dialogs.
@@ -290,6 +288,9 @@ pub(crate) struct Tokens {
     /// Layer 1, the window frame: window background, top bar, rail, status bar and the gaps
     /// between panes.
     pub frame: Color32,
+    /// The icon rail's card: halfway between `frame` and `surface`, so it reads as the start of
+    /// the file panel's card it joins, one step quieter.
+    pub rail: Color32,
     /// Layer 2, where content sits: the side panel, the editor, the PDF pane's toolbar, cards and
     /// the dashboard table.
     pub surface: Color32,
@@ -331,9 +332,12 @@ impl Tokens {
     pub(crate) fn from_visuals(visuals: &egui::Visuals) -> Self {
         let dark = visuals.dark_mode;
         let theme = resolved(dark);
+        let frame = rgba(if dark { theme.color.surface.background } else { theme.color.surface.panel });
+        let surface = rgba(if dark { theme.color.surface.canvas } else { theme.color.surface.sunken });
         Self {
-            frame: rgba(if dark { theme.color.surface.background } else { theme.color.surface.panel }),
-            surface: rgba(if dark { theme.color.surface.canvas } else { theme.color.surface.sunken }),
+            frame,
+            rail: frame.lerp_to_gamma(surface, 0.5),
+            surface,
             canvas: rgba(theme.color.surface.canvas),
             // Light menus are white like the surface; the window stroke and shadow lift them.
             raised: rgba(if dark { theme.color.surface.raised } else { theme.color.surface.sunken }),
@@ -531,7 +535,9 @@ mod tests {
             let visuals = if dark { egui::Visuals::dark() } else { egui::Visuals::light() };
             let tokens = Tokens::from_visuals(&visuals);
             let mode = if dark { "dark" } else { "light" };
-            for (name, background) in [("frame", tokens.frame), ("surface", tokens.surface), ("canvas", tokens.canvas), ("raised", tokens.raised)] {
+            for (name, background) in
+                [("frame", tokens.frame), ("rail", tokens.rail), ("surface", tokens.surface), ("canvas", tokens.canvas), ("raised", tokens.raised)]
+            {
                 let primary = contrast(tokens.text_primary, background);
                 assert!(primary >= 4.5, "primary text on {name} ({mode}): {primary:.2}");
                 // Secondary text also serves as egui's weak text (small hints, status), so it needs the

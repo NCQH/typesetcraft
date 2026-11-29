@@ -4,7 +4,9 @@ use super::*;
 
 impl TypesetCraftApp {
     pub(crate) fn show_top_bar(&mut self, ui: &mut Ui) {
-        let panel = egui::Panel::top("typesetcraft-top").exact_size(theme::size::TOP_BAR).show(ui, |ui| {
+        // No rule under the bar: a hairline the width of the window read as a stripe across the
+        // background; the bar's colour already sets it apart from the panes below.
+        egui::Panel::top("typesetcraft-top").exact_size(theme::size::TOP_BAR).show_separator_line(false).show(ui, |ui| {
             egui::MenuBar::new().ui(ui, |ui| {
                 components::brand_mark(ui);
                 ui.add_space(theme::spacing::XS);
@@ -264,15 +266,20 @@ impl TypesetCraftApp {
                 });
             });
         });
-        bottom_edge(ui, panel.response.rect);
     }
 
     pub(crate) fn show_rail(&mut self, ui: &mut Ui) {
         let tokens = theme::tokens(ui);
+        // The rail is the start of the file panel's card: rounded on its outer corners and joined
+        // to the panel with no gap, or a card of its own while the panel is hidden.
+        let round = theme::radius::PANE as u8;
+        let joined = self.show_left;
+        let corners = egui::CornerRadius { nw: round, sw: round, ne: if joined { 0 } else { round }, se: if joined { 0 } else { round } };
         egui::Panel::left("typesetcraft-rail")
             .exact_size(theme::size::RAIL)
             .resizable(false)
-            .frame(Frame::new().fill(tokens.frame).inner_margin(Margin {
+            .show_separator_line(false)
+            .frame(Frame::new().fill(tokens.rail).corner_radius(corners).outer_margin(pane_margin(true, false)).inner_margin(Margin {
                 top: theme::size::PAD as i8,
                 bottom: theme::size::PAD as i8,
                 ..Margin::ZERO
@@ -321,10 +328,10 @@ impl TypesetCraftApp {
             .frame(
                 Frame::new()
                     .fill(tokens.surface)
-                    // One of three cards (files, editor, PDF): every corner rounded alike, the same gap
-                    // between cards and above the status bar.
-                    .corner_radius(theme::radius::CONTAINER)
-                    .outer_margin(Margin { left: 0, right: theme::size::UNIT as i8, top: 0, bottom: theme::size::UNIT as i8 })
+                    // The end of the rail's card: square where it joins the rail, rounded at the
+                    // other side; the editor's margin makes the gap after it.
+                    .corner_radius(egui::CornerRadius { nw: 0, sw: 0, ne: theme::radius::PANE as u8, se: theme::radius::PANE as u8 })
+                    .outer_margin(pane_margin(false, false))
                     .inner_margin(Margin::symmetric(theme::size::PAD as i8, 2)),
             )
             .show(ui, |ui| {
@@ -492,7 +499,8 @@ impl TypesetCraftApp {
         // The panel's default frame pads 8 px above and below, which left 15 px of a 24 px bar for
         // the text and clipped it; this frame pads the sides only and centres one row.
         let frame = Frame::new().fill(ui.visuals().panel_fill).inner_margin(Margin::symmetric(theme::spacing::SM as i8, 0));
-        egui::Panel::bottom("typesetcraft-status").exact_size(theme::size::STATUS_BAR).frame(frame).show(ui, |ui| {
+        // No rule above it either: like the top bar's, it crossed the whole window.
+        egui::Panel::bottom("typesetcraft-status").exact_size(theme::size::STATUS_BAR).show_separator_line(false).frame(frame).show(ui, |ui| {
             let row = vec2(ui.available_width(), theme::size::STATUS_BAR);
             ui.allocate_ui_with_layout(row, Layout::left_to_right(Align::Center), |ui| {
                 let status = self.session.status();
@@ -817,23 +825,19 @@ impl TypesetCraftApp {
             let editor_fill = theme::tokens(ui).surface;
             let center_fill =
                 if self.pane_layout == PaneLayout::PdfOnly && self.right_tab == RightTab::Preview { theme::tokens(ui).canvas } else { editor_fill };
-            egui::CentralPanel::default()
-                .frame(Frame::new().fill(center_fill).corner_radius(theme::radius::CONTAINER).outer_margin(Margin {
-                    left: theme::size::UNIT as i8,
-                    right: theme::size::UNIT as i8,
-                    top: 0,
-                    bottom: theme::size::UNIT as i8,
-                }))
-                .show(ui, |ui| {
-                    if let Some(error) = &self.recovery_error {
-                        ui.colored_label(theme::error(ui), error);
-                    }
-                    if self.pane_layout == PaneLayout::PdfOnly {
-                        self.show_pdf_pane(ui);
-                    } else {
-                        self.show_editor(ui);
-                    }
-                });
+            // The editor's card keeps the gap on both sides: after the file panel (or the rail), and
+            // before the PDF's card or the window's edge.
+            let center = Frame::new().fill(center_fill).corner_radius(theme::radius::PANE).outer_margin(pane_margin(true, true));
+            egui::CentralPanel::default().frame(center).show(ui, |ui| {
+                if let Some(error) = &self.recovery_error {
+                    ui.colored_label(theme::error(ui), error);
+                }
+                if self.pane_layout == PaneLayout::PdfOnly {
+                    self.show_pdf_pane(ui);
+                } else {
+                    self.show_editor(ui);
+                }
+            });
             if let Some(rect) = pdf_rect {
                 self.show_sync_buttons(ui.ctx(), rect);
             }
@@ -867,7 +871,9 @@ impl TypesetCraftApp {
     }
 }
 
-/// Draw the hairline under the top bar.
-pub(crate) fn bottom_edge(ui: &Ui, rect: egui::Rect) {
-    theme::bottom_rule(ui, rect);
+/// The outer margin of a pane card: the gap (`size::UNIT`) on the sides asked for and above the
+/// status bar, none under the top bar, which the cards meet directly.
+pub(crate) fn pane_margin(left: bool, right: bool) -> Margin {
+    let gap = theme::size::UNIT as i8;
+    Margin { left: if left { gap } else { 0 }, right: if right { gap } else { 0 }, top: 0, bottom: gap }
 }

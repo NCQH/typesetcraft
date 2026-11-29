@@ -12,8 +12,9 @@ impl TypesetCraftApp {
             .frame(
                 Frame::new()
                     .fill(if self.right_tab == RightTab::Preview { tokens.canvas } else { tokens.surface })
-                    .corner_radius(theme::radius::CONTAINER)
-                    .outer_margin(Margin { left: theme::size::UNIT as i8, right: theme::size::UNIT as i8, top: 0, bottom: theme::size::UNIT as i8 }),
+                    .corner_radius(theme::radius::PANE)
+                    // The editor's card keeps the gap before this one.
+                    .outer_margin(shell::pane_margin(false, true)),
             )
             .show(ui, |ui| self.show_pdf_pane(ui));
         panel.response.rect
@@ -24,7 +25,7 @@ impl TypesetCraftApp {
         // The toolbar strip sits on `surface` with the card's top corners; the pages below fill
         // the card on `canvas`, so no band of another colour frames them.
         let tokens = theme::tokens(ui);
-        let round = theme::radius::CONTAINER as u8;
+        let round = theme::radius::PANE as u8;
         // No gap between the strip and its rule: a gap shows the canvas (grey in the light theme)
         // as a band above the rule.
         let gap = ui.spacing().item_spacing.y;
@@ -37,7 +38,7 @@ impl TypesetCraftApp {
         theme::rule(ui);
         ui.spacing_mut().item_spacing.y = gap;
         // Pages and log stay clear of the rounded corners by a few points of the card's own fill.
-        let inset = (theme::radius::CONTAINER / 2.0) as i8;
+        let inset = (theme::radius::PANE / 2.0) as i8;
         Frame::new().inner_margin(Margin { left: inset, right: inset, top: 0, bottom: inset }).show(ui, |ui| self.show_pdf_body(ui));
     }
 
