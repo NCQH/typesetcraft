@@ -35,6 +35,10 @@ enum Message {
     Error { generation: u64, message: String, thumbnail: bool },
 }
 
+/// Canvas left on each side of the widest page: the fit-width zoom leaves it, and a page zoomed
+/// wider than the pane keeps it inside the horizontal scroll.
+const PAGE_SIDE_MARGIN: f32 = 14.0;
+
 pub struct PdfPane {
     tx: Sender<Command>,
     rx: Receiver<Message>,
@@ -51,6 +55,9 @@ pub struct PdfPane {
     pending: HashSet<(usize, u32)>,
     zoom: f32,
     fit_width: bool,
+    /// A zoom change is waiting to centre the pages horizontally, so zooming keeps the middle of
+    /// the page in view rather than jumping to its left edge.
+    center_after_zoom: bool,
     scale_milli: u32,
     loading: bool,
     error: Option<String>,
@@ -141,6 +148,7 @@ impl PdfPane {
             pending: HashSet::new(),
             zoom: 1.0,
             fit_width: true,
+            center_after_zoom: false,
             scale_milli: 0,
             loading: false,
             error: None,
@@ -263,6 +271,7 @@ impl PdfPane {
         if (zoom - self.zoom).abs() > 0.001 {
             self.zoom = zoom;
             self.fit_width = false;
+            self.center_after_zoom = true;
             self.textures.clear();
             self.texture_order.clear();
             self.pending.clear();
@@ -786,11 +795,15 @@ impl PdfPane {
     fn show_pages(&mut self, ui: &mut Ui, sync_enabled: bool) {
         if self.fit_width {
             let max_width = self.pages.iter().map(|page| page.x).fold(1.0_f32, f32::max);
-            let available = (ui.available_width() - 28.0).max(80.0);
+            let available = (ui.available_width() - 2.0 * PAGE_SIDE_MARGIN).max(80.0);
             self.zoom = (available / max_width).clamp(0.25, 3.0);
         }
         let ppp = ui.ctx().pixels_per_point();
-        let scale_milli = ((self.zoom * ppp).clamp(0.25, 3.0) * 1000.0) as u32;
+        // A page's texture may not exceed the GPU's largest side (egui panics on a bigger one); past
+        // it the page renders at the largest scale that fits and is drawn stretched, a little soft.
+        let largest_page_side = self.pages.iter().map(|page| page.x.max(page.y)).fold(1.0_f32, f32::max);
+        let texture_cap = ui.ctx().input(|input| input.max_texture_side) as f32 / largest_page_side;
+        let scale_milli = ((self.zoom * ppp).clamp(0.25, 3.0).min(texture_cap) * 1000.0) as u32;
         if scale_milli != self.scale_milli {
             self.scale_milli = scale_milli;
             self.textures.clear();
@@ -798,11 +811,19 @@ impl PdfPane {
             self.pending.clear();
         }
 
-        let mut scroll = ScrollArea::vertical().id_salt("pdf-preview").auto_shrink([false, false]);
+        // Pages wider than the pane scroll sideways inside the card. A vertical-only scroll area
+        // is clipped by egui only vertically, so a zoomed page spilled past the card's right edge
+        // (over the gap and the window's edge), and centring it cut off its left side for good.
+        let available_width = ui.available_width();
+        let widest_page = self.pages.iter().map(|page| page.x * self.zoom).fold(0.0_f32, f32::max);
+        let content_width = available_width.max(widest_page + 2.0 * PAGE_SIDE_MARGIN);
+        let mut scroll = ScrollArea::both().id_salt("pdf-preview").auto_shrink([false, false]);
         if let Some(offset) = self.pending_offset.take() {
             scroll = scroll.vertical_scroll_offset(offset);
         }
-        let available_width = ui.available_width();
+        if std::mem::take(&mut self.center_after_zoom) {
+            scroll = scroll.horizontal_scroll_offset(((content_width - available_width) / 2.0).max(0.0));
+        }
         let mut page_rects = Vec::with_capacity(self.pages.len());
         let mut page_ids: Vec<egui::Id> = Vec::with_capacity(self.pages.len());
         let mut runs = HashMap::new();
@@ -820,7 +841,7 @@ impl PdfPane {
             for (page_index, page_size) in self.pages.clone().into_iter().enumerate() {
                 let display = vec2(page_size.x * self.zoom, page_size.y * self.zoom);
                 let row_height = display.y + 22.0;
-                let (rect, response) = ui.allocate_exact_size(vec2(available_width, row_height), Sense::hover());
+                let (rect, response) = ui.allocate_exact_size(vec2(content_width, row_height), Sense::hover());
                 // From a pixel corner, so the page's texels meet screen pixels exactly.
                 let page_rect = Rect::from_min_size(Rect::from_center_size(rect.center(), display).min.round_to_pixels(ppp), display);
                 page_rects.push(page_rect);
@@ -874,9 +895,13 @@ impl PdfPane {
                         // pixel density, so it is drawn at its own pixel size from a pixel corner.
                         // Stretched to the page rectangle instead (a pixel or so larger, from
                         // rounding), every pixel was resampled and the text went soft.
+                        // A texture capped by the GPU's size limit is smaller than the page: stretch
+                        // that one over the page instead.
+                        let texels = texel_rect(page_rect.min, texture.size(), ppp);
+                        let exact = (texels.width() - page_rect.width()).abs() <= 2.0;
                         ui.painter().image(
                             texture.id(),
-                            texel_rect(page_rect.min, texture.size(), ppp),
+                            if exact { texels } else { page_rect },
                             Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
                             Color32::WHITE,
                         );
