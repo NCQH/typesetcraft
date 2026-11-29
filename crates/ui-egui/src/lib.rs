@@ -32,6 +32,7 @@ mod perf;
 mod project_search;
 mod search;
 mod settings;
+mod setup_view;
 mod shell;
 #[cfg(test)]
 mod snapshots;
@@ -596,6 +597,8 @@ pub struct TypesetCraftApp {
     toast: Option<Toast>,
     about_open: bool,
     shortcuts_open: bool,
+    /// Install compilers, while open (and while an install runs).
+    setup: Option<setup_view::SetupState>,
     dialogs: craft_ui::dialog::DialogHost,
     loaded_pdf: Option<PathBuf>,
     bib_search: String,
@@ -758,6 +761,7 @@ impl TypesetCraftApp {
             toast: None,
             about_open: false,
             shortcuts_open: false,
+            setup: None,
             dialogs: craft_ui::dialog::DialogHost::new(),
             loaded_pdf: None,
             bib_search: String::new(),
@@ -1096,9 +1100,11 @@ impl TypesetCraftApp {
                 dashboard::DashboardAction::Resume => self.screen = Screen::Editor,
                 dashboard::DashboardAction::About => self.about_open = true,
                 dashboard::DashboardAction::Shortcuts => self.shortcuts_open = true,
+                dashboard::DashboardAction::InstallCompilers => self.open_setup(None),
             }
         }
         self.show_toast(ui.ctx());
+        self.show_setup(ui.ctx());
         self.show_confirmation(ui.ctx());
         self.show_dialogs(ui);
     }
@@ -1214,7 +1220,18 @@ impl TypesetCraftApp {
     fn run_build(&mut self) {
         match self.session.execute("build.run", &serde_json::json!({ "trusted": self.build_trusted })) {
             Ok(_) => self.notify(self.session.status().label()),
-            Err(error) => self.notify_error(error.to_string()),
+            Err(error) => {
+                // A missing compiler opens Install compilers on what this project needs.
+                let missing = match &error {
+                    typesetcraft_engine::EngineError::Build(typesetcraft_build::BuildError::NoTypst) => Some("typst"),
+                    typesetcraft_engine::EngineError::Build(typesetcraft_build::BuildError::NoEngine) => Some("tinytex"),
+                    _ => None,
+                };
+                self.notify_error(error.to_string());
+                if let Some(component) = missing {
+                    self.open_setup(Some(component));
+                }
+            }
         }
     }
 

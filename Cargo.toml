@@ -17,6 +17,7 @@ typesetcraft-log = { path = "crates/log" }
 typesetcraft-synctex = { path = "crates/synctex" }
 typesetcraft-bib = { path = "crates/bib" }
 typesetcraft-build = { path = "crates/build" }
+typesetcraft-setup = { path = "crates/setup" }
 typesetcraft-engine = { path = "crates/engine" }
 typesetcraft-ui-egui = { path = "crates/ui-egui" }
 

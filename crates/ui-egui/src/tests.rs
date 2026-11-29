@@ -1537,3 +1537,131 @@ fn palette_picture() {
     }
     crate::snapshots::render(&mut harness).unwrap().save(out).unwrap();
 }
+
+fn setup_rows() -> Vec<crate::setup_view::SetupRow> {
+    vec![
+        crate::setup_view::SetupRow {
+            component: "typst".into(),
+            name: "Typst".into(),
+            role: "Typst".into(),
+            installed: None,
+            plan: Some(crate::setup_view::SetupPlan {
+                version: "0.15.1".into(),
+                from: "https://github.com/typst/typst/releases/download/v0.15.1/typst-x86_64-unknown-linux-musl.tar.xz".into(),
+                download_bytes: Some(17_462_992),
+                installed_bytes_estimate: 56_000_000,
+                sha256: Some("a6d077d0a95eed5a2eba715b2dae06be954f624ccbf85758a03f389ded33118c".into()),
+                destination: "/home/user/.local/share/typesetcraft/tools/typst".into(),
+                licence: "Apache-2.0".into(),
+            }),
+            unavailable: None,
+        },
+        crate::setup_view::SetupRow {
+            component: "tinytex".into(),
+            name: "TinyTeX".into(),
+            role: "TeX".into(),
+            installed: Some("/usr/bin/latexmk".into()),
+            plan: None,
+            unavailable: None,
+        },
+    ]
+}
+
+#[test]
+fn install_compilers_lists_then_confirms_with_the_exact_download() {
+    let ctx = host_context();
+    let mut app = TypesetCraftApp::empty();
+    app.setup = Some(crate::setup_view::SetupState { rows: setup_rows(), focus: true, ..Default::default() });
+    let mut frames = Frames::new(&ctx);
+    frames.step(&mut app, vec![]);
+    let tree = frames.step(&mut app, vec![]);
+    let labels: Vec<&str> = tree.nodes.iter().filter_map(|(_, node)| node.label().or(node.value())).collect();
+    assert!(tree.nodes.iter().any(|(_, node)| node.role() == egui::Role::Dialog && node.label() == Some("Install compilers")));
+    for expected in ["Typst", "Missing", "Install Typst…", "Installed", "/usr/bin/latexmk", "Version 0.15.1 · 17.5 MB download"] {
+        assert!(labels.iter().any(|label| label.contains(expected)), "{expected} missing from {labels:?}");
+    }
+    // Close has focus: nothing is downloaded by pressing Enter.
+    let focused = ctx.memory(|memory| memory.focused()).and_then(|id| tree.nodes.iter().find(|(node, _)| *node == id.accesskit_id()));
+    assert_eq!(focused.and_then(|(_, node)| node.label()), Some("Close"));
+
+    app.apply_setup(crate::setup_view::SetupAction::Review(0));
+    frames.step(&mut app, vec![]);
+    let tree = frames.step(&mut app, vec![]);
+    let labels: Vec<&str> = tree.nodes.iter().filter_map(|(_, node)| node.label().or(node.value())).collect();
+    for expected in [
+        "a6d077d0a95eed5a2eba715b2dae06be954f624ccbf85758a03f389ded33118c",
+        "17.5 MB",
+        "/home/user/.local/share/typesetcraft/tools/typst",
+        "Apache-2.0",
+        "Download and install",
+    ] {
+        assert!(labels.iter().any(|label| label.contains(expected)), "{expected} missing from {labels:?}");
+    }
+    let focused = ctx.memory(|memory| memory.focused()).and_then(|id| tree.nodes.iter().find(|(node, _)| *node == id.accesskit_id()));
+    assert_eq!(focused.and_then(|(_, node)| node.label()), Some("Back"));
+
+    // Escape closes the dialog and forgets it.
+    let escape =
+        vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }];
+    frames.step(&mut app, escape);
+    frames.step(&mut app, vec![]);
+    assert!(app.setup.is_none());
+}
+
+#[test]
+fn install_progress_is_announced() {
+    let ctx = host_context();
+    let mut state = crate::setup_view::SetupState {
+        rows: setup_rows(),
+        selected: Some(0),
+        running: Some(crate::setup_view::SetupProgress { stage: "Downloading".into(), done: 8_000_000, total: 17_462_992 }),
+        ..Default::default()
+    };
+    let mut tree = None;
+    for _ in 0..2 {
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let (mut result, mut cancelled) = (None, false);
+            crate::setup_view::show(ui, &mut state, &mut result, &mut cancelled);
+        });
+        output.textures_delta.clear();
+        tree = output.platform_output.accesskit_update;
+    }
+    let tree = tree.unwrap();
+    assert!(tree.nodes.iter().any(|(_, node)| node.live() == Some(egui::accesskit::Live::Polite)
+        && node.label().or(node.value()).is_some_and(|text| text.contains("Downloading Typst: 8.0 MB of 17.5 MB"))));
+    assert!(tree.nodes.iter().any(|(_, node)| node.label() == Some("Cancel")));
+}
+
+/// Install compilers on the empty editor screen: the list in dark, the confirmation in light.
+#[test]
+fn snapshot_install_compilers() {
+    for (theme, name, review) in [(egui::Theme::Dark, "setup-list-dark", false), (egui::Theme::Light, "setup-confirm-light", true)] {
+        let _gpu = crate::snapshots::gpu_lock();
+        let mut app = TypesetCraftApp::empty();
+        app.autosave = false;
+        app.open_project(sample_dir().unwrap(), None, false);
+        app.screen = Screen::Editor;
+        app.pane_layout = PaneLayout::EditorOnly;
+        app.toast = None;
+        app.setup = Some(crate::setup_view::SetupState { rows: setup_rows(), selected: review.then_some(0), focus: true, ..Default::default() });
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut harness = egui_kittest::Harness::builder()
+            .with_context(crate::snapshots::context())
+            .with_size(egui::vec2(1280.0, 720.0))
+            .with_theme(theme)
+            .wgpu()
+            .build_ui(|ui| {
+                // Every DialogHost dialog trips egui's debug ID-clash marker (Word count too),
+                // which paints a glyph the test fonts lack; the picture is of the dialog.
+                ui.ctx().options_mut(|options| options.warn_on_id_clash = false);
+                app.ui(ui, &mut frame);
+            });
+        for _ in 0..6 {
+            crate::fonts::craft_input(&harness.ctx);
+            harness.step();
+        }
+        if let Some(image) = crate::snapshots::render(&mut harness) {
+            crate::snapshots::compare(name, &image);
+        }
+    }
+}

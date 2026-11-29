@@ -11,6 +11,7 @@ default-run = "typesetcraft-cli"
 [dependencies]
 typesetcraft-project.workspace = true
 typesetcraft-build.workspace = true
+typesetcraft-setup.workspace = true
 typesetcraft-engine.workspace = true
 typesetcraft-log.workspace = true
 typesetcraft-bib.workspace = true

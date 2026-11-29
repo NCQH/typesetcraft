@@ -9,7 +9,9 @@ TypesetCraft *là gì*, *làm được gì hôm nay* và *cố ý không làm g�
 Trình soạn LaTeX và Typst **chạy trên máy, một người dùng**, trải nghiệm gần Overleaf nhưng:
 
 - project là một thư mục trên đĩa; không cần tài khoản, không upload;
-- build bằng TeX Live / MiKTeX / MacTeX hoặc `typst` **đã cài sẵn**, chạy như process ngoài;
+- build bằng TeX Live / MiKTeX / MacTeX hoặc `typst` **đã cài sẵn**, chạy như process ngoài; máy
+  thiếu thì **Help → Install compilers…** (hoặc `typesetcraft-cli setup`) tải Typst hoặc TinyTeX
+  chính thức vào thư mục người dùng sau khi xác nhận ([TOOLCHAIN-SETUP.vi.md](TOOLCHAIN-SETUP.vi.md));
 - app Rust native (egui fork + `craft-ui`), giao diện theo hệ Craft.
 
 **Ngoài phạm vi (đã chốt):** cộng tác realtime, cloud/lịch sử dùng chung, comment/track changes,

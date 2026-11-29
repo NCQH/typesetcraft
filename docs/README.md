@@ -11,6 +11,7 @@ Vietnamese except this map, the contribution path and the naming record.
 | [UI-PLAN.vi.md](UI-PLAN.vi.md) | The UI plan: status, phases P0–P8 and V (Visual editor), performance budget, guards, progress log |
 | [CRAFT.vi.md](CRAFT.vi.md) | Craft libraries in use, pinned revisions, candidates, cloud |
 | [AI-PLAN.vi.md](AI-PLAN.vi.md) | AI boundaries, what exists (A0–A2), what comes later |
+| [TOOLCHAIN-SETUP.vi.md](TOOLCHAIN-SETUP.vi.md) | Installing Typst, TinyTeX and biber when a machine lacks them: sources, checksums, folders, UI and CLI |
 | [CONTRIBUTION.md](CONTRIBUTION.md) | Optional path to propose the app upstream |
 | [feature-names.md](feature-names.md) | Display name and trademark check |
 | [reviews/](reviews/) | UI reviews by agy and Codex: screens and kit (2026-11-28), P8 and Visual (2026-11-29); what was done about them is in UI-PLAN |

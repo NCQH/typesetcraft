@@ -474,6 +474,12 @@ pub fn run(plan: &BuildPlan, cancel: Arc<AtomicBool>) -> Result<BuildOutcome, Bu
                 .env("max_print_line", "1000")
                 .env("error_line", "254")
                 .env("half_error_line", "238");
+            // latexmk calls the engine and biber/BibTeX by name: find them in the same
+            // distribution first, also when it is not on PATH (TinyTeX in ~/.TinyTeX, or a GUI
+            // launch without /Library/TeX/texbin).
+            if let Some(path) = plan.program.parent().and_then(path_with) {
+                command.env("PATH", path);
+            }
         }
         run_captured(&mut command, &plan.program, &cancel)
     };
@@ -743,7 +749,8 @@ fn wait_for(child: &mut Child, stop: impl Fn() -> bool) -> io::Result<Option<std
     }
 }
 
-fn stop_child(child: &mut Child) {
+/// Stops `child` and, on Unix, the process group it leads (spawned with `process_group(0)`).
+pub fn stop_child(child: &mut Child) {
     #[cfg(unix)]
     {
         // The child has its own process group. Use a system binary rather than the project's PATH.
@@ -779,14 +786,79 @@ fn find_program(name: &str) -> Option<PathBuf> {
         for dir in ["/Library/TeX/texbin", "/usr/local/bin", "/opt/homebrew/bin", "/usr/bin", "/bin"] {
             candidates.push(PathBuf::from(dir).join(name));
         }
-        if let Ok(home) = std::env::var("HOME").map(PathBuf::from)
-            && home.is_absolute()
-        {
-            candidates.push(home.join(".TinyTeX/bin/x86_64-linux").join(name));
-            candidates.push(home.join(".TinyTeX/bin/universal-darwin").join(name));
-        }
     }
+    candidates.extend(managed_dirs().into_iter().map(|dir| dir.join(program_file(name))));
     candidates.into_iter().find(|path| is_executable(path))
+}
+
+/// `PATH` with `dir` in front.
+fn path_with(dir: &Path) -> Option<OsString> {
+    let rest = std::env::var_os("PATH").map(|path| std::env::split_paths(&path).collect::<Vec<_>>()).unwrap_or_default();
+    std::env::join_paths(std::iter::once(dir.to_path_buf()).chain(rest)).ok()
+}
+
+/// The file name of program `name` on this platform.
+fn program_file(name: &str) -> String {
+    if cfg!(windows) { format!("{name}.exe") } else { name.to_string() }
+}
+
+/// Directories searched after `PATH` and the system ones: a Typst that `typesetcraft-setup`
+/// installed and TinyTeX's `bin/<platform>`. A tool on `PATH` always wins over these.
+fn managed_dirs() -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = managed_typst_dir().into_iter().collect();
+    if let Some(root) = tinytex_dir()
+        && let Some(bin) = tinytex_bin_dir(&root)
+    {
+        dirs.push(bin);
+    }
+    dirs
+}
+
+fn absolute_env(name: &str) -> Option<PathBuf> {
+    std::env::var_os(name).map(PathBuf::from).filter(|path| path.is_absolute())
+}
+
+/// The per-user directory TypesetCraft installs downloaded tools into: `$XDG_DATA_HOME` (or
+/// `~/.local/share`) on Linux, `~/Library/Application Support` on macOS and `%LOCALAPPDATA%` on
+/// Windows, each followed by `typesetcraft/tools`.
+pub fn managed_tools_dir() -> Option<PathBuf> {
+    let base = if cfg!(windows) {
+        absolute_env("LOCALAPPDATA")
+    } else if cfg!(target_os = "macos") {
+        absolute_env("HOME").map(|home| home.join("Library/Application Support"))
+    } else {
+        absolute_env("XDG_DATA_HOME").or_else(|| absolute_env("HOME").map(|home| home.join(".local/share")))
+    };
+    base.map(|base| base.join("typesetcraft").join("tools"))
+}
+
+/// Where a downloaded Typst lives; the `typst` program sits directly inside it.
+pub fn managed_typst_dir() -> Option<PathBuf> {
+    managed_tools_dir().map(|dir| dir.join("typst"))
+}
+
+/// TinyTeX's per-user root: `~/.TinyTeX` on Linux and macOS (where TinyTeX's own installer puts
+/// it on Linux), and `typesetcraft\tools\TinyTeX` under `%LOCALAPPDATA%` on Windows.
+pub fn tinytex_dir() -> Option<PathBuf> {
+    if cfg!(windows) { managed_tools_dir().map(|dir| dir.join("TinyTeX")) } else { absolute_env("HOME").map(|home| home.join(".TinyTeX")) }
+}
+
+/// TeX Live's name for this platform's binary directory, as TinyTeX uses it.
+pub const TEX_LIVE_PLATFORM: Option<&str> = if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+    Some("x86_64-linux")
+} else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
+    Some("aarch64-linux")
+} else if cfg!(target_os = "macos") {
+    Some("universal-darwin")
+} else if cfg!(windows) {
+    Some("windows")
+} else {
+    None
+};
+
+/// `bin/<platform>` inside a TinyTeX root, where its programs are.
+pub fn tinytex_bin_dir(root: &Path) -> Option<PathBuf> {
+    TEX_LIVE_PLATFORM.map(|platform| root.join("bin").join(platform))
 }
 
 fn is_executable(path: &Path) -> bool {

@@ -16,6 +16,7 @@ use typesetcraft_build::Toolchain;
 use typesetcraft_engine::build_diagnostics;
 use typesetcraft_log::{Diagnostic, Severity};
 use typesetcraft_project::{Engine, FileKind, Project};
+use typesetcraft_setup::{Component, Machine, SetupError, Stage};
 
 struct Args {
     command: String,
@@ -67,6 +68,7 @@ fn run() -> Result<Outcome, String> {
             print_help();
             return Ok(Outcome::Success);
         }
+        Some("setup") => return setup(std::env::args().skip(2).collect()),
         _ => {}
     }
     let args = parse_args()?;
@@ -311,6 +313,139 @@ fn print_diagnostics(diagnostics: &[Diagnostic]) {
     }
 }
 
+/// `setup [COMPONENT] [--yes] [--json]`: with no component, lists what is installed and what can
+/// be; with one, shows exactly what would be downloaded and installs it after a yes.
+fn setup(values: Vec<String>) -> Result<Outcome, String> {
+    let mut component = None;
+    let mut yes = false;
+    let mut json = false;
+    for value in values {
+        match value.as_str() {
+            "--yes" | "-y" => yes = true,
+            "--json" => json = true,
+            "--help" | "-h" => {
+                print_help();
+                return Ok(Outcome::Success);
+            }
+            value if value.starts_with('-') => return Err(format!("unknown option `{value}`")),
+            value => {
+                if component.is_some() {
+                    return Err("setup installs one component at a time".into());
+                }
+                let ids: Vec<&str> = Component::ALL.iter().map(|component| component.id()).collect();
+                component = Some(Component::parse(value).ok_or_else(|| format!("unknown component `{value}`; choose one of: {}", ids.join(", ")))?);
+            }
+        }
+    }
+    let machine = Machine::detect();
+    let Some(component) = component else {
+        return setup_status(&machine, json);
+    };
+    let plan = typesetcraft_setup::plan(component, &machine).map_err(|error| error.to_string())?;
+    if !json {
+        print_plan(&plan);
+    }
+    if !yes {
+        use std::io::{BufRead, IsTerminal, Write};
+        if json || !std::io::stdin().is_terminal() {
+            return Err("nothing was downloaded; pass --yes to install without a question".into());
+        }
+        print!("Download and install? [y/N] ");
+        std::io::stdout().flush().map_err(|error| error.to_string())?;
+        let mut answer = String::new();
+        std::io::stdin().lock().read_line(&mut answer).map_err(|error| error.to_string())?;
+        if !matches!(answer.trim(), "y" | "Y" | "yes" | "Yes") {
+            println!("Nothing was downloaded.");
+            return Ok(Outcome::Failure);
+        }
+    }
+    let cancel = Arc::new(AtomicBool::new(false));
+    let interrupted = Arc::new(AtomicBool::new(false));
+    {
+        let (cancel, interrupted) = (cancel.clone(), interrupted.clone());
+        ctrlc::set_handler(move || {
+            if interrupted.swap(true, Ordering::SeqCst) {
+                std::process::exit(130);
+            }
+            cancel.store(true, Ordering::SeqCst);
+        })
+        .map_err(|error| format!("could not install the Ctrl+C handler: {error}"))?;
+    }
+    let mut last: Option<(Stage, u64)> = None;
+    let result = typesetcraft_setup::install(&plan, &cancel, &mut |progress| {
+        if json {
+            return;
+        }
+        // One line per stage, and a line per 10 % while downloading or unpacking.
+        let step = (progress.done * 10).checked_div(progress.total).unwrap_or(0);
+        if last != Some((progress.stage, step)) {
+            last = Some((progress.stage, step));
+            if progress.total > 0 {
+                eprintln!("{}: {:.1} / {:.1} MB", progress.stage.label(), mb(progress.done), mb(progress.total));
+            } else {
+                eprintln!("{}…", progress.stage.label());
+            }
+        }
+    });
+    let (ok, message) = match &result {
+        Ok(installed) => (true, format!("Installed {} in {}: {}", plan.component.label(), installed.destination.display(), installed.version_line)),
+        Err(error) => (false, error.to_string()),
+    };
+    if json {
+        println!("{}", json!({ "ok": ok, "plan": plan.to_json(), "message": message }));
+    } else if ok {
+        println!("{message}");
+    } else {
+        eprintln!("typesetcraft-cli: {message}");
+    }
+    Ok(match result {
+        Ok(_) => Outcome::Success,
+        Err(SetupError::Cancelled) => Outcome::Interrupted,
+        Err(_) => Outcome::Failure,
+    })
+}
+
+fn setup_status(machine: &Machine, json: bool) -> Result<Outcome, String> {
+    let rows = typesetcraft_setup::status(machine);
+    if json {
+        let rows: Vec<_> = rows.iter().map(typesetcraft_setup::Status::to_json).collect();
+        println!("{}", json!({ "components": rows }));
+        return Ok(Outcome::Success);
+    }
+    for row in &rows {
+        let name = row.component.role();
+        match (&row.installed, &row.plan) {
+            (Some(path), _) => println!("{name:<7} installed: {}", path.display()),
+            (None, Ok(plan)) => {
+                println!("{name:<7} missing; `typesetcraft-cli setup {}` installs {} {}", plan.component.id(), plan.component.label(), plan.version)
+            }
+            (None, Err(error)) => println!("{name:<7} missing; {error}"),
+        }
+    }
+    println!();
+    println!("Nothing is downloaded until you run `typesetcraft-cli setup <component>` and confirm.");
+    Ok(Outcome::Success)
+}
+
+fn print_plan(plan: &typesetcraft_setup::Plan) {
+    println!("{} {}", plan.component.label(), plan.version);
+    println!("  From:        {}", plan.origin());
+    if let Some(size) = plan.download_size() {
+        println!("  Download:    {:.1} MB", mb(size));
+    }
+    println!("  Installed:   about {:.0} MB", mb(plan.installed_estimate()));
+    match plan.sha256() {
+        Some(sha256) => println!("  SHA-256:     {sha256} (checked before unpacking)"),
+        None => println!("  Integrity:   tlmgr checks each package against TeX Live's signed package database"),
+    }
+    println!("  Into:        {}", plan.destination.display());
+    println!("  Licence:     {}", plan.component.licence());
+}
+
+fn mb(bytes: u64) -> f64 {
+    bytes as f64 / 1_000_000.0
+}
+
 fn print_help() {
     println!("TypesetCraft CLI {}", env!("CARGO_PKG_VERSION"));
     println!();
@@ -318,6 +453,7 @@ fn print_help() {
     println!("  typesetcraft-cli build <project-or-file> --trust-project [--main FILE] [--engine ENGINE] [--timeout SECONDS] [--json]");
     println!("  typesetcraft-cli diagnose <project-or-file> [--main FILE] [--json]");
     println!("  typesetcraft-cli bib <project-or-file> [--json]");
+    println!("  typesetcraft-cli setup [typst|tinytex|biber] [--yes] [--json]");
     println!("  typesetcraft-cli version");
     println!();
     println!("Engines: latexmk, pdflatex, xelatex, lualatex (.tex); typst (.typ).");
@@ -325,4 +461,8 @@ fn print_help() {
     println!();
     println!("Ctrl+C stops a build and its compiler processes (exit code 130); --timeout stops it");
     println!("after SECONDS (exit code 124).");
+    println!();
+    println!("`setup` lists the compilers this machine has. With a component it shows what would be");
+    println!("downloaded (from where, how big, its SHA-256 and where it goes) and installs it for this");
+    println!("user after a yes; the download is checked before it is unpacked.");
 }

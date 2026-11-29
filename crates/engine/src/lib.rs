@@ -36,6 +36,7 @@ mod outline;
 mod recovery;
 mod rewrite;
 mod search;
+mod setup;
 mod spell;
 mod zotero;
 use recovery::{Draft, Recovery};
@@ -151,6 +152,7 @@ pub struct Session {
     search_job: Option<search::SearchJob>,
     ai_job: Option<AiJob>,
     rewrite_job: Option<AiJob>,
+    setup_job: Option<setup::SetupJob>,
     ai: ai::Config,
     labels: Vec<String>,
     tex_definitions: Vec<String>,
@@ -190,6 +192,7 @@ impl Default for Session {
             search_job: None,
             ai_job: None,
             rewrite_job: None,
+            setup_job: None,
             ai: ai::Config::default(),
             labels: Vec::new(),
             tex_definitions: Vec::new(),
@@ -1384,6 +1387,9 @@ impl Session {
         if !trusted {
             return Err(EngineError::UntrustedProject);
         }
+        if self.setup_job.is_some() {
+            return Err(EngineError::Io("wait until the compiler install finishes, or cancel it".into()));
+        }
         let toolchain = self.toolchain.get_or_insert_with(Toolchain::detect);
         let plan = typesetcraft_build::plan_trusted_with(project, toolchain, self.engine, self.build_options)?;
         self.start_build_with_plan(plan)
@@ -1860,6 +1866,10 @@ impl Session {
                     Err(TryRecvError::Disconnected) => Ok(json!({ "running": false, "error": "the AI request stopped unexpectedly" })),
                 }
             }
+            "toolchain.setup.status" => Ok(setup::status_json()),
+            "toolchain.setup.install" => self.start_setup(params),
+            "toolchain.setup.poll" => Ok(self.poll_setup()),
+            "toolchain.setup.cancel" => Ok(self.cancel_setup()),
             "diagnostic.ai.cancel" => {
                 self.ai_job = None;
                 Ok(json!({ "running": false }))
@@ -2198,6 +2208,10 @@ pub fn commands() -> &'static [(&'static str, &'static str)] {
         ("spell.ignore", "Add a Word to the Spelling Dictionary"),
         ("build.run", "Compile"),
         ("build.cancel", "Cancel Build"),
+        ("toolchain.setup.status", "Compiler Status"),
+        ("toolchain.setup.install", "Install a Compiler"),
+        ("toolchain.setup.poll", "Read Compiler Install Progress"),
+        ("toolchain.setup.cancel", "Cancel Compiler Install"),
         ("bib.refresh", "Refresh Bibliography"),
         ("bib.entries", "Bibliography Entries"),
         ("bib.doi.preview", "Preview DOI Import"),

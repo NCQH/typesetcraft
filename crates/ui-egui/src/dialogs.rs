@@ -32,6 +32,7 @@ pub(crate) const SPELLING: &str = "spelling";
 pub(crate) const SETTINGS: &str = "settings";
 pub(crate) const WORD_COUNT: &str = "word-count";
 pub(crate) const RENAME_PROJECT: &str = "rename-project";
+pub(crate) const SETUP: &str = "setup";
 
 pub(crate) enum AppDialog {
     Template {
@@ -108,6 +109,9 @@ pub(crate) enum AppDialog {
         title: String,
         focus: bool,
     },
+    Setup {
+        state: crate::setup_view::SetupState,
+    },
     About,
     Shortcuts,
 }
@@ -150,6 +154,7 @@ impl AppDialog {
             AppDialog::Settings { .. } => SETTINGS,
             AppDialog::WordCount { .. } => WORD_COUNT,
             AppDialog::RenameProject { .. } => RENAME_PROJECT,
+            AppDialog::Setup { .. } => SETUP,
             AppDialog::About => ABOUT,
             AppDialog::Shortcuts => SHORTCUTS_ID,
         }
@@ -176,6 +181,7 @@ impl AppDialog {
             AppDialog::Settings { .. } => t("Settings").to_owned(),
             AppDialog::WordCount { .. } => t("Word count").to_owned(),
             AppDialog::RenameProject { .. } => t("Rename project").to_owned(),
+            AppDialog::Setup { .. } => t("Install compilers").to_owned(),
             AppDialog::About => t("About TypesetCraft").to_owned(),
             AppDialog::Shortcuts => t("Keyboard shortcuts").to_owned(),
         }
@@ -199,6 +205,7 @@ pub(crate) enum AppDialogResult {
     Spelling(SpellAction),
     Settings(Box<Preferences>),
     RenameProject(String, String),
+    Setup(crate::setup_view::SetupAction),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -236,6 +243,7 @@ impl AppDialogResult {
             AppDialogResult::Spelling(_) => SPELLING,
             AppDialogResult::Settings(_) => SETTINGS,
             AppDialogResult::RenameProject(..) => RENAME_PROJECT,
+            AppDialogResult::Setup(_) => SETUP,
         }
     }
 }
@@ -259,6 +267,11 @@ impl StackDialog for AppDialog {
         // `roomy`: the 20 px frame margin of docs/DESIGN-SYSTEM.vi.md (the default is 8 px, which
         // put text against the edge).
         let shown = Dialog::new(title).roomy(true).opened(Bind::bound(&mut open)).show(ui, |ui, _cx| match self {
+            AppDialog::Setup { state } => {
+                let mut action = None;
+                crate::setup_view::show(ui, state, &mut action, &mut cancelled);
+                result = action.map(AppDialogResult::Setup);
+            }
             AppDialog::Template { focus } => {
                 ui.set_max_width(420.0);
                 ui.label(egui::RichText::new(t("Templates are small and local; they do not download packages.")).small().weak());

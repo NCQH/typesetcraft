@@ -216,6 +216,10 @@ impl TypesetCraftApp {
                 });
 
                 ui.menu_button(i18n::t("Help"), |ui| {
+                    if components::menu_item(ui, i18n::t("Install compilers…"), true).clicked() {
+                        self.open_setup(None);
+                        ui.close();
+                    }
                     if components::menu_item(ui, i18n::t("Keyboard shortcuts"), true).clicked() {
                         self.shortcuts_open = true;
                         ui.close();
@@ -858,6 +862,7 @@ impl TypesetCraftApp {
             self.show_diagnostic_help(ui.ctx());
             self.show_rewrite(ui.ctx());
             self.show_file_action(ui.ctx());
+            self.show_setup(ui.ctx());
             // The modal layer also blocks background widgets for one pass after dismissal.
             if let Some(id) = self.restore_focus.take() {
                 ui.ctx().memory_mut(|memory| memory.request_focus(id));

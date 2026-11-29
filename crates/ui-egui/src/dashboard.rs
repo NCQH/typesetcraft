@@ -21,6 +21,7 @@ pub(crate) enum DashboardAction {
     Resume,
     About,
     Shortcuts,
+    InstallCompilers,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -210,6 +211,10 @@ impl DashboardState {
                 });
             });
             ui.menu_button(crate::i18n::t("Help"), |ui| {
+                if components::menu_item(ui, crate::i18n::t("Install compilers…"), true).clicked() {
+                    *action = Some(DashboardAction::InstallCompilers);
+                    ui.close();
+                }
                 if components::menu_item(ui, crate::i18n::t("Keyboard shortcuts"), true).clicked() {
                     *action = Some(DashboardAction::Shortcuts);
                     ui.close();
