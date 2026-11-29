@@ -78,6 +78,7 @@ fn line_editor_underlines_spelling_like_text_edit() {
 
 /// The editor screen of the sample project; with `spelling`, "Sample" in the title is marked.
 fn editor_image(theme: egui::Theme, line_editor: bool, spelling: bool) -> Option<image::RgbaImage> {
+    let _gpu = crate::snapshots::gpu_lock();
     let mut app = TypesetCraftApp::empty();
     if line_editor {
         app.line_editor = Some(line_editor::LineEditor::default());
@@ -112,6 +113,104 @@ fn editor_image(theme: egui::Theme, line_editor: bool, spelling: bool) -> Option
         harness.step();
     }
     crate::snapshots::render(&mut harness)
+}
+
+/// The sample's PDF in the split layout, zoomed in `steps` times (×1.2 each), as a 1280×720
+/// harness; `None` without the sample's built PDF.
+fn zoomed_pdf_app(steps: usize) -> Option<(tempfile::TempDir, TypesetCraftApp)> {
+    let sample = sample_dir().filter(|sample| sample.join("main.pdf").is_file())?;
+    let copy = sample_copy();
+    std::fs::copy(sample.join("main.pdf"), copy.path().join("main.pdf")).unwrap();
+    let mut app = TypesetCraftApp::empty();
+    app.autosave = false;
+    app.open_project(copy.path().to_path_buf(), None, false);
+    app.screen = Screen::Editor;
+    app.pane_layout = PaneLayout::Split;
+    app.toast = None;
+    app.load_pdf();
+    for _ in 0..steps {
+        app.pdf.zoom_in();
+    }
+    Some((copy, app))
+}
+
+fn wheel(delta: egui::Vec2) -> egui::Event {
+    egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta,
+        modifiers: egui::Modifiers::NONE,
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+    }
+}
+
+/// A PDF zoomed past its pane's width scrolls sideways inside the PDF card. It must not paint over
+/// the gap at the window's right edge (egui clips a vertical-only scroll area only vertically), and
+/// its left edge must be reachable, not cut off by centring the page in a narrower pane.
+/// Needs the sample's built PDF; skipped without one or without a renderer.
+#[test]
+fn pdf_zoomed_in_stays_inside_its_card() {
+    let _gpu = crate::snapshots::gpu_lock();
+    // About 190 %: wider than the pane, within the test renderer's 2048 px texture limit.
+    let Some((_copy, mut app)) = zoomed_pdf_app(4) else { return };
+    let mut frame = eframe::Frame::_new_kittest();
+    let mut harness = egui_kittest::Harness::builder()
+        .with_context(crate::snapshots::context())
+        .with_size(egui::vec2(1280.0, 720.0))
+        .with_theme(egui::Theme::Dark)
+        .wgpu()
+        .build_ui(|ui| app.ui(ui, &mut frame));
+    for _ in 0..6 {
+        crate::fonts::craft_input(&harness.ctx);
+        harness.step();
+    }
+    let Some(image) = crate::snapshots::render(&mut harness) else { return };
+    let (width, height) = image.dimensions();
+    let rgb = |image: &image::RgbaImage, x: u32, y: u32| -> [u8; 3] {
+        let [r, g, b, _] = image.get_pixel(x, y).0;
+        [r, g, b]
+    };
+    // The window's own edge is black past the frame; the frame's colour is the gap left of the rail.
+    let left_gap = (0..width).find(|&x| rgb(&image, x, 400) != [0, 0, 0]).expect("window content");
+    let frame_colour = rgb(&image, left_gap, 400);
+    let right_end = (0..width).rev().find(|&x| rgb(&image, x, 400) != [0, 0, 0]).expect("window content");
+    // The gap right of the PDF card shows the frame on every row between the bars, never the page.
+    let spilled: Vec<u32> = (60..height - 40).filter(|&y| (right_end - 3..=right_end).any(|x| rgb(&image, x, y) != frame_colour)).collect();
+    assert!(spilled.is_empty(), "the zoomed page paints over the gap right of the PDF card on rows {:?}…", &spilled[..spilled.len().min(5)]);
+    // Scrolled all the way left, the canvas shows before the page's left edge, just inside the card.
+    let gap_start = (width / 2..right_end).find(|&x| rgb(&image, x, 400) == frame_colour).expect("gap between the editor and PDF cards");
+    let card_left = (gap_start..right_end).find(|&x| rgb(&image, x, 400) != frame_colour).expect("PDF card");
+    for _ in 0..4 {
+        harness.event(egui::Event::PointerMoved(egui::pos2((card_left + 200) as f32, 400.0)));
+        harness.event(wheel(egui::vec2(4000.0, 0.0)));
+        crate::fonts::craft_input(&harness.ctx);
+        harness.step();
+    }
+    let Some(left) = crate::snapshots::render(&mut harness) else { return };
+    let white = rgb(&left, card_left + 2, 400).iter().all(|&channel| channel > 0xC0);
+    assert!(!white, "the zoomed page's left edge cannot be scrolled into view");
+}
+
+/// At 400 % a page is larger than the test renderer's 2048 px texture limit; it renders capped at
+/// that size instead of panicking in `load_texture`. Needs the sample's built PDF and a renderer.
+#[test]
+fn pdf_at_400_percent_respects_the_texture_size_limit() {
+    let _gpu = crate::snapshots::gpu_lock();
+    let Some((_copy, mut app)) = zoomed_pdf_app(12) else { return };
+    let mut frame = eframe::Frame::_new_kittest();
+    let mut harness = egui_kittest::Harness::builder()
+        .with_context(crate::snapshots::context())
+        .with_size(egui::vec2(1280.0, 720.0))
+        .with_theme(egui::Theme::Dark)
+        .wgpu()
+        .build_ui(|ui| app.ui(ui, &mut frame));
+    // Long enough for the worker to render the visible pages and the app to upload them.
+    for _ in 0..20 {
+        crate::fonts::craft_input(&harness.ctx);
+        harness.step();
+        std::thread::sleep(std::time::Duration::from_millis(30));
+    }
+    assert!(crate::snapshots::render(&mut harness).is_some() || std::env::var_os("REQUIRE_SNAPSHOTS").is_none());
 }
 
 /// Prints what whole app frames cost in a 5,000-line document: idle, typing and scrolling.
@@ -1137,6 +1236,7 @@ fn native_close_with_unsaved_changes_focuses_cancel_and_escape_keeps_buffer() {
 #[test]
 #[ignore = "writes a picture for review"]
 fn visual_picture() {
+    let _gpu = crate::snapshots::gpu_lock();
     let Some(out) = std::env::var_os("VISUAL_PICTURE") else { return };
     let copy = sample_copy();
     let main = copy.path().join("main.tex");
@@ -1407,6 +1507,7 @@ fn pdf_text_is_read_and_selected_by_keyboard() {
 #[test]
 #[ignore = "writes a picture for review"]
 fn palette_picture() {
+    let _gpu = crate::snapshots::gpu_lock();
     let Some(out) = std::env::var_os("PALETTE_PICTURE") else { return };
     let mut app = TypesetCraftApp::empty();
     app.autosave = false;

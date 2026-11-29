@@ -27,6 +27,16 @@ pub(crate) fn context() -> egui::Context {
     ctx
 }
 
+/// Held for the whole life of every wgpu test harness, so only one renders at a time. Several at
+/// once on lavapipe (CI's software Vulkan) now and then crashed the test process with SIGSEGV,
+/// failing a whole `cargo test` run with no test at fault. Declare it before the harness, so it is
+/// released after the harness is dropped. A test that panicked while holding it does not block
+/// the others.
+pub(crate) fn gpu_lock() -> std::sync::MutexGuard<'static, ()> {
+    static GPU: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    GPU.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// Renders the harness's last frame, or `None` when this machine cannot render (no Vulkan).
 pub(crate) fn render<State>(harness: &mut egui_kittest::Harness<'_, State>) -> Option<image::RgbaImage> {
     match harness.render() {
@@ -46,7 +56,12 @@ pub(crate) fn compare(name: &str, image: &image::RgbaImage) {
     let fresh = dir.join(format!("{name}.new.png"));
     if std::env::var_os("UPDATE_SNAPSHOTS").is_some() {
         std::fs::create_dir_all(&dir).expect("snapshot directory");
-        image.save(&path).expect("write snapshot");
+        // Two tests store `editor-dark` (TextEdit and the line editor must match), and the test
+        // runner runs them at once: writing in place interleaved their bytes into a PNG with a bad
+        // CRC. Each writes a file of its own and renames it over the snapshot, which is atomic.
+        let temp = dir.join(format!("{name}.{:?}.tmp.png", std::thread::current().id()).replace(['(', ')'], ""));
+        image.save(&temp).expect("write snapshot");
+        std::fs::rename(&temp, &path).expect("replace snapshot");
         let _ = std::fs::remove_file(&fresh);
         return;
     }
@@ -80,6 +95,7 @@ mod tests {
     use super::*;
 
     fn gallery(theme: egui::Theme, name: &str) {
+        let _gpu = gpu_lock();
         let mut gallery = crate::gallery::Gallery::default();
         let mut harness = egui_kittest::Harness::builder()
             .with_context(context())
