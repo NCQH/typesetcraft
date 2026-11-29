@@ -1246,24 +1246,35 @@ impl Session {
 
     /// Saves every edited document and takes one history snapshot for them all.
     pub fn save_all(&mut self) -> Result<usize> {
-        let saved = self.write_all_dirty()?;
+        let (saved, result) = self.write_all_dirty();
         if saved > 0 {
             self.capture_history();
         }
-        Ok(saved)
+        result.map(|()| saved)
     }
 
-    fn write_all_dirty(&mut self) -> Result<usize> {
+    /// Writes every edited document, stopping at the first that fails, and checkpoints recovery.
+    /// Returns how many were written even when one failed, so the caller still snapshots those
+    /// before it reports the error.
+    fn write_all_dirty(&mut self) -> (usize, Result<()>) {
         let mut saved = 0;
+        let mut result = Ok(());
         for index in 0..self.documents.len() {
-            if self.write_dirty_document(index)? {
-                saved += 1;
+            match self.write_dirty_document(index) {
+                Ok(written) => saved += usize::from(written),
+                Err(error) => {
+                    result = Err(error);
+                    break;
+                }
             }
         }
-        if saved > 0 {
-            self.checkpoint_recovery()?;
+        if saved > 0
+            && let Err(error) = self.checkpoint_recovery()
+            && result.is_ok()
+        {
+            result = Err(error);
         }
-        Ok(saved)
+        (saved, result)
     }
 
     pub fn mark_dirty(&mut self, index: usize) {
@@ -1283,12 +1294,12 @@ impl Session {
     /// pause in typing; a snapshot each time read the whole project and wrote it out on the UI
     /// thread, and pushed the older snapshots out of the history within minutes.
     pub fn autosave(&mut self) -> Result<usize> {
-        let saved = self.write_all_dirty()?;
+        let (saved, result) = self.write_all_dirty();
         let due = self.last_history_capture.is_none_or(|last| last.elapsed() >= AUTOSAVE_HISTORY_INTERVAL);
         if saved > 0 && due {
             self.capture_history();
         }
-        Ok(saved)
+        result.map(|()| saved)
     }
 
     /// Re-read every `.bib` file in the project.
@@ -2897,6 +2908,31 @@ mod tests {
         session.execute("file.insert", &json!({ "text": "h " })).unwrap();
         assert_eq!(session.save_all().unwrap(), 2);
         assert_eq!(count(&mut session), 4);
+    }
+
+    #[test]
+    fn save_all_snapshots_the_files_it_saved_before_one_fails() {
+        let root = tempfile::tempdir().unwrap();
+        let storage = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("main.tex"), "one\n").unwrap();
+        fs::write(root.path().join("other.tex"), "two\n").unwrap();
+        let mut session = Session::with_recovery(storage.path().to_path_buf());
+        session.open_project(root.path()).unwrap();
+        session.execute("file.insert", &json!({ "text": "a " })).unwrap();
+        session.open_file(root.path().join("other.tex")).unwrap();
+        session.execute("file.insert", &json!({ "text": "b " })).unwrap();
+        // The second file changes on disk behind the editor, so saving it is refused.
+        fs::write(root.path().join("other.tex"), "changed elsewhere\n").unwrap();
+        assert!(matches!(session.save_all(), Err(EngineError::SourceChanged(_))));
+        // The first file was saved, and the history has a snapshot with it.
+        assert_eq!(fs::read_to_string(root.path().join("main.tex")).unwrap(), "a one\n");
+        let entries = session.execute("history.list", &json!({})).unwrap();
+        let id = entries["entries"][0]["id"].as_str().unwrap().to_string();
+        let files = session.execute("history.files", &json!({ "id": id })).unwrap();
+        let main = files["files"].as_array().unwrap().iter().find(|file| file["path"] == "main.tex").unwrap();
+        assert_eq!(main["text"], "a one\n");
+        // The refused file keeps its edit, unsaved.
+        assert!(session.documents().iter().any(|document| document.dirty && document.text == "b two\n"));
     }
 
     #[test]
