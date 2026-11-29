@@ -45,6 +45,8 @@ craft-i18n-build = { git = "https://github.com/storytold/craft-libs", rev = "39c
 craft-behavior = { git = "https://github.com/storytold/craft-libs", rev = "39c7c75c52aca67716e5b4bb46dd1196ae1943cc", version = "=0.1.0" }
 craft-host = { git = "https://github.com/storytold/craft-libs", rev = "39c7c75c52aca67716e5b4bb46dd1196ae1943cc", version = "=0.1.0" }
 craft-window = { git = "https://github.com/storytold/craft-libs", rev = "39c7c75c52aca67716e5b4bb46dd1196ae1943cc", version = "=0.1.0" }
+# SVG parsing and drawing (usvg/resvg, Apache-2.0 OR MIT) for the window icon; `draw` has no text or raster images.
+craft-svg = { git = "https://github.com/storytold/craft-libs", rev = "39c7c75c52aca67716e5b4bb46dd1196ae1943cc", version = "=0.1.0", default-features = false, features = ["draw"] }
 craft-pdf = { git = "https://github.com/storytold/craft-libs", rev = "39c7c75c52aca67716e5b4bb46dd1196ae1943cc", version = "=0.1.0", default-features = false, features = ["read", "interpret", "raster"] }
 
 [workspace.lints.rust]

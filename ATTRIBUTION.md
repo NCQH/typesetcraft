@@ -14,6 +14,7 @@ provenance is recorded here in the same change that adds the asset.
 | `crates/ui-egui/assets/fonts/Inter-Regular.otf`, `Inter-Medium.otf`, `Inter-SemiBold.otf` | Inter interface faces, copied from Debian `fonts-inter` (`/usr/share/fonts/opentype/inter/`) | Rasmus Andersson | SIL Open Font License 1.1 (`Inter-OFL.txt`) |
 | `crates/ui-egui/assets/fonts/JetBrainsMono-Regular.ttf`, `JetBrainsMono-Bold.ttf` | Code font for the editor and raw log, unmodified from release v2.304 (`JetBrainsMono-2.304.zip`, SHA-256 `6f6376c6…7bbf`, <https://github.com/JetBrains/JetBrainsMono/releases/tag/v2.304>), fetched 2026-11-28 | The JetBrains Mono Project Authors | SIL Open Font License 1.1 (`JetBrainsMono-OFL.txt`) |
 | `crates/ui-egui/icons/material/*.svg` | 45 Material Symbols (Outlined, weight 400, 24 px; 9 unused ones removed 2026-11-28); only the `viewBox` is tightened from `0 -960 960 960` to `80 -880 800 800` to drop the built-in 2 px margin. `remove.svg` (zoom out, 2026-11-29) is modified: the horizontal bar of `add.svg`'s path alone | Google, <https://github.com/google/material-design-icons> (`symbols/web/<name>/materialsymbolsoutlined/<name>_24px.svg`), fetched 2026-11-28 (4 more on the same day: `format_list_numbered`, `table_chart`, `special_character`, `bookmark`, `upload`) | Apache-2.0 (`LICENSE-APACHE`) |
+| `assets/brand/TypesetCraft-AppIcon.svg`, `TypesetCraft-Icon-Monochrome.svg`, `TypesetCraft-Horizontal-Light.svg`, `TypesetCraft-Horizontal-Dark.svg` | TypesetCraft logo set: app icon (window and taskbar), monochrome mark, and light/dark horizontal wordmarks. Original artwork made for this project (2026-11-29), unmodified. The wordmarks set their name as SVG `<text>` in Inter (falling back to system sans-serif); the app draws the mark as vectors in `crates/ui-egui/src/icons.rs` from the same coordinates | TypesetCraft contributors | MIT OR Apache-2.0 |
 
 ## Dependencies
 
@@ -22,6 +23,7 @@ prototype are:
 
 | Crate | Purpose | Licence | Source |
 |---|---|---|---|
+| `craft-svg` (`draw`: usvg/resvg 0.48.1) | Rasterising the app icon for the window | MIT OR Apache-2.0 (usvg/resvg: Apache-2.0 OR MIT) | <https://github.com/storytold/craft-libs> |
 | `craft-pdf` | PDF opening, interpretation and rasterization | MIT OR Apache-2.0 | <https://github.com/storytold/craft-libs> |
 | `craft-ui`, `craft-theme`, `craft-i18n` | UI runtime, tokens, icons, translations | MIT OR Apache-2.0 | <https://github.com/storytold/craft-libs> |
 | `hayro` (patched) | PDF reader used by craft-pdf | MIT OR Apache-2.0 | <https://github.com/storytold/craft-libs> |
@@ -33,5 +35,5 @@ prototype are:
 No template or sample from another product is included. The interface icons are Google's open-source
 Material Symbols, the same family Overleaf uses, taken from Google's repository (not from Overleaf's
 source) under Apache-2.0. The bundled Inter faces are used
-under the SIL Open Font License; the licence text sits beside them. A future app icon must be
-original work with its provenance recorded here.
+under the SIL Open Font License; the licence text sits beside them. The app icon and
+wordmarks in `assets/brand/` are original work made for this project.

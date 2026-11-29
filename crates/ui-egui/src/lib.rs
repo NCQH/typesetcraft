@@ -21,6 +21,7 @@ mod highlight;
 mod history_view;
 mod i18n;
 mod icons;
+pub use icons::window_icon;
 mod line_editor;
 mod math_preview;
 mod palette;
@@ -857,6 +858,10 @@ impl TypesetCraftApp {
                 _ => dialogs::SettingsTab::Editor,
             };
             self.open_settings(ctx, tab);
+        }
+        // `--about` opens the About dialog at start, for screenshots of the logo.
+        if args.iter().any(|arg| arg == "--about") {
+            self.about_open = true;
         }
         if args.iter().any(|arg| arg == "--sample") {
             if let Some(path) = sample_dir() {

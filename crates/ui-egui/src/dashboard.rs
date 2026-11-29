@@ -226,7 +226,7 @@ impl DashboardState {
     fn sidebar(&mut self, ui: &mut Ui, store: Option<&ProjectStore>, can_resume: bool, action: &mut Option<DashboardAction>) {
         let tokens = theme::tokens(ui);
         ui.horizontal(|ui| {
-            crate::components::brand_mark(ui);
+            crate::components::brand_mark_on(ui, tokens.surface);
             ui.label(RichText::new("TypesetCraft").text_style(crate::fonts::title()).color(tokens.text_primary));
         });
         ui.add_space(crate::theme::spacing::LG);

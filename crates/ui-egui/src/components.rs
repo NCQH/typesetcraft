@@ -64,16 +64,37 @@ pub fn button(ui: &mut Ui, label: &str, kind: Kind) -> ButtonOutput {
     button_with(ui, label, kind, None, Density::Regular, true)
 }
 
-/// The app's mark: a "T" on the accent, beside the name in the top bar and dashboard.
+/// The app's mark (`assets/brand/`) in a square of the control height, on the window frame:
+/// the top bar.
 pub fn brand_mark(ui: &mut Ui) {
-    let tokens = theme::tokens(ui);
-    // A square of the control height, the letter centred in it.
+    let background = theme::tokens(ui).frame;
+    brand_mark_on(ui, background);
+}
+
+/// [`brand_mark`] on `background`, the fill behind it (the nib's details are cut in it).
+pub fn brand_mark_on(ui: &mut Ui, background: egui::Color32) {
     let side = theme::size::SLIM;
     let (rect, response) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::hover());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, "TypesetCraft"));
-    ui.painter().rect_filled(rect, theme::radius::MD, tokens.accent);
-    let letter = egui::WidgetText::from(crate::fonts::semibold("T").strong()).into_galley(ui, None, f32::INFINITY, egui::TextStyle::Body);
-    ui.painter().galley(rect.center() - letter.size() / 2.0, letter, tokens.on_accent);
+    if ui.is_rect_visible(rect) {
+        crate::icons::paint_mark(ui.painter(), rect, crate::icons::MarkColors::brand(ui, background));
+    }
+}
+
+/// The mark at `side` px beside the name, as the horizontal wordmark sets it: "Typeset" bold,
+/// "Craft" regular. Text, not the SVG's own `<text>`, so it uses the bundled Inter.
+pub fn wordmark(ui: &mut Ui, side: f32, background: egui::Color32) {
+    let tokens = theme::tokens(ui);
+    ui.horizontal(|ui| {
+        let (rect, response) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::hover());
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, "TypesetCraft"));
+        crate::icons::paint_mark(ui.painter(), rect, crate::icons::MarkColors::brand(ui, background));
+        ui.spacing_mut().item_spacing.x = 0.0;
+        // The heading style is already semibold; "Craft" takes the regular face at its size.
+        let size = egui::TextStyle::Heading.resolve(ui.style()).size;
+        ui.label(egui::RichText::new("Typeset").text_style(egui::TextStyle::Heading).color(tokens.text_primary));
+        ui.label(egui::RichText::new("Craft").font(egui::FontId::proportional(size)).color(tokens.text_primary));
+    });
 }
 
 /// A small choice chip (a completion suggestion): painted here, not by craft-ui, because its

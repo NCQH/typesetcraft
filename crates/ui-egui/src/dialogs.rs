@@ -826,6 +826,9 @@ impl StackDialog for AppDialog {
                 }
             }
             AppDialog::About => {
+                let fill = crate::theme::tokens(ui).dialog;
+                crate::components::wordmark(ui, crate::theme::size::ABOUT_MARK, fill);
+                ui.add_space(crate::theme::spacing::SM);
                 ui.label(t("A local-first LaTeX authoring environment for researchers, students and engineers."));
                 ui.add_space(crate::theme::spacing::SM);
                 ui.label(t("Status: prototype. Not yet an official Craft app."));
