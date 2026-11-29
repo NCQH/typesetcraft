@@ -27,6 +27,16 @@ pub(crate) fn context() -> egui::Context {
     ctx
 }
 
+/// Held for the whole life of every wgpu test harness, so only one renders at a time. Several at
+/// once on lavapipe (CI's software Vulkan) now and then crashed the test process with SIGSEGV,
+/// failing a whole `cargo test` run with no test at fault. Declare it before the harness, so it is
+/// released after the harness is dropped. A test that panicked while holding it does not block
+/// the others.
+pub(crate) fn gpu_lock() -> std::sync::MutexGuard<'static, ()> {
+    static GPU: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    GPU.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// Renders the harness's last frame, or `None` when this machine cannot render (no Vulkan).
 pub(crate) fn render<State>(harness: &mut egui_kittest::Harness<'_, State>) -> Option<image::RgbaImage> {
     match harness.render() {
@@ -85,6 +95,7 @@ mod tests {
     use super::*;
 
     fn gallery(theme: egui::Theme, name: &str) {
+        let _gpu = gpu_lock();
         let mut gallery = crate::gallery::Gallery::default();
         let mut harness = egui_kittest::Harness::builder()
             .with_context(context())

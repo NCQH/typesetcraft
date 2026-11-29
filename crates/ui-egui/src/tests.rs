@@ -78,6 +78,7 @@ fn line_editor_underlines_spelling_like_text_edit() {
 
 /// The editor screen of the sample project; with `spelling`, "Sample" in the title is marked.
 fn editor_image(theme: egui::Theme, line_editor: bool, spelling: bool) -> Option<image::RgbaImage> {
+    let _gpu = crate::snapshots::gpu_lock();
     let mut app = TypesetCraftApp::empty();
     if line_editor {
         app.line_editor = Some(line_editor::LineEditor::default());
@@ -149,6 +150,7 @@ fn wheel(delta: egui::Vec2) -> egui::Event {
 /// Needs the sample's built PDF; skipped without one or without a renderer.
 #[test]
 fn pdf_zoomed_in_stays_inside_its_card() {
+    let _gpu = crate::snapshots::gpu_lock();
     // About 190 %: wider than the pane, within the test renderer's 2048 px texture limit.
     let Some((_copy, mut app)) = zoomed_pdf_app(4) else { return };
     let mut frame = eframe::Frame::_new_kittest();
@@ -193,6 +195,7 @@ fn pdf_zoomed_in_stays_inside_its_card() {
 /// that size instead of panicking in `load_texture`. Needs the sample's built PDF and a renderer.
 #[test]
 fn pdf_at_400_percent_respects_the_texture_size_limit() {
+    let _gpu = crate::snapshots::gpu_lock();
     let Some((_copy, mut app)) = zoomed_pdf_app(12) else { return };
     let mut frame = eframe::Frame::_new_kittest();
     let mut harness = egui_kittest::Harness::builder()
@@ -1233,6 +1236,7 @@ fn native_close_with_unsaved_changes_focuses_cancel_and_escape_keeps_buffer() {
 #[test]
 #[ignore = "writes a picture for review"]
 fn visual_picture() {
+    let _gpu = crate::snapshots::gpu_lock();
     let Some(out) = std::env::var_os("VISUAL_PICTURE") else { return };
     let copy = sample_copy();
     let main = copy.path().join("main.tex");
@@ -1503,6 +1507,7 @@ fn pdf_text_is_read_and_selected_by_keyboard() {
 #[test]
 #[ignore = "writes a picture for review"]
 fn palette_picture() {
+    let _gpu = crate::snapshots::gpu_lock();
     let Some(out) = std::env::var_os("PALETTE_PICTURE") else { return };
     let mut app = TypesetCraftApp::empty();
     app.autosave = false;
