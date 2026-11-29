@@ -1003,6 +1003,32 @@ mod tests {
         assert!(!log_asks_rerun(&log), "{log}");
     }
 
+    /// Runs the real pdfLaTeX and biber (biblatex) when installed, without latexmk; skipped
+    /// otherwise.
+    #[test]
+    fn real_pdflatex_without_latexmk_runs_biber() {
+        let detected = Toolchain::detect();
+        if detected.pdflatex.is_none() || detected.biber.is_none() {
+            return;
+        }
+        let direct = Toolchain { latexmk: None, ..detected };
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("main.tex"),
+            "\\documentclass{article}\n\\usepackage[backend=biber]{biblatex}\n\\addbibresource{refs.bib}\n\\begin{document}\nSee \\cite{k}.\n\\printbibliography\n\\end{document}\n",
+        )
+        .unwrap();
+        fs::write(dir.path().join("refs.bib"), "@book{k, title={A Book}, author={Ann Author}, year={2026}, publisher={P}}\n").unwrap();
+        let project = Project::open(dir.path()).unwrap();
+        let plan = plan(&project, &direct, Some(Engine::PdfLatex)).unwrap();
+        let outcome = run(&plan, Arc::new(AtomicBool::new(false))).unwrap();
+        assert!(outcome.success && outcome.pdf_ready, "{}", outcome.stdout);
+        let log = outcome.log.unwrap_or_default();
+        assert!(!log.contains("undefined"), "{log}");
+        assert!(!log.to_lowercase().contains("rerun"), "{log}");
+        assert!(outcome.bibliography_log.is_some_and(|blg| blg.contains("biber")));
+    }
+
     #[test]
     fn first_pass_aux_with_only_boilerplate_needs_no_rerun() {
         let aux = |text: &str| vec![(PathBuf::from("main.aux"), text.to_string())];
