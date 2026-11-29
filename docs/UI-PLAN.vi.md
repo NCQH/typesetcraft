@@ -163,7 +163,7 @@ Build release, tài liệu mẫu 5.000 dòng sinh trong test.
 | Font code | JetBrains Mono Regular + Bold — **đã thêm** | OFL-1.1 |
 | Inter Medium | Inter 500 cho vai Label — **đã thêm** | OFL-1.1 |
 | Snapshot test | spike `egui_kittest` (có trong fork egui) với wgpu/lavapipe | MIT/Apache |
-| craft-libs | chưa nâng rev | — |
+| craft-libs | hợp nhất về một rev `39c7c75` (2026-11-29) | MIT/Apache |
 | JPEG trong Visual | tính năng `jpeg` của `image` (zune-jpeg, đã có trong lockfile qua hayro) | MIT/Apache/Zlib |
 
 Asset mới ghi vào `ATTRIBUTION.md`; không GPL/LGPL/AGPL.

@@ -37,7 +37,7 @@ eframe = { git = "https://github.com/storytold/egui.git", rev = "b9770908e0f3048
 rfd = "0.17"
 kurbo = "0.13"
 
-# craft-libs: craft-ui/host/window at one rev, the PDF reader at the pinned rev.
+# craft-libs: every crate (UI, host, window, the PDF reader and its patches) at one rev.
 craft-ui = { git = "https://github.com/storytold/craft-libs", rev = "39c7c75c52aca67716e5b4bb46dd1196ae1943cc", version = "=0.1.0" }
 craft-theme = { git = "https://github.com/storytold/craft-libs", rev = "39c7c75c52aca67716e5b4bb46dd1196ae1943cc", version = "=0.1.0" }
 craft-i18n = { git = "https://github.com/storytold/craft-libs", rev = "39c7c75c52aca67716e5b4bb46dd1196ae1943cc", version = "=0.1.0" }
@@ -45,7 +45,7 @@ craft-i18n-build = { git = "https://github.com/storytold/craft-libs", rev = "39c
 craft-behavior = { git = "https://github.com/storytold/craft-libs", rev = "39c7c75c52aca67716e5b4bb46dd1196ae1943cc", version = "=0.1.0" }
 craft-host = { git = "https://github.com/storytold/craft-libs", rev = "39c7c75c52aca67716e5b4bb46dd1196ae1943cc", version = "=0.1.0" }
 craft-window = { git = "https://github.com/storytold/craft-libs", rev = "39c7c75c52aca67716e5b4bb46dd1196ae1943cc", version = "=0.1.0" }
-craft-pdf = { git = "https://github.com/storytold/craft-libs", rev = "33be35625e252cc4f06aa375b3b428521faea37d", version = "=0.1.0", default-features = false, features = ["read", "interpret", "raster"] }
+craft-pdf = { git = "https://github.com/storytold/craft-libs", rev = "39c7c75c52aca67716e5b4bb46dd1196ae1943cc", version = "=0.1.0", default-features = false, features = ["read", "interpret", "raster"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
@@ -58,14 +58,14 @@ expect_used = "deny"
 
 # Cargo ignores patches declared inside a dependency's workspace; copy the reader patches here.
 [patch.crates-io]
-hayro = { git = "https://github.com/storytold/craft-libs", rev = "33be35625e252cc4f06aa375b3b428521faea37d", version = "=0.7.1" }
-hayro-interpret = { git = "https://github.com/storytold/craft-libs", rev = "33be35625e252cc4f06aa375b3b428521faea37d", version = "=0.7.0" }
-hayro-syntax = { git = "https://github.com/storytold/craft-libs", rev = "33be35625e252cc4f06aa375b3b428521faea37d", version = "=0.7.2" }
-hayro-jbig2 = { git = "https://github.com/storytold/craft-libs", rev = "33be35625e252cc4f06aa375b3b428521faea37d", version = "=0.3.0" }
-hayro-cmap = { git = "https://github.com/storytold/craft-libs", rev = "33be35625e252cc4f06aa375b3b428521faea37d", version = "=0.1.0" }
-hayro-postscript = { git = "https://github.com/storytold/craft-libs", rev = "33be35625e252cc4f06aa375b3b428521faea37d", version = "=0.1.0" }
-vello_common = { git = "https://github.com/storytold/craft-libs", rev = "33be35625e252cc4f06aa375b3b428521faea37d" }
-vello_cpu = { git = "https://github.com/storytold/craft-libs", rev = "33be35625e252cc4f06aa375b3b428521faea37d" }
+hayro = { git = "https://github.com/storytold/craft-libs", rev = "39c7c75c52aca67716e5b4bb46dd1196ae1943cc", version = "=0.7.1" }
+hayro-interpret = { git = "https://github.com/storytold/craft-libs", rev = "39c7c75c52aca67716e5b4bb46dd1196ae1943cc", version = "=0.7.0" }
+hayro-syntax = { git = "https://github.com/storytold/craft-libs", rev = "39c7c75c52aca67716e5b4bb46dd1196ae1943cc", version = "=0.7.2" }
+hayro-jbig2 = { git = "https://github.com/storytold/craft-libs", rev = "39c7c75c52aca67716e5b4bb46dd1196ae1943cc", version = "=0.3.0" }
+hayro-cmap = { git = "https://github.com/storytold/craft-libs", rev = "39c7c75c52aca67716e5b4bb46dd1196ae1943cc", version = "=0.1.0" }
+hayro-postscript = { git = "https://github.com/storytold/craft-libs", rev = "39c7c75c52aca67716e5b4bb46dd1196ae1943cc", version = "=0.1.0" }
+vello_common = { git = "https://github.com/storytold/craft-libs", rev = "39c7c75c52aca67716e5b4bb46dd1196ae1943cc" }
+vello_cpu = { git = "https://github.com/storytold/craft-libs", rev = "39c7c75c52aca67716e5b4bb46dd1196ae1943cc" }
 
 ecolor = { git = "https://github.com/storytold/egui.git", rev = "b9770908e0f304896f9658d239a7b29cf8af1564" }
 emath = { git = "https://github.com/storytold/egui.git", rev = "b9770908e0f304896f9658d239a7b29cf8af1564" }

@@ -12,10 +12,10 @@ thể dùng sau, và điều kiện.
 | `craft-theme` | `39c7c75` | Token màu (`theme.rs` đọc theme mặc định của suite) |
 | `craft-i18n`, `craft-i18n-build` | `39c7c75` | Catalog tiếng Anh/tiếng Việt |
 | `craft-behavior`, `craft-host`, `craft-window` | `39c7c75` | `IconId`, host, cửa sổ |
-| `craft-pdf` | craft-libs `33be356` | Render và trích chữ PDF (hayro); bản vá `hayro`/`vello` nằm trong workspace |
+| `craft-pdf` | craft-libs `39c7c75` | Render và trích chữ PDF (hayro); bản vá `hayro`/`vello` nằm trong workspace |
 
-Hai rev craft-libs cùng tồn tại có chủ đích; dời rev của `craft-pdf` hay `craft-ui` là một thay
-đổi riêng, kiểm tra bằng toàn bộ test và ảnh chụp.
+Mọi crate craft-libs ở cùng một rev từ 2026-11-29 (trước đó `craft-pdf` ở `33be356`); đã kiểm
+tra bằng toàn bộ test, build mẫu qua CLI và ảnh chụp khung PDF. Dời rev là một thay đổi riêng.
 
 ## 2. Ứng viên (chưa dùng)
 

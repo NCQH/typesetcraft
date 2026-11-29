@@ -132,6 +132,8 @@ ai), `bib.*`, `history.*`, `recovery.*`, `spell.*`, `view.sync_forward|sync_inve
   độ Visual luôn chạy trên nó, với `visual.rs` định dạng các dòng ngoài con trỏ và gập khối
   (preamble, công thức, bảng, hình); `visual_assets.rs` dựng ảnh công thức (TeX, sau khi cho phép
   build) và hình (PNG/PDF trong thư mục dự án) trên luồng riêng.
-- Hai rev craft-libs (`39c7c75` cho UI, `33be356` cho `craft-pdf`); hợp nhất là thay đổi riêng.
+- craft-libs: mọi crate (UI, host, window, `craft-pdf` và các patch hayro/vello) ở một rev
+  `39c7c75` từ 2026-11-29 (trước đó `craft-pdf` ở `33be356`; cùng phiên bản hayro/vello, không cần
+  tải thêm).
 - Chính tả phụ thuộc `aspell`; chưa có command catalog/MCP. Lớp chữ PDF cho trình đọc màn hình là
   từng dòng (Paragraph) có vị trí, chưa có chọn chữ hay con trỏ đọc trong trang.
