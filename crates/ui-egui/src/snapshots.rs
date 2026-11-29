@@ -46,7 +46,12 @@ pub(crate) fn compare(name: &str, image: &image::RgbaImage) {
     let fresh = dir.join(format!("{name}.new.png"));
     if std::env::var_os("UPDATE_SNAPSHOTS").is_some() {
         std::fs::create_dir_all(&dir).expect("snapshot directory");
-        image.save(&path).expect("write snapshot");
+        // Two tests store `editor-dark` (TextEdit and the line editor must match), and the test
+        // runner runs them at once: writing in place interleaved their bytes into a PNG with a bad
+        // CRC. Each writes a file of its own and renames it over the snapshot, which is atomic.
+        let temp = dir.join(format!("{name}.{:?}.tmp.png", std::thread::current().id()).replace(['(', ')'], ""));
+        image.save(&temp).expect("write snapshot");
+        std::fs::rename(&temp, &path).expect("replace snapshot");
         let _ = std::fs::remove_file(&fresh);
         return;
     }

@@ -377,10 +377,11 @@ impl TypesetCraftApp {
             if let Some(offset) = scroll_offset {
                 scroll = scroll.vertical_scroll_offset(offset);
             }
-            // The code surface fills the whole editor area in one colour, not just the text box.
-            // Rounded at the bottom with the card, so the code colour does not square its corners.
-            let round = theme::radius::PANE as u8;
-            Frame::new().fill(palette.background).corner_radius(egui::CornerRadius { nw: 0, ne: 0, sw: round, se: round }).show(ui, |ui| {
+            // The code sits straight on the editor's card, whose `surface` fill is the code colour
+            // (`palette.background`). A second filled frame here drew its own bottom corners over
+            // the card's and left a half-tone square outside the 6 px curve.
+            debug_assert_eq!(palette.background, theme::tokens(ui).surface, "the card fill must be the code colour");
+            ui.scope(|ui| {
                 scroll.show(ui, |ui| {
                     ui.set_width(content_width);
                     ui.add_space(theme::spacing::XS);

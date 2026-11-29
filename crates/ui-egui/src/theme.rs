@@ -443,6 +443,10 @@ pub(crate) fn install(ctx: &egui::Context) {
         style.spacing.scroll.dormant_handle_opacity = 0.0;
         style.spacing.scroll.active_handle_opacity = 0.35;
         style.spacing.scroll.interact_handle_opacity = 0.6;
+        // No fade at the scroll edges: egui paints it as a square band of the background colour,
+        // which spills past a rounded card's bottom corners (`radius::PANE`) as a half-tone square.
+        // The panes follow a code editor's, which do not fade either.
+        style.spacing.scroll.fade.strength = 0.0;
         style.visuals.window_corner_radius = egui::CornerRadius::same(radius::DIALOG as u8);
         style.visuals.menu_corner_radius = egui::CornerRadius::same(radius::FLOATING as u8);
         style.visuals.window_shadow = elevation::dialog(dark);
