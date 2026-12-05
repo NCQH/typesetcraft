@@ -376,6 +376,7 @@ impl DashboardState {
         let mut rows: Vec<ProjectRecord> = store.as_ref().map(|store| store.list().to_vec()).unwrap_or_default();
         let total = rows.iter().filter(|record| record_matches(record, self.section, None, "")).count();
         rows.retain(|record| record_matches(record, self.section, self.tag.as_deref(), &self.search));
+        self.selected.retain(|id| rows.iter().any(|record| &record.id == id));
         match self.sort {
             SortBy::Modified => {
                 rows.sort_by(|a, b| b.modified_at.cmp(&a.modified_at).then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase())))
@@ -636,11 +637,6 @@ impl DashboardState {
                                 egui::pos2(ui.min_rect().left(), row_top),
                                 egui::pos2(ui.min_rect().right(), ui.cursor().top()),
                             );
-                            let double_clicked = row_rect.contains(ui.input(|input| input.pointer.interact_pos()).unwrap_or_default())
-                                && ui.input(|input| input.pointer.button_double_clicked(egui::PointerButton::Primary));
-                            if double_clicked && !record.missing {
-                                row_action = Some(RowAction::Open(record.root.clone()));
-                            }
                             if row_rect.contains(ui.input(|input| input.pointer.hover_pos()).unwrap_or_default()) {
                                 hovered = Some(row_rect.y_range());
                             }
@@ -963,6 +959,7 @@ mod tests {
         ProjectRecord {
             id: title.to_lowercase(),
             root: PathBuf::from("/projects").join(title),
+            main: None,
             title: title.into(),
             tags: tags.iter().map(|tag| (*tag).to_string()).collect(),
             owner: "You".into(),
@@ -973,6 +970,30 @@ mod tests {
             trashed,
             missing,
         }
+    }
+
+    #[test]
+    fn filtering_clears_hidden_selection() {
+        let ctx = crate::fonts::test_context();
+        let library = tempfile::tempdir().unwrap();
+        let a = tempfile::tempdir().unwrap();
+        let b = tempfile::tempdir().unwrap();
+        let mut store = ProjectStore::open(library.path()).unwrap();
+        let a_id = store.upsert(a.path(), Some("Alpha".into())).unwrap().id.clone();
+        let b_id = store.upsert(b.path(), Some("Beta".into())).unwrap().id.clone();
+        let mut store = Some(store);
+        let mut state = DashboardState::default();
+        state.selected.extend([a_id.clone(), b_id.clone()]);
+        state.search = "Beta".into();
+        let mut output = ctx.run_ui(
+            egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 800.0))), ..Default::default() },
+            |ui| {
+                state.show(ui, &mut store, None, false);
+            },
+        );
+        output.textures_delta.clear();
+        assert!(!state.selected.contains(&a_id));
+        assert!(state.selected.contains(&b_id));
     }
 
     #[test]

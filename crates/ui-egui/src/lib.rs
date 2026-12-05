@@ -902,7 +902,9 @@ impl TypesetCraftApp {
     }
 
     fn open_path(&mut self, ctx: &egui::Context, path: PathBuf) {
-        if path.is_dir() {
+        if path.is_file() && self.session.project().is_some_and(|project| path.canonicalize().is_ok_and(|path| project.contains(&path))) {
+            self.open_file(path);
+        } else if path.is_dir() {
             self.request_release(ctx, Release::Open { root: path, main: None });
         } else if matches!(FileKind::from_path(&path), FileKind::Tex | FileKind::Typst) {
             let root = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new(".")).to_path_buf();
@@ -914,6 +916,14 @@ impl TypesetCraftApp {
     }
 
     fn open_project(&mut self, path: PathBuf, main: Option<PathBuf>, discard: bool) -> bool {
+        let explicit_main = main.clone();
+        let main = main.or_else(|| {
+            let root = path.canonicalize().ok()?;
+            let remembered = self.store.as_ref()?.list().iter().find(|record| record.root == root)?.main.clone()?;
+            // Stale overrides must not prevent normal project detection/configuration.
+            let resolved = root.join(&remembered).canonicalize().ok()?;
+            (resolved.is_file() && resolved.starts_with(&root)).then_some(remembered)
+        });
         let Some(path) = path.to_str() else {
             self.notify_error(i18n::t("Project path is not valid UTF-8"));
             return false;
@@ -981,16 +991,23 @@ impl TypesetCraftApp {
                 if let Some(store) = self.store.as_mut()
                     && let Some(root) = self.session.project().map(|project| project.root().to_path_buf())
                 {
-                    let result = match store.upsert(&root, None) {
-                        Ok(_) => store.save(),
-                        Err(error) => Err(error),
-                    };
+                    let selected_main =
+                        explicit_main.as_ref().and_then(|_| self.session.project().map(|project| PathBuf::from(project.main_relative())));
+                    let result = store.upsert(&root, None).map(|record| record.id.clone()).and_then(|id| {
+                        if let Some(main) = selected_main {
+                            store.set_main(&id, main)?;
+                        }
+                        store.save()
+                    });
                     if let Err(error) = result {
                         library_error = Some(error.to_string());
                     }
                 }
                 if let Some(error) = library_error {
                     self.notify_error(i18n::tf("Could not update the project library: {error}", &[("error", &error.to_string())]));
+                }
+                if let Some(path) = self.session.recovery_warning_path().map(|path| path.display().to_string()) {
+                    self.notify_error(i18n::tf("Invalid recovery snapshot preserved at {path}. Opened files from disk.", &[("path", &path)]));
                 }
                 true
             }

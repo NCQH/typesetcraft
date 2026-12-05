@@ -1,4 +1,9 @@
 @id	language.name	Tiếng Việt
+	Invalid recovery snapshot preserved at {path}. Opened files from disk.	Bản khôi phục không hợp lệ được giữ tại {path}. Đã mở tệp từ ổ đĩa.
+	Visual preview failed	Không thể tạo bản xem trước trực quan
+	Retry visual previews	Thử lại bản xem trước trực quan
+	Visual preview exceeds the texture memory budget	Bản xem trước trực quan vượt giới hạn bộ nhớ texture
+	Visual preview worker stopped	Tiến trình tạo bản xem trước trực quan đã dừng
 	New from template	Mẫu mới
 	Insert symbol	Chèn ký hiệu
 	Cancel	Huỷ

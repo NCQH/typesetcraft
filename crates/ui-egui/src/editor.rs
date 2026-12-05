@@ -344,6 +344,26 @@ impl TypesetCraftApp {
             {
                 self.notify_error(error.to_string());
             }
+            if self.editor_mode == EditorMode::Visual {
+                let errors: Vec<_> = self.visual_assets.errors().map(str::to_owned).collect();
+                if !errors.is_empty() {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(i18n::t("Visual preview failed")).on_hover_text(errors.join("\n"));
+                        if components::button_with(
+                            ui,
+                            i18n::t("Retry visual previews"),
+                            components::Kind::Secondary,
+                            None,
+                            components::Density::Compact,
+                            true,
+                        )
+                        .clicked()
+                        {
+                            self.visual_assets.retry_failed();
+                        }
+                    });
+                }
+            }
             let Some(document) = self.session.document_mut(active) else { return };
             let is_typst = FileKind::from_path(&path) == FileKind::Typst;
             let index = self.text_index.update(&document.text);

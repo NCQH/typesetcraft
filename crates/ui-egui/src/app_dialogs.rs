@@ -15,6 +15,10 @@ impl TypesetCraftApp {
         if self.pending.is_some() || self.quit_approved {
             return;
         }
+        if matches!(release, Release::Dashboard) {
+            self.finish_release(ctx, release, false);
+            return;
+        }
         let dirty = match release {
             Release::CloseTab(index) => self.session.document(index).is_some_and(|document| document.dirty),
             _ => self.any_dirty(),
@@ -36,15 +40,34 @@ impl TypesetCraftApp {
             Release::NewProject(root, template_kind) => {
                 let name = template_kind.file();
                 let main = root.join(name);
-                let write = match std::fs::File::create_new(&main) {
-                    Ok(mut file) => file.write_all(template_kind.content().as_bytes()),
-                    Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists && main.is_file() => Ok(()),
-                    Err(error) => Err(error),
-                };
-                match write {
-                    Ok(()) => {
-                        if self.open_project(root, Some(PathBuf::from(name)), discard) && self.session.pending_recovery_count() > 0 {
-                            self.confirm(ctx, Confirmation::RecoverDrafts);
+                let create = (|| -> std::io::Result<same_file::Handle> {
+                    if main.exists() {
+                        return Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, format!("{} already exists", main.display())));
+                    }
+                    let mut staged = tempfile::Builder::new()
+                        .prefix(".typesetcraft-stage-")
+                        .suffix(if name.ends_with(".typ") { ".typ" } else { ".tex" })
+                        .tempfile_in(&root)?;
+                    staged.write_all(template_kind.content().as_bytes())?;
+                    staged.as_file().sync_all()?;
+                    let project = typesetcraft_project::Project::open_with_main(&root, Some(staged.path()))
+                        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error.to_string()))?;
+                    if project.files().len() >= 4000 {
+                        return Err(std::io::Error::other("new main would exceed the project scan file limit"));
+                    }
+                    let published = staged.persist_noclobber(&main).map_err(|error| error.error)?;
+                    same_file::Handle::from_file(published)
+                })();
+                match create {
+                    Ok(published) => {
+                        if self.open_project(root, Some(PathBuf::from(name)), discard) {
+                            if self.session.pending_recovery_count() > 0 {
+                                self.confirm(ctx, Confirmation::RecoverDrafts);
+                            }
+                        } else if same_file::Handle::from_path(&main).is_ok_and(|current| current == published)
+                            && let Err(error) = std::fs::remove_file(&main)
+                        {
+                            self.notify_error(error.to_string());
                         }
                     }
                     Err(error) => self.notify_error(i18n::tf("Could not create the project: {error}", &[("error", &error.to_string())])),
@@ -394,6 +417,19 @@ impl TypesetCraftApp {
                     && let Some(path) = value["path"].as_str()
                 {
                     self.open_file(PathBuf::from(path));
+                }
+                if state.action == FileAction::Rename
+                    && let (Some(store), Some(project)) = (self.store.as_mut(), self.session.project())
+                {
+                    let record =
+                        store.list().iter().find(|record| record.root == project.root() && record.main.is_some()).map(|record| record.id.clone());
+                    if let Some(id) = record {
+                        let result = store.set_main(&id, PathBuf::from(project.main_relative())).and_then(|_| store.save());
+                        if let Err(error) = result {
+                            self.notify_error(error.to_string());
+                            return;
+                        }
+                    }
                 }
                 self.file_action = None;
                 self.notify(match state.action {

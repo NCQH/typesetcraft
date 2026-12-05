@@ -7,6 +7,7 @@
 use std::{
     fs,
     io::Write,
+    net::Ipv6Addr,
     process::{Command, Stdio},
     sync::atomic::{AtomicBool, Ordering},
     time::Duration,
@@ -221,16 +222,27 @@ fn request_http(request: &Request, cancel: &AtomicBool) -> std::result::Result<S
     let config = dir.path().join("curl.conf");
     let stdout = dir.path().join("stdout.json");
     let stderr = dir.path().join("stderr.txt");
+    let body_path = dir.path().join("request.json");
+    let body = serde_json::to_vec(&request.body).map_err(|error| format!("could not encode the request: {error}"))?;
+    fs::write(&body_path, body).map_err(|error| format!("could not write the request: {error}"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&body_path, fs::Permissions::from_mode(0o600)).map_err(|error| format!("could not protect the request: {error}"))?;
+    }
     let mut text = format!("url = \"{}\"\nsilent\nshow-error\nfail-with-body\nmax-time = 60\nmax-filesize = {MAX_BODY}\n", request.url);
     for (name, value) in &request.headers {
         text.push_str(&format!("header = \"{name}: {value}\"\n"));
     }
-    fs::write(&config, text).map_err(|error| format!("could not write the request configuration: {error}"))?;
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(&config, fs::Permissions::from_mode(0o600));
+    let mut config_file = {
+        use std::os::unix::fs::OpenOptionsExt;
+        fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&config)
     }
+    .map_err(|error| format!("could not create the request configuration: {error}"))?;
+    #[cfg(not(unix))]
+    let mut config_file = fs::File::create(&config).map_err(|error| format!("could not create the request configuration: {error}"))?;
+    config_file.write_all(text.as_bytes()).map_err(|error| format!("could not write the request configuration: {error}"))?;
     let out = fs::File::create(&stdout).map_err(|error| format!("could not capture the response: {error}"))?;
     let err = fs::File::create(&stderr).map_err(|error| format!("could not capture the response: {error}"))?;
     let mut child = Command::new("curl")
@@ -240,8 +252,8 @@ fn request_http(request: &Request, cancel: &AtomicBool) -> std::result::Result<S
         .arg("--config")
         .arg(&config)
         .arg("--data-binary")
-        .arg("@-")
-        .stdin(Stdio::piped())
+        .arg(format!("@{}", body_path.display()))
+        .stdin(Stdio::null())
         .stdout(out)
         .stderr(err)
         .env_remove("ANTHROPIC_API_KEY")
@@ -252,10 +264,6 @@ fn request_http(request: &Request, cancel: &AtomicBool) -> std::result::Result<S
         .env_remove("AI_API_KEY")
         .spawn()
         .map_err(|error| format!("could not start curl: {error}. Install curl to use AI features."))?;
-    if let Some(mut stdin) = child.stdin.take() {
-        let body = serde_json::to_vec(&request.body).map_err(|error| format!("could not encode the request: {error}"))?;
-        stdin.write_all(&body).map_err(|error| format!("could not send the request: {error}"))?;
-    }
     loop {
         if cancel.load(Ordering::Relaxed) {
             let _ = child.kill();
@@ -346,11 +354,29 @@ fn validate_base(base: &str) -> std::result::Result<(), String> {
     if authority.is_empty() || rest.contains([' ', '\t', '\n', '?', '#', '"', '\\']) || authority.contains('@') {
         return Err("the base URL is not valid".into());
     }
-    let host = authority.trim_start_matches('[').split([']', ':']).next().unwrap_or("");
-    if host.is_empty() {
-        return Err("the base URL has no host".into());
+    let (host, port) = if let Some(bracketed) = authority.strip_prefix('[') {
+        let (host, suffix) = bracketed.split_once(']').ok_or("the base URL is not valid")?;
+        if host.parse::<Ipv6Addr>().is_err() || (!suffix.is_empty() && !suffix.starts_with(':')) {
+            return Err("the base URL is not valid".into());
+        }
+        (host, suffix.strip_prefix(':'))
+    } else {
+        if authority.matches(':').count() > 1 {
+            return Err("the base URL is not valid".into());
+        }
+        let (host, port) = authority.split_once(':').map_or((authority, None), |(h, p)| (h, Some(p)));
+        (host, port)
+    };
+    if host.is_empty()
+        || port.is_some_and(|p| p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit()) || p.parse::<u16>().map_or(true, |port| port == 0))
+    {
+        return Err("the base URL is not valid".into());
     }
-    let loopback = matches!(host, "localhost" | "127.0.0.1" | "::1");
+    let loopback = host.eq_ignore_ascii_case("localhost")
+        || host.parse::<std::net::IpAddr>().is_ok_and(|ip| match ip {
+            std::net::IpAddr::V4(ip) => ip.is_loopback(),
+            std::net::IpAddr::V6(ip) => ip.is_loopback() || ip.to_ipv4_mapped().is_some_and(|ip| ip.is_loopback()),
+        });
     if scheme == "http" && !loopback {
         return Err("http is only allowed for localhost; use https for a remote endpoint".into());
     }
@@ -405,6 +431,18 @@ mod tests {
         assert!(config(Provider::Compatible, "llama3", "http://example.com/v1").validate().is_err());
         assert!(config(Provider::Compatible, "llama3", "https:///v1").validate().is_err());
         assert!(config(Provider::Compatible, "llama3", "https://example.com/v1").validate().is_ok());
+        assert!(config(Provider::Compatible, "llama3", "http://[::1]:11434/v1").validate().is_ok());
+        assert!(config(Provider::Compatible, "llama3", "http://[::ffff:127.0.0.1]:8080/v1").validate().is_ok());
+        for invalid in [
+            "http://::1:11434/v1",
+            "http://[::1]oops/v1",
+            "http://[not-ip]:3/v1",
+            "http://[::1]:bad/v1",
+            "http://[::1]:65536/v1",
+            "http://[::1]:0/v1",
+        ] {
+            assert!(config(Provider::Compatible, "llama3", invalid).validate().is_err(), "accepted {invalid}");
+        }
         assert!(config(Provider::OpenAi, "", "").validate().is_err());
         assert!(config(Provider::OpenAi, "bad model", "").validate().is_err());
     }

@@ -616,10 +616,21 @@ impl Session {
         let path = project.root().join(relative);
         if new {
             let parent = path.parent().ok_or_else(|| EngineError::Io("the file has no parent folder".into()))?;
-            fs::create_dir_all(parent).map_err(|error| EngineError::Io(format!("{}: {error}", parent.display())))?;
-            let parent = parent.canonicalize().map_err(|error| EngineError::Io(format!("{}: {error}", parent.display())))?;
-            if !project.contains(&parent) {
+            let mut existing = parent;
+            while !existing.exists() {
+                existing = existing.parent().ok_or_else(|| EngineError::Io("the file would be outside the project".into()))?;
+            }
+            let canonical = existing.canonicalize().map_err(|error| EngineError::Io(format!("{}: {error}", existing.display())))?;
+            if !project.contains(&canonical) {
                 return Err(EngineError::Io("the file would be outside the project".into()));
+            }
+            let depth = parent
+                .strip_prefix(project.root())
+                .map_err(|_| EngineError::Io("the file would be outside the project".into()))?
+                .components()
+                .count();
+            if depth > 12 {
+                return Err(EngineError::Io("the file would exceed the project scan depth limit".into()));
             }
             let path = parent.join(relative.file_name().ok_or(EngineError::NoProject)?);
             if path.exists() {
@@ -636,15 +647,23 @@ impl Session {
     }
 
     pub fn create_file(&mut self, relative: &str, text: &str) -> Result<Value> {
+        if self.project.as_ref().is_some_and(|project| project.files().len() >= 4000) {
+            return Err(EngineError::Io("the project scan file limit has been reached".into()));
+        }
         let path = self.project_file(relative, true)?;
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-            .map_err(|error| EngineError::Io(format!("{}: {error}", path.display())))?;
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|error| EngineError::Io(error.to_string()))?;
+        }
+        let mut file =
+            tempfile::NamedTempFile::new_in(path.parent().ok_or(EngineError::NoProject)?).map_err(|error| EngineError::Io(error.to_string()))?;
         file.write_all(text.as_bytes()).map_err(|error| EngineError::Io(format!("{}: {error}", path.display())))?;
-        if let Some(project) = self.project.as_mut() {
-            project.refresh_files()?;
+        let file = file.persist_noclobber(&path).map_err(|error| EngineError::Io(error.error.to_string()))?;
+        if let Some(project) = self.project.as_mut()
+            && let Err(error) = project.refresh_files()
+        {
+            drop(file);
+            let _ = fs::remove_file(&path);
+            return Err(error.into());
         }
         self.refresh_labels();
         self.revision = self.revision.wrapping_add(1);
@@ -668,7 +687,13 @@ impl Session {
                 .map(|name| name.to_string_lossy().into_owned())
                 .ok_or_else(|| EngineError::Io("the import source has no file name".into()))?,
         };
+        if self.project.as_ref().is_some_and(|project| project.files().len() >= 4000) {
+            return Err(EngineError::Io("the project scan file limit has been reached".into()));
+        }
         let target = self.project_file(&relative, true)?;
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent).map_err(|error| EngineError::Io(error.to_string()))?;
+        }
         let mut input = fs::File::open(&source).map_err(|error| EngineError::Io(format!("{}: {error}", source.display())))?;
         let mut output = fs::OpenOptions::new()
             .write(true)
@@ -681,8 +706,11 @@ impl Session {
             return Err(EngineError::Io(format!("{}: {error}", target.display())));
         }
         drop(output);
-        if let Some(project) = self.project.as_mut() {
-            project.refresh_files()?;
+        if let Some(project) = self.project.as_mut()
+            && let Err(error) = project.refresh_files()
+        {
+            let _ = fs::remove_file(&target);
+            return Err(error.into());
         }
         self.refresh_labels();
         self.revision = self.revision.wrapping_add(1);
@@ -691,8 +719,13 @@ impl Session {
     }
 
     pub fn rename_file(&mut self, from: &str, to: &str) -> Result<Value> {
+        let mut preflight = self.project.as_ref().ok_or(EngineError::NoProject)?.clone();
+        preflight.refresh_files()?;
         let from_path = self.project_file(from, false)?;
         let to_path = self.project_file(to, true)?;
+        if let Some(parent) = to_path.parent() {
+            fs::create_dir_all(parent).map_err(|error| EngineError::Io(error.to_string()))?;
+        }
         fs::rename(&from_path, &to_path).map_err(|error| EngineError::Io(format!("{}: {error}", from_path.display())))?;
         let relative = self.project.as_ref().map(|project| project.relative(&to_path)).unwrap_or_default();
         for document in &mut self.documents {
@@ -716,6 +749,8 @@ impl Session {
     }
 
     pub fn delete_file(&mut self, relative: &str) -> Result<Value> {
+        let mut preflight = self.project.as_ref().ok_or(EngineError::NoProject)?.clone();
+        preflight.refresh_files()?;
         let path = self.project_file(relative, false)?;
         if self.project.as_ref().is_some_and(|project| project.main() == path) {
             return Err(EngineError::Io("choose another main file before deleting this one".into()));
@@ -1207,7 +1242,7 @@ impl Session {
             .filter(|file| dest_canonical.as_ref() != Some(&file.path))
             .map(|file| (file.relative.clone(), file.path.clone()))
             .collect();
-        let count = archive::write_zip(dest, &files).map_err(|error| EngineError::Io(format!("{}: {error}", dest.display())))?;
+        let count = archive::write_zip(dest, project.root(), &files).map_err(|error| EngineError::Io(format!("{}: {error}", dest.display())))?;
         Ok(json!({ "path": dest, "files": count }))
     }
 
@@ -1369,6 +1404,10 @@ impl Session {
 
     pub fn synctex(&self) -> Option<&SyncIndex> {
         self.synctex.as_ref()
+    }
+
+    pub fn recovery_warning_path(&self) -> Option<&Path> {
+        self.recovery.as_ref()?.warning.as_deref()
     }
 
     pub fn last_error(&self) -> Option<&str> {

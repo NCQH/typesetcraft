@@ -368,6 +368,15 @@ fn plans_describe_and_refuse() {
 }
 
 #[test]
+fn every_tlmgr_download_requires_signature_verification() {
+    for action in [vec!["update".into(), "--self".into()], vec!["install".into(), "biber".into(), "biblatex".into()]] {
+        let args = tlmgr_args(&action);
+        assert_eq!(&args[..4], &["--verify-downloads", "--require-verification", "--repository", CTAN]);
+        assert_eq!(&args[4..], action.as_slice());
+    }
+}
+
+#[test]
 fn components_round_trip_by_id() {
     for component in Component::ALL {
         assert_eq!(Component::parse(component.id()), Some(component));

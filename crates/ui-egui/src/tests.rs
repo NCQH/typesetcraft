@@ -36,11 +36,172 @@ fn every_template_has_a_main_file_and_content() {
 }
 
 #[test]
+fn opening_current_project_section_keeps_root_main_and_existing_tabs() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("sections")).unwrap();
+    std::fs::write(dir.path().join("main.tex"), "Main").unwrap();
+    let section = dir.path().join("sections/method.tex");
+    std::fs::write(&section, "Method").unwrap();
+    let mut app = TypesetCraftApp::empty();
+    assert!(app.open_project(dir.path().to_path_buf(), Some("main.tex".into()), false));
+    let main = app.session.project().unwrap().main().to_path_buf();
+    app.open_path(&host_context(), section);
+    assert_eq!(app.session.project().unwrap().main(), main);
+    assert_eq!(app.session.documents().len(), 2);
+}
+
+#[test]
+fn library_remembers_selected_main_without_persisting_trust() {
+    let dir = tempfile::tempdir().unwrap();
+    let library = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("main.tex"), "Main").unwrap();
+    std::fs::write(dir.path().join("paper.tex"), "Paper").unwrap();
+    let mut app = TypesetCraftApp::empty();
+    app.store = Some(typesetcraft_project::ProjectStore::open(library.path()).unwrap());
+    assert!(app.open_project(dir.path().to_path_buf(), Some("paper.tex".into()), false));
+    drop(app);
+    let mut app = TypesetCraftApp::empty();
+    app.store = Some(typesetcraft_project::ProjectStore::open(library.path()).unwrap());
+    assert!(app.open_project(dir.path().to_path_buf(), None, false));
+    assert_eq!(app.session.project().unwrap().main_relative(), "paper.tex");
+    assert!(!app.build_trusted);
+}
+
+#[test]
+fn new_project_conflicts_and_invalid_config_leave_files_untouched() {
+    let ctx = host_context();
+    let mut app = TypesetCraftApp::empty();
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().join("main.tex");
+    std::fs::write(&main, "sentinel").unwrap();
+    app.finish_release(&ctx, Release::NewProject(dir.path().to_path_buf(), TemplateKind::Beamer), false);
+    assert!(app.toast.as_ref().unwrap().error);
+    assert!(app.session.project().is_none());
+    assert_eq!(std::fs::read_to_string(&main).unwrap(), "sentinel");
+    std::fs::remove_file(&main).unwrap();
+    std::fs::write(dir.path().join("typesetcraft.toml"), "[invalid").unwrap();
+    app.finish_release(&ctx, Release::NewProject(dir.path().to_path_buf(), TemplateKind::Article), false);
+    assert!(!main.exists());
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+}
+
+#[test]
+fn new_project_publishes_selected_template_and_dashboard_keeps_dirty_session() {
+    let ctx = host_context();
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = TypesetCraftApp::empty();
+    app.finish_release(&ctx, Release::NewProject(dir.path().to_path_buf(), TemplateKind::Beamer), false);
+    assert_eq!(std::fs::read_to_string(dir.path().join("main.tex")).unwrap(), TemplateKind::Beamer.content());
+    let doc = app.session.document_mut(0).unwrap();
+    doc.text.push_str("dirty");
+    doc.dirty = true;
+    app.request_release(&ctx, Release::Dashboard);
+    assert_eq!(app.screen, Screen::Dashboard);
+    assert!(app.session.document(0).unwrap().dirty);
+    assert!(app.session.document(0).unwrap().text.ends_with("dirty"));
+}
+
+#[test]
+fn automatic_main_does_not_override_changed_config_and_stale_override_falls_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let library = tempfile::tempdir().unwrap();
+    for name in ["main.tex", "paper.tex"] {
+        std::fs::write(dir.path().join(name), "source").unwrap();
+    }
+    let config = dir.path().join("typesetcraft.toml");
+    std::fs::write(&config, "main = 'main.tex'\n").unwrap();
+    let mut app = TypesetCraftApp::empty();
+    app.store = Some(typesetcraft_project::ProjectStore::open(library.path()).unwrap());
+    assert!(app.open_project(dir.path().to_path_buf(), None, false));
+    assert!(app.store.as_ref().unwrap().list()[0].main.is_none());
+    std::fs::write(&config, "main = 'paper.tex'\n").unwrap();
+    assert!(app.open_project(dir.path().to_path_buf(), None, false));
+    assert_eq!(app.session.project().unwrap().main_relative(), "paper.tex");
+    let id = app.store.as_ref().unwrap().list()[0].id.clone();
+    app.store.as_mut().unwrap().set_main(&id, "missing.tex".into()).unwrap();
+    assert!(app.open_project(dir.path().to_path_buf(), None, false));
+    assert_eq!(app.session.project().unwrap().main_relative(), "paper.tex");
+}
+
+#[test]
+fn renamed_explicit_main_is_persisted_in_library() {
+    let dir = tempfile::tempdir().unwrap();
+    let library = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("main.tex"), "source").unwrap();
+    let mut app = TypesetCraftApp::empty();
+    app.store = Some(typesetcraft_project::ProjectStore::open(library.path()).unwrap());
+    assert!(app.open_project(dir.path().to_path_buf(), Some("main.tex".into()), false));
+    app.apply_file_action(FileActionState {
+        action: FileAction::Rename,
+        path: "paper.tex".into(),
+        target: Some("main.tex".into()),
+        error: None,
+        focus: false,
+    });
+    assert_eq!(app.store.as_ref().unwrap().list()[0].main.as_deref(), Some(Path::new("paper.tex")));
+    assert!(app.open_project(dir.path().to_path_buf(), None, false));
+    assert_eq!(app.session.project().unwrap().main_relative(), "paper.tex");
+}
+
+#[test]
+fn failed_new_project_open_rolls_back_published_template() {
+    let dir = tempfile::tempdir().unwrap();
+    let old = tempfile::tempdir().unwrap();
+    std::fs::write(old.path().join("main.tex"), "old").unwrap();
+    let mut app = TypesetCraftApp::empty();
+    assert!(app.open_project(old.path().to_path_buf(), None, false));
+    let document = app.session.document_mut(0).unwrap();
+    document.text.push_str(" unsaved");
+    document.dirty = true;
+    app.finish_release(&host_context(), Release::NewProject(dir.path().to_path_buf(), TemplateKind::Article), false);
+    assert!(!dir.path().join("main.tex").exists());
+    assert_eq!(app.session.document(0).unwrap().text, "old unsaved");
+    assert!(app.session.document(0).unwrap().dirty);
+}
+
+#[test]
+fn new_project_at_scan_limit_does_not_publish_main() {
+    let dir = tempfile::tempdir().unwrap();
+    for index in 0..4000 {
+        std::fs::write(dir.path().join(format!("file{index}.txt")), "").unwrap();
+    }
+    let mut app = TypesetCraftApp::empty();
+    app.finish_release(&host_context(), Release::NewProject(dir.path().to_path_buf(), TemplateKind::Article), false);
+    assert!(!dir.path().join("main.tex").exists());
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 4000);
+    assert!(app.toast.as_ref().unwrap().error);
+}
+
+#[test]
 fn open_project_switches_to_the_editor_screen() {
     let mut app = TypesetCraftApp::empty();
     app.screen = Screen::Dashboard;
     assert!(app.open_project(sample_dir().unwrap(), None, false));
     assert_eq!(app.screen, Screen::Editor);
+}
+
+#[test]
+fn corrupt_recovery_is_reported_when_desktop_opens_disk_sources() {
+    let project = tempfile::tempdir().unwrap();
+    let recovery = tempfile::tempdir().unwrap();
+    let main = project.path().join("main.tex");
+    std::fs::write(&main, "\\documentclass{article}\n\\begin{document}Disk source\\end{document}\n").unwrap();
+    {
+        let mut session = Session::with_recovery(recovery.path().to_path_buf());
+        session.open_project(project.path()).unwrap();
+    }
+    let folder = std::fs::read_dir(recovery.path()).unwrap().map(|entry| entry.unwrap().path()).find(|path| path.is_dir()).unwrap();
+    std::fs::write(folder.join("drafts.json"), b"{broken draft").unwrap();
+    let mut app = TypesetCraftApp::empty();
+    app.session = Session::with_recovery(recovery.path().to_path_buf());
+    assert!(app.open_project(project.path().to_path_buf(), None, false));
+    assert_eq!(app.screen, Screen::Editor);
+    let toast = app.toast.as_ref().expect("recovery warning must be visible");
+    assert!(toast.error);
+    assert!(toast.message.contains("drafts-invalid-"));
+    assert!(toast.message.contains(&folder.display().to_string()));
+    assert!(app.session.document(0).unwrap().text.contains("Disk source"));
+    assert_eq!(std::fs::read_to_string(main).unwrap(), "\\documentclass{article}\n\\begin{document}Disk source\\end{document}\n");
 }
 
 /// The editor shell, editor-only so the PDF's background render cannot make it flaky.

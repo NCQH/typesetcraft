@@ -5,7 +5,7 @@
 
 use std::{
     fs,
-    io::{self, Write},
+    io::{self, Read, Seek, SeekFrom, Write},
     path::Path,
 };
 
@@ -41,7 +41,12 @@ struct Central {
 }
 
 /// Writes `files` (archive name, file on disk) into a ZIP at `dest`, atomically.
-pub fn write_zip(dest: &Path, files: &[(String, std::path::PathBuf)]) -> io::Result<usize> {
+pub fn write_zip(dest: &Path, root: &Path, files: &[(String, std::path::PathBuf)]) -> io::Result<usize> {
+    write_zip_limited(dest, root, files, MAX_TOTAL)
+}
+
+fn write_zip_limited(dest: &Path, root: &Path, files: &[(String, std::path::PathBuf)], limit: u64) -> io::Result<usize> {
+    let root_handle = open_directory(root)?;
     if files.len() > MAX_ENTRIES {
         return Err(io::Error::other("too many files for a ZIP archive"));
     }
@@ -49,27 +54,18 @@ pub fn write_zip(dest: &Path, files: &[(String, std::path::PathBuf)]) -> io::Res
     let mut temp = tempfile::NamedTempFile::new_in(parent)?;
     let mut offset: u64 = 0;
     let mut central = Vec::new();
+    let mut total_input = 0;
     for (name, path) in files {
-        let meta = fs::metadata(path)?;
-        if !meta.is_file() {
-            continue;
+        let Some(mut source) = open_beneath(&root_handle, root, path)? else { continue };
+        let meta = source.metadata()?;
+        if meta.len() > limit - total_input {
+            return Err(io::Error::other("the project is too large for a ZIP archive"));
         }
-        let data = fs::read(path)?;
-        let mut crc = Crc::new();
-        crc.update(&data);
-        let mut encoder = DeflateEncoder::new(Vec::new(), Compression::default());
-        encoder.write_all(&data)?;
-        let compressed = encoder.finish()?;
         let (time, date) = dos_time(meta.modified().ok());
-        let entry = Central {
-            name: name.replace('\\', "/").into_bytes(),
-            crc: crc.sum(),
-            compressed: small(compressed.len() as u64)?,
-            size: small(data.len() as u64)?,
-            offset: small(offset)?,
-            time,
-            date,
-        };
+        let mut entry = Central { name: name.replace('\\', "/").into_bytes(), crc: 0, compressed: 0, size: 0, offset: small(offset)?, time, date };
+        if entry.name.len() > u16::MAX as usize {
+            return Err(io::Error::other("file name is too long for a ZIP archive"));
+        }
         let mut header = Vec::with_capacity(30 + entry.name.len());
         header.extend_from_slice(&0x0403_4b50_u32.to_le_bytes());
         header.extend_from_slice(&20_u16.to_le_bytes()); // version needed
@@ -84,8 +80,32 @@ pub fn write_zip(dest: &Path, files: &[(String, std::path::PathBuf)]) -> io::Res
         header.extend_from_slice(&0_u16.to_le_bytes());
         header.extend_from_slice(&entry.name);
         temp.write_all(&header)?;
-        temp.write_all(&compressed)?;
-        offset += (header.len() + compressed.len()) as u64;
+        let data_start = temp.stream_position()?;
+        let mut crc = Crc::new();
+        let mut encoder = DeflateEncoder::new(&mut temp, Compression::default());
+        let mut buffer = [0; 64 * 1024];
+        loop {
+            let count = source.read(&mut buffer)?;
+            if count == 0 {
+                break;
+            }
+            total_input += count as u64;
+            if total_input > limit {
+                return Err(io::Error::other("the project is too large for a ZIP archive"));
+            }
+            crc.update(&buffer[..count]);
+            encoder.write_all(&buffer[..count])?;
+            entry.size += count as u32;
+        }
+        encoder.finish()?;
+        offset = temp.stream_position()?;
+        entry.crc = crc.sum();
+        entry.compressed = small(offset - data_start)?;
+        temp.seek(SeekFrom::Start(u64::from(entry.offset) + 14))?;
+        temp.write_all(&entry.crc.to_le_bytes())?;
+        temp.write_all(&entry.compressed.to_le_bytes())?;
+        temp.write_all(&entry.size.to_le_bytes())?;
+        temp.seek(SeekFrom::Start(offset))?;
         if offset > MAX_TOTAL {
             return Err(io::Error::other("the project is too large for a ZIP archive"));
         }
@@ -123,6 +143,114 @@ pub fn write_zip(dest: &Path, files: &[(String, std::path::PathBuf)]) -> io::Res
     temp.as_file().sync_all()?;
     temp.persist(dest).map_err(|error| error.error)?;
     Ok(central.len())
+}
+
+fn open_directory(path: &Path) -> io::Result<fs::File> {
+    #[cfg(unix)]
+    {
+        use rustix::fs::{Mode, OFlags, open};
+        Ok(fs::File::from(open(path, OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())?))
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+        // No delete sharing: retained directory handles prevent ancestor rename/junction swaps.
+        let dir = fs::OpenOptions::new().read(true).share_mode(1 | 2).custom_flags(0x0200_0000 | 0x0020_0000).open(path)?;
+        let meta = dir.metadata()?;
+        if !meta.is_dir() || meta.file_attributes() & 0x0400 != 0 {
+            return Err(io::Error::other("reparse directory in archive source"));
+        }
+        Ok(dir)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        fs::File::open(path)
+    }
+}
+
+fn open_beneath(root_handle: &fs::File, root: &Path, path: &Path) -> io::Result<Option<fs::File>> {
+    use std::path::Component;
+    let relative = path.strip_prefix(root).map_err(|_| io::Error::other("archive source outside project"))?;
+    let parts: Vec<_> = relative.components().collect();
+    if parts.is_empty() || parts.iter().any(|part| !matches!(part, Component::Normal(_))) {
+        return Err(io::Error::other("invalid archive source path"));
+    }
+    #[cfg(unix)]
+    {
+        use rustix::fs::{Mode, OFlags, openat};
+        let mut dir = root_handle.try_clone()?;
+        for part in &parts[..parts.len() - 1] {
+            dir = fs::File::from(openat(
+                &dir,
+                part.as_os_str(),
+                OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                Mode::empty(),
+            )?);
+        }
+        let file = fs::File::from(openat(
+            &dir,
+            parts[parts.len() - 1].as_os_str(),
+            OFlags::RDONLY | OFlags::NONBLOCK | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )?);
+        Ok(file.metadata()?.is_file().then_some(file))
+    }
+    #[cfg(windows)]
+    {
+        let mut guards = vec![root_handle.try_clone()?];
+        let mut current = root.to_path_buf();
+        for part in &parts[..parts.len() - 1] {
+            current.push(part.as_os_str());
+            guards.push(open_directory(&current)?);
+        }
+        current.push(parts[parts.len() - 1].as_os_str());
+        let before = fs::symlink_metadata(&current)?;
+        if !before.is_file() {
+            return Ok(None);
+        }
+        let file = open_checked(&current, &before)?;
+        Ok(Some(file))
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = (root_handle, parts);
+        Err(io::Error::other("safe archive traversal unsupported on this platform"))
+    }
+}
+
+#[cfg(any(windows, test))]
+fn open_checked(path: &Path, before: &fs::Metadata) -> io::Result<fs::File> {
+    #[cfg(unix)]
+    let file = {
+        use rustix::fs::{Mode, OFlags, open};
+        fs::File::from(open(path, OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK, Mode::empty())?)
+    };
+    #[cfg(windows)]
+    let file = {
+        use std::os::windows::fs::OpenOptionsExt;
+        // Win32 FILE_FLAG_OPEN_REPARSE_POINT: inspect the link itself, never its target.
+        fs::OpenOptions::new().read(true).custom_flags(0x0020_0000).open(path)?
+    };
+    #[cfg(not(any(unix, windows)))]
+    let file = fs::File::open(path)?;
+    let after = file.metadata()?;
+    #[cfg(unix)]
+    let same = {
+        use std::os::unix::fs::MetadataExt;
+        before.dev() == after.dev() && before.ino() == after.ino()
+    };
+    #[cfg(windows)]
+    let same = {
+        use std::os::windows::fs::MetadataExt;
+        // Win32 FILE_ATTRIBUTE_REPARSE_POINT, including non-symlink reparse types.
+        after.file_attributes() & 0x0400 == 0 && same_file::Handle::from_file(file.try_clone()?)? == same_file::Handle::from_path(path)?
+    };
+    #[cfg(not(any(unix, windows)))]
+    let same = before.len() == after.len() && before.modified().ok() == after.modified().ok();
+    if !before.is_file() || !after.is_file() || !same {
+        return Err(io::Error::other("source changed while opening; export cancelled"));
+    }
+    Ok(file)
 }
 
 fn small(value: u64) -> io::Result<u32> {
@@ -172,7 +300,7 @@ mod tests {
         fs::write(dir.path().join("sections/a.tex"), "a".repeat(1000)).unwrap();
         let dest = dir.path().join("out.zip");
         let files = vec![("main.tex".to_string(), dir.path().join("main.tex")), ("sections/a.tex".to_string(), dir.path().join("sections/a.tex"))];
-        assert_eq!(write_zip(&dest, &files).unwrap(), 2);
+        assert_eq!(write_zip(&dest, dir.path(), &files).unwrap(), 2);
         let bytes = fs::read(&dest).unwrap();
         let end = bytes.len() - 22;
         assert_eq!(u32_at(&bytes, end), 0x0605_4b50);
@@ -188,6 +316,117 @@ mod tests {
         let mut crc = Crc::new();
         crc.update(text.as_bytes());
         assert_eq!(u32_at(&bytes, 14), crc.sum());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn rejects_reparse_substitution_with_matching_size_and_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("source.tex");
+        let target = dir.path().join("outside.tex");
+        fs::write(&source, b"data").unwrap();
+        fs::write(&target, b"leak").unwrap();
+        let before = fs::symlink_metadata(&source).unwrap();
+        fs::File::options().write(true).open(&target).unwrap().set_modified(before.modified().unwrap()).unwrap();
+        assert!(open_checked(&source, &before).is_ok());
+        fs::remove_file(&source).unwrap();
+        if let Err(error) = std::os::windows::fs::symlink_file(&target, &source) {
+            if error.kind() == io::ErrorKind::PermissionDenied {
+                eprintln!("skipping symlink case: Windows symlink privilege unavailable");
+                return;
+            }
+            panic!("could not create test symlink: {error}");
+        }
+        assert_eq!(fs::metadata(&source).unwrap().len(), before.len());
+        assert_eq!(fs::metadata(&source).unwrap().modified().unwrap(), before.modified().unwrap());
+        assert!(open_checked(&source, &before).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_fifo_and_symlink_substitution_after_metadata_check() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("chapter.tex");
+        fs::write(&source, b"source").unwrap();
+        let before = fs::symlink_metadata(&source).unwrap();
+        fs::remove_file(&source).unwrap();
+        assert!(std::process::Command::new("mkfifo").arg(&source).status().unwrap().success());
+        assert!(open_checked(&source, &before).is_err());
+        fs::remove_file(&source).unwrap();
+        let secret = dir.path().join("outside.tex");
+        fs::write(&secret, b"secret").unwrap();
+        std::os::unix::fs::symlink(&secret, &source).unwrap();
+        assert!(open_checked(&source, &before).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn skips_a_source_replaced_by_a_fifo_before_export() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("chapter.tex");
+        assert!(std::process::Command::new("mkfifo").arg(&source).status().unwrap().success());
+        let dest = dir.path().join("out.zip");
+        assert_eq!(write_zip(&dest, dir.path(), &[("chapter.tex".into(), source)]).unwrap(), 0);
+        assert_eq!(fs::read(dest).unwrap().len(), 22);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ancestor_substitution_is_rejected_and_retained_root_does_not_follow_replacement() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("project");
+        let outside = dir.path().join("outside");
+        fs::create_dir_all(root.join("sections")).unwrap();
+        fs::create_dir(&outside).unwrap();
+        fs::write(root.join("sections/chapter.tex"), b"inside").unwrap();
+        fs::write(outside.join("chapter.tex"), b"secret").unwrap();
+        let retained = open_directory(&root).unwrap();
+        fs::rename(root.join("sections"), root.join("saved")).unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("sections")).unwrap();
+        let dest = dir.path().join("out.zip");
+        assert!(write_zip(&dest, &root, &[("sections/chapter.tex".into(), root.join("sections/chapter.tex"))]).is_err());
+        assert!(!dest.exists());
+        fs::rename(&root, dir.path().join("old-project")).unwrap();
+        std::os::unix::fs::symlink(&outside, &root).unwrap();
+        let mut source = open_beneath(&retained, &root, &root.join("saved/chapter.tex")).unwrap().unwrap();
+        let mut bytes = Vec::new();
+        source.read_to_end(&mut bytes).unwrap();
+        assert_eq!(bytes, b"inside");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn retained_directory_handle_blocks_ancestor_rename() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("project");
+        fs::create_dir(&root).unwrap();
+        let guard = open_directory(&root).unwrap();
+        assert!(fs::rename(&root, dir.path().join("moved")).is_err());
+        drop(guard);
+        fs::rename(&root, dir.path().join("moved")).unwrap();
+    }
+
+    #[test]
+    fn refuses_oversized_sources_without_replacing_destination() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("large.bin");
+        fs::File::create(&source).unwrap().set_len(MAX_TOTAL + 1).unwrap();
+        let dest = dir.path().join("out.zip");
+        fs::write(&dest, b"previous archive").unwrap();
+        assert!(write_zip(&dest, dir.path(), &[("large.bin".into(), source)]).is_err());
+        assert_eq!(fs::read(&dest).unwrap(), b"previous archive");
+    }
+
+    #[test]
+    fn limits_total_uncompressed_size_even_for_compressible_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("source.tex");
+        fs::write(&source, vec![b'a'; 80_000]).unwrap();
+        let files = vec![("a.tex".into(), source.clone()), ("b.tex".into(), source)];
+        let dest = dir.path().join("out.zip");
+        assert!(write_zip_limited(&dest, dir.path(), &files, 100_000).is_err());
+        assert!(!dest.exists());
+        assert_eq!(write_zip_limited(&dest, dir.path(), &files, 160_000).unwrap(), 2);
     }
 
     #[test]

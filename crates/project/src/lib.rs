@@ -41,6 +41,8 @@ pub enum ProjectError {
     AmbiguousMain(String),
     #[error("{path} is too large to open ({size} bytes)")]
     TooLarge { path: String, size: u64 },
+    #[error("project scan exceeded its limit (12 directory levels or 4000 source files): {0}")]
+    ScanLimit(String),
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -374,31 +376,24 @@ fn scan_files(root: &Path) -> Result<Vec<ProjectFile>, ProjectError> {
 }
 
 fn walk(root: &Path, dir: &Path, depth: usize, files: &mut Vec<ProjectFile>, seen_dirs: &mut HashSet<PathBuf>) -> Result<(), ProjectError> {
-    if depth > 12 || files.len() > 4000 {
-        return Ok(());
+    if depth > 12 {
+        return Err(ProjectError::ScanLimit(dir.display().to_string()));
     }
-    let canonical = match dir.canonicalize() {
-        Ok(path) => path,
-        Err(_) => return Ok(()),
-    };
+    let canonical = dir.canonicalize().map_err(|error| io_error(dir, error))?;
     if !seen_dirs.insert(canonical) {
         return Ok(());
     }
 
-    let entries = match fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(_) => return Ok(()),
-    };
-    for entry in entries.flatten() {
+    let entries = fs::read_dir(dir).map_err(|error| io_error(dir, error))?;
+    for entry in entries {
+        let entry = entry.map_err(|error| io_error(dir, error))?;
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name.starts_with('.') {
+        // Hidden local state may contain credentials; only known build source config is included.
+        if name.starts_with('.') && name != ".latexmkrc" {
             continue;
         }
-        let file_type = match entry.file_type() {
-            Ok(kind) => kind,
-            Err(_) => continue,
-        };
+        let file_type = entry.file_type().map_err(|error| io_error(&path, error))?;
         if file_type.is_dir() {
             if is_ignored_dir(&name) {
                 continue;
@@ -407,6 +402,9 @@ fn walk(root: &Path, dir: &Path, depth: usize, files: &mut Vec<ProjectFile>, see
         } else if file_type.is_file() {
             if is_build_artifact(&name) {
                 continue;
+            }
+            if files.len() >= 4000 {
+                return Err(ProjectError::ScanLimit(root.display().to_string()));
             }
             let kind = FileKind::from_path(&path);
             let relative = path.strip_prefix(root).map(|p| p.to_string_lossy().replace('\\', "/")).unwrap_or_else(|_| name.clone());
@@ -417,7 +415,9 @@ fn walk(root: &Path, dir: &Path, depth: usize, files: &mut Vec<ProjectFile>, see
 }
 
 fn is_ignored_dir(name: &str) -> bool {
-    matches!(name.to_ascii_lowercase().as_str(), "target" | "node_modules" | "vendor" | "_minted" | "auto" | "cache" | ".git" | ".svn" | ".hg")
+    // Keep dependency/build trees out; vendor/auto/cache may be document sources.
+    matches!(name.to_ascii_lowercase().as_str(), "target" | "node_modules" | "_minted" | ".git" | ".svn" | ".hg")
+        || name.starts_with(".typesetcraft-build-")
 }
 
 /// Build artefacts are hidden from the project tree by default.
@@ -501,6 +501,58 @@ mod tests {
         write(&dir.path().join("typesetcraft.toml"), "main = \"other.tex\"\n");
         let project = Project::open(dir.path()).unwrap();
         assert_eq!(project.main_relative(), "other.tex");
+    }
+
+    #[test]
+    fn includes_hidden_config_and_sources_in_ordinary_directories() {
+        let dir = tempfile::tempdir().unwrap();
+        for path in ["main.tex", ".latexmkrc", ".config/macros.tex", "vendor/macros.tex", "cache/data.csv", "auto/chapter.tex", "target/notes.tex"] {
+            write(&dir.path().join(path), "source");
+        }
+        write(&dir.path().join(".git/config"), "private metadata");
+        write(&dir.path().join(".typesetcraft-build-123/main.tex"), "scratch");
+        let files = scan_files(dir.path()).unwrap();
+        assert_eq!(files.len(), 5);
+        assert!(files.iter().any(|file| file.relative == ".latexmkrc"));
+        assert!(files.iter().any(|file| file.relative == "vendor/macros.tex"));
+    }
+
+    #[test]
+    fn credentials_are_excluded_and_dependency_trees_do_not_block_open() {
+        let dir = tempfile::tempdir().unwrap();
+        write(&dir.path().join("main.tex"), "source");
+        for path in [".env", ".env.local", ".aws/credentials", ".config/token"] {
+            write(&dir.path().join(path), "secret");
+        }
+        for folder in ["node_modules", "target", "_minted"] {
+            write(&dir.path().join(folder).join("deep/".repeat(14)).join("data.txt"), "generated");
+        }
+        let project = Project::open_with_main(dir.path(), Some(Path::new("main.tex"))).unwrap();
+        assert_eq!(project.files().len(), 1);
+        assert_eq!(project.files()[0].relative, "main.tex");
+    }
+
+    #[test]
+    fn scan_limit_is_an_error_not_a_partial_file_list() {
+        let dir = tempfile::tempdir().unwrap();
+        let deep = dir.path().join("d/".repeat(13));
+        write(&deep.join("chapter.tex"), "source");
+        assert!(matches!(scan_files(dir.path()), Err(ProjectError::ScanLimit(_))));
+        let mut files = vec![ProjectFile { path: PathBuf::new(), relative: String::new(), kind: FileKind::from_path(Path::new("a.tex")) }; 4000];
+        write(&dir.path().join("main.tex"), "source");
+        assert!(matches!(walk(dir.path(), dir.path(), 0, &mut files, &mut HashSet::new()), Err(ProjectError::ScanLimit(_))));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn scan_never_follows_file_or_directory_symlinks() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("project");
+        fs::create_dir(&root).unwrap();
+        write(&dir.path().join("outside.tex"), "secret");
+        std::os::unix::fs::symlink(dir.path().join("outside.tex"), root.join("linked.tex")).unwrap();
+        std::os::unix::fs::symlink(dir.path(), root.join("linked-dir")).unwrap();
+        assert!(scan_files(&root).unwrap().is_empty());
     }
 
     #[test]
