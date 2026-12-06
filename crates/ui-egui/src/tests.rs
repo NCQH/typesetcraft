@@ -144,7 +144,7 @@ fn renamed_explicit_main_is_persisted_in_library() {
 }
 
 #[test]
-fn failed_new_project_open_rolls_back_published_template() {
+fn failed_new_project_open_preserves_publication_and_reports_location() {
     let dir = tempfile::tempdir().unwrap();
     let old = tempfile::tempdir().unwrap();
     std::fs::write(old.path().join("main.tex"), "old").unwrap();
@@ -154,7 +154,9 @@ fn failed_new_project_open_rolls_back_published_template() {
     document.text.push_str(" unsaved");
     document.dirty = true;
     app.finish_release(&host_context(), Release::NewProject(dir.path().to_path_buf(), TemplateKind::Article), false);
-    assert!(!dir.path().join("main.tex").exists());
+    assert_eq!(std::fs::read_to_string(dir.path().join("main.tex")).unwrap(), TemplateKind::Article.content());
+    assert!(app.toast.as_ref().unwrap().error);
+    assert!(app.toast.as_ref().unwrap().message.contains(&dir.path().join("main.tex").display().to_string()));
     assert_eq!(app.session.document(0).unwrap().text, "old unsaved");
     assert!(app.session.document(0).unwrap().dirty);
 }
@@ -170,6 +172,32 @@ fn new_project_at_scan_limit_does_not_publish_main() {
     assert!(!dir.path().join("main.tex").exists());
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 4000);
     assert!(app.toast.as_ref().unwrap().error);
+}
+
+#[test]
+fn import_success_warning_is_shown_instead_of_plain_success() {
+    let mut app = TypesetCraftApp::empty();
+    app.notify("Imported file");
+    app.show_file_mutation_warning(&serde_json::json!({"warning": "scan limit reached\nsecond warning"}));
+    let toast = app.toast.as_ref().unwrap();
+    assert!(toast.error);
+    assert!(toast.message.contains("scan limit reached"));
+    assert!(toast.message.contains("second warning"));
+}
+
+#[test]
+fn import_batch_distinguishes_total_failure_from_partial_success() {
+    let mut app = TypesetCraftApp::empty();
+    app.finish_import_batch(&[], &["already exists".into()]);
+    assert_eq!(app.toast.as_ref().unwrap().message, "already exists");
+    app.finish_import_batch(&["copied.tex".into()], &["second import failed".into()]);
+    let toast = app.toast.as_ref().unwrap();
+    assert!(toast.error);
+    assert!(toast.message.contains("copied.tex"));
+    assert!(toast.message.contains("second import failed"));
+    app.show_file_mutation_warning(&serde_json::json!({"warning": "recovery checkpoint failed"}));
+    assert!(!app.toast.as_ref().unwrap().message.contains("project scan failed"));
+    assert!(app.toast.as_ref().unwrap().message.contains("recovery checkpoint failed"));
 }
 
 #[test]

@@ -48,7 +48,7 @@ Details and limits: [docs/PRODUCT.vi.md](docs/PRODUCT.vi.md).
 
 ## Run it
 
-Rust 1.95 or newer. The desktop app needs the usual Linux windowing libraries for `eframe`.
+Rust 1.98 or newer (including Windows dependencies for native filename comparison). The desktop app needs the usual Linux windowing libraries for `eframe`.
 Building needs a local TeX distribution and/or `typst` 0.8+; tests do not.
 
 ```sh

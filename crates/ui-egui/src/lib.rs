@@ -1067,6 +1067,7 @@ impl TypesetCraftApp {
                 self.tree = self.session.project().map(FileTree::build);
                 let relative = value["relative"].as_str().unwrap_or_default().to_string();
                 self.notify(i18n::tf("Imported {file}", &[("file", &relative.to_string())]));
+                self.show_file_mutation_warning(&value);
             }
             Err(error) => self.notify_error(error.to_string()),
         }

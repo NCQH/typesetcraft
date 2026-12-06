@@ -40,7 +40,7 @@ impl TypesetCraftApp {
             Release::NewProject(root, template_kind) => {
                 let name = template_kind.file();
                 let main = root.join(name);
-                let create = (|| -> std::io::Result<same_file::Handle> {
+                let create = (|| -> std::io::Result<()> {
                     if main.exists() {
                         return Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, format!("{} already exists", main.display())));
                     }
@@ -55,19 +55,22 @@ impl TypesetCraftApp {
                     if project.files().len() >= 4000 {
                         return Err(std::io::Error::other("new main would exceed the project scan file limit"));
                     }
-                    let published = staged.persist_noclobber(&main).map_err(|error| error.error)?;
-                    same_file::Handle::from_file(published)
+                    staged.persist_noclobber(&main).map_err(|error| error.error)?;
+                    Ok(())
                 })();
                 match create {
-                    Ok(published) => {
+                    Ok(()) => {
                         if self.open_project(root, Some(PathBuf::from(name)), discard) {
                             if self.session.pending_recovery_count() > 0 {
                                 self.confirm(ctx, Confirmation::RecoverDrafts);
                             }
-                        } else if same_file::Handle::from_path(&main).is_ok_and(|current| current == published)
-                            && let Err(error) = std::fs::remove_file(&main)
-                        {
-                            self.notify_error(error.to_string());
+                        } else {
+                            // Publication committed. Never unlink a path another process may have replaced.
+                            let error = self.toast.as_ref().map(|toast| toast.message.clone()).unwrap_or_default();
+                            self.notify_error(i18n::tf(
+                                "Created {path}, but could not open it: {error}. The file was preserved.",
+                                &[("path", &main.display().to_string()), ("error", &error)],
+                            ));
                         }
                     }
                     Err(error) => self.notify_error(i18n::tf("Could not create the project: {error}", &[("error", &error.to_string())])),
@@ -437,6 +440,7 @@ impl TypesetCraftApp {
                     FileAction::Rename => i18n::t("File renamed"),
                     FileAction::Delete => i18n::t("File deleted"),
                 });
+                self.show_file_mutation_warning(&value);
             }
             Err(error) => {
                 state.error = Some(error.to_string());

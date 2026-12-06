@@ -1,4 +1,7 @@
 @id	language.name	Tiếng Việt
+	File operation completed with a warning: {error}	Thao tác tệp đã hoàn tất với cảnh báo: {error}
+	Imported {file}, with errors or warnings: {error}	Đã nhập {file}, với lỗi hoặc cảnh báo: {error}
+	Created {path}, but could not open it: {error}. The file was preserved.	Đã tạo {path} nhưng không thể mở: {error}. Tệp được giữ nguyên.
 	Invalid recovery snapshot preserved at {path}. Opened files from disk.	Bản khôi phục không hợp lệ được giữ tại {path}. Đã mở tệp từ ổ đĩa.
 	Visual preview failed	Không thể tạo bản xem trước trực quan
 	Retry visual previews	Thử lại bản xem trước trực quan

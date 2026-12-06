@@ -4409,6 +4409,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
+name = "renamore"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0f5bced8a18df26d088a61a8f314d853ad18705b0aee59b43ccc088ca4bc3670"
+dependencies = [
+ "cc",
+ "tempfile",
+]
+
+[[package]]
 name = "renderdoc-sys"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5310,6 +5320,7 @@ name = "typesetcraft-engine"
 version = "0.1.0"
 dependencies = [
  "flate2",
+ "renamore",
  "rustix 1.1.6",
  "same-file",
  "serde",
@@ -5322,6 +5333,7 @@ dependencies = [
  "typesetcraft-project",
  "typesetcraft-setup",
  "typesetcraft-synctex",
+ "win-text-sys",
 ]
 
 [[package]]
@@ -6077,6 +6089,22 @@ name = "widestring"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "72069c3113ab32ab29e5584db3c6ec55d416895e60715417b5b883a357c3e471"
+
+[[package]]
+name = "win-error-codes"
+version = "0.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9c07f1170435fb85c67f974ef6cb2df831a025a366ffb407c70a044e3d366439"
+
+[[package]]
+name = "win-text-sys"
+version = "0.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "25545fa5f01f05661d4ceaf1dea5b5dac93cc80f28980108facdaaa533cb247a"
+dependencies = [
+ "win-error-codes",
+ "windows-sys 0.61.2",
+]
 
 [[package]]
 name = "winapi-util"

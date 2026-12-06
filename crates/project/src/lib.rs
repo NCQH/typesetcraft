@@ -111,6 +111,10 @@ pub struct ProjectConfig {
 }
 
 impl ProjectConfig {
+    pub fn load(root: &Path) -> Result<Self, ProjectError> {
+        load_config(root)
+    }
+
     pub fn engine(&self) -> Option<Engine> {
         self.engine.as_deref().and_then(Engine::parse)
     }
@@ -229,6 +233,24 @@ impl Project {
 
     pub fn read_text(&self, path: &Path) -> Result<String, ProjectError> {
         read_text_bounded(path, MAX_FILE_BYTES)
+    }
+
+    /// Update known committed paths even when a concurrent change prevents a full rescan.
+    pub fn apply_file_mutation(&mut self, old: Option<&Path>, new: Option<&Path>) {
+        let was_main = old.is_some_and(|old| self.main == old);
+        self.files.retain(|file| Some(file.path.as_path()) != old && Some(file.path.as_path()) != new);
+        if let Some(new) = new {
+            self.files.push(ProjectFile { path: new.to_path_buf(), relative: self.relative(new), kind: FileKind::from_path(new) });
+            self.files.sort_by_key(|file| file.relative.to_lowercase());
+            if was_main {
+                self.main = new.to_path_buf();
+            }
+        }
+    }
+
+    pub fn reload_config(&mut self) -> Result<(), ProjectError> {
+        self.config = load_config(&self.root)?;
+        Ok(())
     }
 
     /// Refresh the file list from disk, keeping the chosen main document when it still exists.
