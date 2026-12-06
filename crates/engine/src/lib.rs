@@ -3008,11 +3008,11 @@ mod tests {
         assert_eq!(found["line"], 1);
         let reference = text.find("fig:one").unwrap() + 1;
         let found = session.execute("editor.definition", &json!({ "cursor": reference })).unwrap();
-        assert!(found["path"].as_str().unwrap().ends_with("sections/other.tex"));
+        assert!(Path::new(found["path"].as_str().unwrap()).ends_with(Path::new("sections").join("other.tex")));
         assert_eq!(found["line"], 2);
         let input = text.find("sections/other").unwrap() + 2;
         let found = session.execute("editor.definition", &json!({ "cursor": input })).unwrap();
-        assert!(found["path"].as_str().unwrap().ends_with("sections/other.tex"));
+        assert!(Path::new(found["path"].as_str().unwrap()).ends_with(Path::new("sections").join("other.tex")));
         let stats = session.execute("document.stats", &json!({})).unwrap();
         assert!(stats["words"].as_u64().unwrap() >= 2);
         assert!(stats["charactersNoSpaces"].as_u64().unwrap() > 0);
