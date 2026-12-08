@@ -166,6 +166,49 @@ pub struct Project {
     warnings: Vec<String>,
 }
 
+/// Return source files that can be offered when automatic main selection is ambiguous.
+/// Uses the same project scan and TeX document heuristics as `Project::open`.
+pub fn main_candidates(root: impl AsRef<Path>) -> Result<Vec<ProjectFile>, ProjectError> {
+    let root = root.as_ref();
+    let canonical_root = root.canonicalize().map_err(|source| io_error(root, source))?;
+    if !canonical_root.is_dir() {
+        return Err(io_error(&canonical_root, io::Error::new(io::ErrorKind::NotADirectory, "not a directory")));
+    }
+    let root = canonical_root;
+    let files = scan_files(&root)?;
+    let mut warnings = Vec::new();
+    match choose_main(&root, &files, &mut warnings) {
+        Ok(_) => Ok(Vec::new()),
+        Err(ProjectError::AmbiguousMain(_)) => {
+            let sources: Vec<_> = files.into_iter().filter(|f| matches!(f.kind, FileKind::Tex | FileKind::Typst)).collect();
+            // A long TeX book lists only files that could be the preamble. A mixed TeX/Typst
+            // project, or an unreadable source, keeps every candidate so none can be hidden.
+            if !sources.iter().all(|f| f.kind == FileKind::Tex) {
+                return Ok(sources);
+            }
+            let mut documents = Vec::new();
+            for file in &sources {
+                let Ok(bytes) = read_bounded(&file.path, MAX_SCAN_BYTES) else { return Ok(sources) };
+                if String::from_utf8_lossy(&bytes).contains("\\documentclass") {
+                    documents.push(file.clone());
+                }
+            }
+            Ok(if documents.is_empty() { sources } else { documents })
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// Scan `root` now and return its source files, for pickers that must see files added outside the app.
+pub fn source_files(root: impl AsRef<Path>) -> Result<Vec<ProjectFile>, ProjectError> {
+    let root = root.as_ref();
+    let canonical_root = root.canonicalize().map_err(|source| io_error(root, source))?;
+    if !canonical_root.is_dir() {
+        return Err(io_error(&canonical_root, io::Error::new(io::ErrorKind::NotADirectory, "not a directory")));
+    }
+    Ok(scan_files(&canonical_root)?.into_iter().filter(|f| matches!(f.kind, FileKind::Tex | FileKind::Typst)).collect())
+}
+
 impl Project {
     /// Open a project rooted at `root` and choose its main document.
     pub fn open(root: impl AsRef<Path>) -> Result<Self, ProjectError> {
@@ -588,6 +631,18 @@ mod tests {
         assert!(names.contains(&"main.tex"));
         assert!(!names.contains(&"main.aux"));
         assert!(!names.contains(&"main.synctex.gz"));
+    }
+
+    #[test]
+    fn ambiguous_candidates_prefer_documents_with_a_preamble() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for name in ["a.tex", "b.tex"] {
+            write(&root.join(name), "\\documentclass{article}\\begin{document}x\\end{document}");
+        }
+        write(&root.join("chapter.tex"), "Only a chapter");
+        let names: Vec<_> = main_candidates(root).unwrap().into_iter().map(|file| file.relative).collect();
+        assert_eq!(names, ["a.tex", "b.tex"]);
     }
 
     #[test]

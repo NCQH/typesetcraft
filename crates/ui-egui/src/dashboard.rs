@@ -383,7 +383,7 @@ impl DashboardState {
             }
             SortBy::Title => rows.sort_by(|a, b| a.title.to_lowercase().cmp(&b.title.to_lowercase()).then_with(|| b.modified_at.cmp(&a.modified_at))),
         }
-        if enter_search && rows.len() == 1 {
+        if enter_search && rows.len() == 1 && can_open(&rows[0]) {
             *action = Some(DashboardAction::Open { root: rows[0].root.clone() });
         }
 
@@ -537,19 +537,19 @@ impl DashboardState {
                                     ui.add_space((row_height - 18.0 - 2.0 - 16.0) / 2.0);
                                     ui.horizontal_wrapped(|ui| {
                                         let title = ui.add_enabled(
-                                            !record.missing,
+                                            can_open(&record),
                                             egui::Label::new(
                                                 RichText::new(&record.title).strong().family(semibold.clone()).color(tokens.text_primary),
                                             )
                                             .sense(egui::Sense::click()),
                                         );
-                                        title.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, !record.missing, &record.title));
+                                        title.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, can_open(&record), &record.title));
                                         ui.ctx().accesskit_node_builder(title.id, |node| {
                                             node.set_label(crate::i18n::tf("Open {title}", &[("title", &record.title)]))
                                         });
                                         title.clone().on_hover_text(record.root.display().to_string());
                                         let enter = title.has_focus() && ui.input(|input| input.key_pressed(Key::Enter));
-                                        if title.clicked() || enter {
+                                        if can_open(&record) && (title.clicked() || enter) {
                                             row_action = Some(RowAction::Open(record.root.clone()));
                                         }
                                         for tag in &record.tags {
@@ -587,7 +587,7 @@ impl DashboardState {
                                 );
                                 let menu = crate::components::menu_for(&actions_button).show(|ui| {
                                     let mut chosen = None;
-                                    if components::menu_item(ui, crate::i18n::t("Open"), !record.missing).clicked() {
+                                    if components::menu_item(ui, crate::i18n::t("Open"), can_open(&record)).clicked() {
                                         chosen = Some(RowAction::Open(record.root.clone()));
                                         ui.close();
                                     }
@@ -848,11 +848,15 @@ fn nav_item(ui: &mut Ui, icon: &'static str, text: &str, selected: bool) -> egui
     crate::widgets::row(ui, crate::widgets::Row::new(text).icon(icon).selected(selected)).response
 }
 
+fn can_open(record: &ProjectRecord) -> bool {
+    !record.missing && !record.trashed
+}
+
 fn record_matches(record: &ProjectRecord, section: Section, tag: Option<&str>, query: &str) -> bool {
     let in_section = match section {
         Section::All => !record.archived && !record.trashed,
         Section::Templates => false,
-        Section::Workspace => !record.archived && !record.trashed && !record.missing,
+        Section::Workspace => !record.archived && can_open(record),
         Section::Archive => record.archived && !record.trashed,
         Section::Trash => record.trashed,
     };
@@ -994,6 +998,15 @@ mod tests {
         output.textures_delta.clear();
         assert!(!state.selected.contains(&a_id));
         assert!(state.selected.contains(&b_id));
+    }
+
+    #[test]
+    fn opening_requires_present_non_trashed_record() {
+        assert!(can_open(&record("Available", &[], false, false, false)));
+        assert!(can_open(&record("Archived", &[], true, false, false)));
+        assert!(!can_open(&record("Missing", &[], false, false, true)));
+        assert!(!can_open(&record("Trashed", &[], false, true, false)));
+        assert!(!can_open(&record("Both", &[], false, true, true)));
     }
 
     #[test]

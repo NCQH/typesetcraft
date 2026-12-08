@@ -1,7 +1,8 @@
 # Kế hoạch UI TypesetCraft
 
-**Cập nhật:** 2026-11-29. **Phạm vi:** chỉ giao diện và hiệu năng của giao diện. TeX/Typst vẫn
-là process ngoài; không đổi build, lệnh engine hay định dạng project.
+**Cập nhật:** 2026-12-08. **Phạm vi:** giao diện, hiệu năng giao diện và workflow project
+(Preview 3, §1.1). Phần lifecycle có thể cần thay đổi nhỏ ở engine/registry cùng regression test;
+không đổi kiến trúc compiler, không bundle TeX/Typst, không tự mở rộng sang cloud/AI.
 
 **Mục tiêu:** một phong cách **hiện đại, thống nhất** trên mọi màn hình — nhìn một góc bất kỳ cũng
 nhận ra cùng một sản phẩm — và **nhanh**: không tốn CPU khi đứng yên, gõ không trễ với file lớn.
@@ -30,6 +31,184 @@ File này mô tả *đích đến* và *thứ tự làm*. Phần nào làm xong 
 - MCP và danh mục lệnh (`crates/mcp`, chưa có).
 
 Diễn biến chi tiết từng phase, số đo và lỗi đã gặp ở §10.
+
+## 1.1. Preview 3 — kế hoạch tích hợp review 07/12/2026
+
+### Baseline và bằng chứng đã xác thực
+
+- Baseline thực thi: `bf2998b16e7581e17b35a409057b516ac07a5390`, tag
+  [`v0.1.0-preview.2`](https://github.com/NCQH/typesetcraft/releases/tag/v0.1.0-preview.2).
+  **Đã publish**, không còn “đang packaging/chưa publish” như snapshot trong báo cáo đầu vào.
+- [Release run 47686045502](https://github.com/NCQH/typesetcraft/actions/runs/47686045502):
+  Ubuntu 24.04, Windows 2022, macOS 15 và publish đều thành công, dùng Rust 1.98.0.
+  Asset: Linux amd64 `.deb`, Windows x64 `.zip`, macOS **arm64** `.zip` cùng SHA-256;
+  macOS ad-hoc signed, chưa notarized, **không** có universal/Intel package.
+- [CI 47686045491](https://github.com/NCQH/typesetcraft/actions/runs/47686045491) xanh tại cùng
+  commit: `scripts/ui-check.sh` chạy fmt, clippy, workspace tests và snapshot Linux với
+  `REQUIRE_SNAPSHOTS=1`. Release native chạy test **engine/project/bib** và package/CLI smoke;
+  không suy diễn thành đã chạy UI snapshot hoặc thử GUI thủ công trên Windows/macOS.
+- `main` vẫn ở `c6cee12`; `packaging/linux-deb` 4 ahead / 1 behind. Commit chỉ phía main là
+  merge PR #6; cần đối chiếu diff, không tự kết luận có một tính năng bị thiếu từ số commit.
+  `origin/ci/cache-and-dedupe` có thay đổi riêng ở workflow CI (cache, chống chạy trùng,
+  concurrency, giảm debug info), chưa nằm trong release branch.
+- Đã có implementation và regression test cho conflict/staging New Project, Dashboard giữ
+  dirty session, Open File nội bộ thành tab, explicit-main registry, visible-only selection,
+  bỏ double-click toàn row và import warning. Không làm lại các mục này thành feature mới.
+- Giữ các rào chắn Preview 2: mutation đã commit không rollback bằng unlink pathname;
+  no-clobber, recovery path reservation/checkpoint, explicit build approval, AI off mặc định,
+  Visual giữ source nguyên vẹn và budget 128 MiB chỉ tính RGBA payload.
+
+### Cách đọc trạng thái
+
+Kế hoạch này tổng hợp ba review 05/12 và review cập nhật 07/12 do người dùng cung cấp,
+đối chiếu source tại baseline và GitHub Actions. Báo cáo gốc ở root hiện chưa track; phần này
+là bản backlog tự đủ nội dung, không phụ thuộc việc các file cá nhân đó được commit.
+Điểm 8.2/10, “bảo mật 9.0” và số nhóm đã sửa là nhận định reviewer, **không** phải phép đo,
+chứng nhận bảo mật hay release gate. Smoke GUI máy sạch, IME/screen reader và stress Visual
+vẫn chưa được xác nhận độc lập. Lượt cập nhật kế hoạch không build/test/GUI lại và không
+merge, commit, push hay phát hành.
+
+### Findings còn lại đã đối chiếu source
+
+| Mục | Bằng chứng tại `bf2998b` | Phân loại / việc cần làm |
+|---|---|---|
+| Click active project reopen | `dashboard.rs:670`, `app_dialogs.rs:35–38`, `lib.rs:918–977`: route Open, không short-circuit same identity, reset trust/editor state | Bug lifecycle: Resume trước dirty guard nếu root + effective main không đổi |
+| Autosave khi Dashboard | `shell.rs:754–758` return trước `autosave_tick()` ở `849–852` | Autosave bị trì hoãn, chưa chứng minh mất dữ liệu; đưa tick ra lifecycle chung, test clock on/off |
+| Remembered explicit main | `lib.rs:920–925`, `project/src/lib.rs:183–189`: remembered đi qua explicit trước config; project vẫn validate đầy đủ sau UI existence/root check | Chính sách hiện hữu cần hiển thị và Reset, không gọi là thiếu validation toàn bộ |
+| Enter / Missing | `dashboard.rs:386–388` mở một kết quả mà chưa kiểm missing; title hỗ trợ Enter ở `551–553` | Sửa predicate, không nói chưa có Enter; row navigation nhiều kết quả là polish |
+| Archive / Trash | `dashboard.rs:602–618,677–710`: có archive/trash/restore/bulk và chỉ đổi metadata | Đã có tính năng; còn thống nhất Open/Restore/predicate, không triển khai lại |
+| Templates | `dashboard.rs:335–360`: gallery 6 cột cố định, shared search chưa lọc template; `dialogs.rs:302–317` có Cancel | Search/preview/responsive là feature gap; Cancel đã có, cần giữ draft khi native picker bị đóng |
+| Sample trong package | `scripts/package-linux.sh`, `package-windows.ps1`, `package-macos.sh` không copy sample; `sample_dir()` trong UI dựa checkout/CWD, release notes ghi rõ limitation | Packaging gap có bằng chứng source; test bản cài thật vẫn chưa chạy |
+
+### Thứ tự và gate triển khai
+
+1. **P0 — Integration và bằng chứng phát hành.** Đối chiếu `main`/release/CI branch, tích hợp
+   thay đổi cần thiết qua PR theo yêu cầu riêng; không tự merge hoặc retag Preview 2. Chạy
+   full UI check tại commit tích hợp; native regression/package trên ba OS; chạy
+   `python3 -I scripts/check-msrv.py` và xác minh build bằng MSRV 1.98.
+   Smoke thủ công trên máy sạch: install/launch → new/open → edit/save → trust/compile với
+   compiler đã cài → PDF → quit/reopen. Ghi rõ OS/CPU/package/toolchain và kết quả thật;
+   runner CI không thay thế thử cài desktop. Block phát hành nếu mất dữ liệu, overwrite,
+   không cài/launch được hoặc native test fail; không bỏ qua test để đủ asset.
+2. **P1a — Sửa navigation hiện hữu trước thêm màn hình.** Same-project Resume, autosave
+   trên Dashboard, điều kiện Open thống nhất cho Missing/Archive/Trash và main override
+   validation. Không gộp wizard hoặc persistence rộng vào bản sửa này.
+3. **P1b — Tối thiểu hóa Create/Open workflow.** Dùng chung entry point New từ Dashboard,
+   Editor, palette và Templates; dialog owned state theo `AppDialog`. Form tối thiểu: tên,
+   location, LaTeX/Typst và template; preview đường dẫn, mặc định thư mục con mới. Compiler
+   là lựa chọn có thể bỏ qua, không cài/download/build tự động. Folder có main: conflict;
+   folder không trống: xác nhận rõ, không sửa file có sẵn. Cancel không tạo file; stage chỉ
+   publish no-clobber sau validate; nếu đã publish nhưng open lỗi phải giữ file và báo vị trí.
+   Resolver chỉ hiện khi main ambiguous, giữ session cũ nếu cancel/lỗi; tái dùng candidate
+   detection hiện có, không viết parser/detection thứ hai.
+4. **P1c — Main selector và persistence có giới hạn.** Set Main / Reset to Project Default,
+   hiển thị nguồn lựa chọn (explicit/remembered/config/detection), validate extension và
+   confinement; không âm thầm ghi `typesetcraft.toml`. Sau đó mới restore tab/active/caret/
+   scroll/layout/PDF page+zoom với schema version, validate file mất/đổi và checkpoint bounded.
+   Không persist trust, AI keys hoặc settings tạm. Recovery draft vẫn là lớp riêng; không
+   ghi đè nguồn khi restore workspace và không thay thế xử lý external conflict.
+5. **P2 — Polish có acceptance rõ.** Gallery search/filter/responsive và preview read-only;
+   đóng native picker không làm mất template draft. Sample đóng gói resource hoặc embed dữ
+   liệu original, mở bản sao writable không sửa sample gốc. Shortcut/menu/palette dùng chung
+   handler và enable predicate trước khi cân nhắc command-registry refactor. Đặt lại ý nghĩa
+   Workspace/All và Archive/Trash theo mô hình navigation đã chốt.
+6. **P2 có thiết kế riêng — Cached PDF.** Hiện engine cố ý không adopt PDF trên đĩa khi open.
+   Chỉ triển khai khi có provenance + nhãn stale/last-built, gate SyncTeX và không gây nhầm
+   với output build thành công của session. Đây là tính năng mới, không sửa bằng cách bỏ guard.
+
+### Tiến độ triển khai local (2026-12-07)
+
+- P0: đã đối chiếu commit riêng của main (merge PR #6), port thay đổi cache/dedupe/concurrency
+  của CI vào working tree, ghim Rust 1.98.0 và thêm metadata MSRV check. Chưa merge nhánh/PR,
+  chưa push nên chưa có CI cho diff mới; smoke GUI máy sạch ba OS vẫn mở.
+- P1a: working tree có same-project Resume trước dirty guard, autosave tick trước early return
+  Dashboard, predicate Open chung (không missing/trashed), validation extension remembered main.
+  Có regression test mới cho giữ dirty/tabs/trust, explicit main khác đi dirty guard,
+  Dashboard autosave on/off và predicate các trạng thái.
+- Sau khi người dùng cho phép test: P1a có 355 test pass, 5 ignored; clippy và UI check với
+  `REQUIRE_SNAPSHOTS=1` pass. Metadata MSRV/fmt/diff check pass.
+- P1b: owned New Project dialog (tên, parent, template LaTeX/Typst, preview path, thư mục con
+  mới), cùng entry point cho Templates; ambiguous-main picker tái dùng scanner. Wizard draft
+  được giữ sau dirty-guard Cancel/Save lỗi và creation lỗi; owned dialog dùng craft controls,
+  initial focus, AccessKit labels và Escape. Regression cancel/create Typst, conflict sentinel,
+  draft retry, ambiguous dirty-session guard, accessible controls/Escape đã pass headless.
+  Cài compiler/build không tự động; form tối thiểu luôn dùng thư mục con mới, chưa cho reuse folder.
+- P1c đã bắt đầu: Project menu → Main document, Set Main và Reset to project default;
+  hiển thị config/detection/remembered source, reset chỉ clear registry sau chuyển thành công
+  hoặc resume cùng main; Cancel giữ override/dirty buffer. Có regression reset/cancel/trust.
+  Workspace persistence bản đầu đã có: per-user JSON v1 theo root+main, tối đa 64 tab/256 KiB,
+  atomic write, checkpoint tối đa mỗi 2 giây khi state đổi và trước switch/dashboard/quit.
+  Restore tab/active/caret/scroll, pane preset/show-left/editor mode, PDF page/zoom khi PDF sẵn;
+  bỏ file mất/outside-root, đọc lại nguồn hiện tại, không lưu text/trust/keys. Recovery vẫn độc lập.
+  Có test roundtrip/version/size/path rejection và reopen file mất/external change/trust reset.
+  Đã bổ sung tab-order/closed-main, per-tab activation, active >64 vẫn được giữ, splitter schema,
+  restore sau recovery với caret theo draft, PDF clear-on-transition/read failure và idle checkpoint.
+  Có regression mới cho những nhóm này; GUI/native chưa thử. **P1c chưa hoàn tất review.**
+  Đã sửa 8 findings review: close active tab reactivate; explicit line navigation xóa restored cursor/
+  scroll; pending splitter độc lập mỗi pane; Escape confirm dùng cùng Cancel handler; Resume resolve
+  effective main/config; wizard create-dir exclusive; project workspace không ghi layout vào global
+  defaults; caret capture dùng giá trị current-frame. Có 7 regression test bổ sung cover các nhóm này.
+  Đã sửa tiếp 5 findings: Escape thật không lấy mất pending trước Cancel; workspace rỗng được lưu;
+  Save lỗi disarm Main Reset; wizard retry thư mục unfinished chỉ khi cùng identity và còn rỗng;
+  wizard error dùng theme error + AccessKit live region. Có 5 regression mới, gồm Escape qua frame.
+  Đã sửa tiếp 6 findings review cuối: caret draft không bị frame recovery ghi đè; restore tab dùng
+  thẳng saved viewport trong một frame và navigation tường minh thắng; chọn explicit main trùng main
+  hiện tại vẫn ghi override; PDF chỉ defer số trang, giữ zoom/fit người dùng đổi trước lần load;
+  Cancel/Escape wizard trả lại draft đang sửa; Reset main ambiguous đi qua resolver, chỉ clear
+  registry sau chuyển thành công. Có regression headless cho cả sáu nhóm.
+  Review kế tiếp sửa 1 important + 8 nit: “Later” chỉ chặn persistence trong lúc chờ quyết định
+  recovery thay vì cả phiên; manual restore không nhảy tab workspace cũ; chỉ lưu splitter khi
+  người dùng kéo; tab active mất vẫn khôi phục caret tab hiện tại; lỗi lưu workspace không lặp
+  toast mỗi 2 giây; Main selector scan lại file; Resume khi hết tab mở lại project; Cancel wizard
+  xoá lỗi validation cũ; lỗi snapshot qua i18n; chặn tên thiết bị Windows. Có regression bổ sung.
+  Vòng review thứ ba sửa 3 important + 9 nit: main/reset khi hết tab không bị short-circuit;
+  template của entry point thắng draft wizard cũ; prompt recovery lỗi vẫn mở lại persistence;
+  Open main đang active chọn tab; snapshot lỗi được đổi tên `.invalid` thay vì ghi đè; đóng tab
+  hàng loạt một lệnh; hẹn repaint settle thay vì wake mỗi 2 giây; bỏ qua tab thiếu chỉ báo thường;
+  draft không còn dùng được sau publish-open lỗi được xoá; source main stale không gắn nhãn
+  remembered; căn lại zoom PDF; lưu splitter cả khi resize bằng AccessKit.
+  Các vòng sau sửa tiếp: resume refresh file/config và giữ main hiện tại khi detection mới bị
+  ambiguous; close_all giữ draft đúng discard và không mất recovery; snapshot không đọc được
+  không bị ghi đè; quarantine `.invalid` cũng được prune; diagnostic không xoá Go To line;
+  wizard trả draft/không để lại thư mục mồ côi; selector dùng scan mới và nhãn source đúng.
+  Vòng review cuối: **không còn lỗi must-fix**.
+  P2 chưa triển khai; P1c vẫn cần review lại trước commit, không coi GUI/native đã nghiệm thu.
+- UI check mới nhất: **405 test pass, 5 ignored**, fmt/clippy/ratchet/required snapshots pass.
+  Một lượt trước bị setup fixture `Text file busy`, retry pass; không bỏ test khỏi gate.
+  Chưa thử GUI/IME thật hoặc native ba OS/máy sạch cho diff này; không coi headless là smoke install.
+
+### Acceptance và kiểm chứng
+
+- [ ] Integration: diff main/release được review; CI trên commit tích hợp xanh; không mất thay
+  đổi riêng; cache/dedupe không làm PR hoặc main mất kiểm tra.
+- [ ] Same identity: canonical root + effective main giống nhau thì Resume giữ dirty buffers,
+  tabs, undo, caret, PDF và trust hiện tại. Explicit main khác vẫn là switch có dirty guard;
+  không cấp trust cho session mới hoặc sau restart.
+- [ ] Autosave on/off tuân thủ ở cả Dashboard/Editor, không tự build khi thiếu trust; save lỗi
+  giữ dirty buffer và thông báo; recovery checkpoint không bị coi là autosave nguồn.
+- [ ] Create/Open: mọi entry point giữ draft khi cancel/failure; main sentinel không bị đổi;
+  invalid config/permission/scan limit không báo success giả; hậu publish báo path được giữ.
+- [ ] Ambiguous TeX/Typst: picker chọn đúng main; cancel giữ session cũ; remembered override
+  invalid hoặc missing có hướng reset, không bypass validation.
+- [ ] Main selector: test explicit → remembered → reset → config đã đổi; rename/delete không
+  làm config cũ mất khả năng mở lại; registry backcompat và không persist trust.
+- [ ] Missing project: title/menu/Enter dùng cùng enable predicate; Trash cần Restore rõ ràng;
+  Archive/Trash/Remove chỉ metadata, không xóa dữ liệu trên đĩa.
+- [ ] Selection visible-only tiếp tục đúng qua tag/search/section; checkbox/menu không mở project.
+- [ ] Workspace restore: restart không mất dirty draft, không overwrite external edit, file mất
+  có trạng thái recoverable; không tự launch compiler/network hoặc tin cậy project.
+- [ ] UI mới qua i18n Anh/Việt, craft-ui/theme, keyboard/focus/AccessKit/live-region/contrast;
+  test cả sáng/tối, viewport nhỏ và native IME, không chỉ screenshot.
+- [ ] Packaged sample có ở cả ba gói và editable trong user directory; test không có checkout/CWD.
+- [ ] Stress Visual: scroll nhanh, edit formula/macros, thay figure, lỗi/retry và switch project;
+  đo CPU/RAM/texture bytes/median+p95 trên fixture, kiểm stale worker không publish vào session
+  khác; không dùng budget payload để tuyên bố VRAM toàn ứng dụng bị chặn ở 128 MiB.
+
+### Ngoài đợt Preview 3
+
+Chưa triển khai Table/Equation Designer, semantic completion, Git, plugin/MCP hay AI mới chỉ vì
+bảng roadmap của reviewer đề xuất. Đây là backlog cần chốt phạm vi riêng; không rewrite stack,
+không self-built typesetting engine, không mở rộng cloud/collaboration và không cam kết mốc v0.2.
 
 ## 2. Ngôn ngữ thiết kế đích
 

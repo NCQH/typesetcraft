@@ -29,6 +29,7 @@ mod pdf;
 mod pdf_pane;
 mod pdf_text;
 mod perf;
+mod project_flow;
 mod project_search;
 mod search;
 mod settings;
@@ -45,6 +46,7 @@ mod tree;
 mod visual;
 mod visual_assets;
 mod widgets;
+mod workspace;
 
 use std::{
     collections::BTreeMap,
@@ -622,6 +624,26 @@ pub struct TypesetCraftApp {
     file_action: Option<FileActionState>,
     template_open: bool,
     template_focus: bool,
+    new_project_draft: Option<project_flow::NewProject>,
+    main_reset_pending: Option<PathBuf>,
+    workspace_dir: Option<PathBuf>,
+    workspace_tabs: std::collections::HashMap<PathBuf, workspace::Tab>,
+    workspace_saved: Option<workspace::Snapshot>,
+    workspace_checked: Option<Instant>,
+    workspace_scroll_pending: Option<(PathBuf, [f32; 2])>,
+    workspace_panels: [f32; 2],
+    workspace_panels_pending: [bool; 2],
+    workspace_defaults: Option<(PaneLayout, EditorMode, bool)>,
+    workspace_recovery_active: Option<PathBuf>,
+    /// A workspace snapshot was applied and its caret waits for the recovery prompt's answer.
+    workspace_restore_pending: bool,
+    /// The last failed save and when it was reported, so a hidden toast is reported later.
+    workspace_error: Option<(String, Instant)>,
+    /// Recent input, so the one settle checkpoint is scheduled without an idle wake loop.
+    workspace_active: Option<Instant>,
+    /// An unreadable snapshot is preserved by not writing over it this session.
+    workspace_write_blocked: bool,
+    workspace_pdf_pending: Option<usize>,
     symbol_open: bool,
     symbol_focus: bool,
     word_count: u64,
@@ -686,6 +708,10 @@ impl TypesetCraftApp {
         theme::install(&cc.egui_ctx);
         fonts::install(&cc.egui_ctx);
         let mut app = Self::empty();
+        app.workspace_dir = directory.as_ref().map(|dir| dir.join("workspaces"));
+        if let Some(dir) = &app.workspace_dir {
+            workspace::prune(dir, 128);
+        }
         app.show_left = loaded.show_left;
         app.build_on_save = loaded.build_on_save;
         app.line_wrap = loaded.line_wrap;
@@ -785,6 +811,22 @@ impl TypesetCraftApp {
             file_action: None,
             template_open: false,
             template_focus: false,
+            new_project_draft: None,
+            main_reset_pending: None,
+            workspace_dir: None,
+            workspace_tabs: Default::default(),
+            workspace_saved: None,
+            workspace_checked: None,
+            workspace_scroll_pending: None,
+            workspace_panels: workspace::default_panels(),
+            workspace_panels_pending: [true; 2],
+            workspace_defaults: None,
+            workspace_recovery_active: None,
+            workspace_restore_pending: false,
+            workspace_error: None,
+            workspace_active: None,
+            workspace_write_blocked: false,
+            workspace_pdf_pending: None,
             symbol_open: false,
             symbol_focus: false,
             word_count: 0,
@@ -915,6 +957,277 @@ impl TypesetCraftApp {
         }
     }
 
+    fn checkpoint_workspace(&mut self, force: bool) {
+        // The editor still shows disk text until the recovery prompt is answered; capturing it
+        // would overwrite the snapshot's caret and scroll.
+        if self.workspace_restore_pending || self.workspace_write_blocked {
+            return;
+        }
+        if !force && self.workspace_checked.is_some_and(|at| at.elapsed() < Duration::from_secs(2)) {
+            return;
+        }
+        self.workspace_checked = Some(Instant::now());
+        let (Some(dir), Some(project)) = (self.workspace_dir.as_ref(), self.session.project()) else { return };
+        let active = self.session.active_document();
+        let snapshot = workspace::Snapshot {
+            version: 1,
+            root: project.root().to_path_buf(),
+            main: PathBuf::from(project.main_relative()),
+            tabs: self
+                .session
+                .documents()
+                .iter()
+                .enumerate()
+                .filter(|(index, doc)| {
+                    *index < if self.session.active_index().is_some_and(|active| active >= 64) { 63 } else { 64 }
+                        || active.is_some_and(|active| doc.path == active.path)
+                })
+                .take(64)
+                .map(|(_, doc)| {
+                    let mut tab = self.workspace_tabs.get(&doc.path).cloned().unwrap_or_default();
+                    tab.path = PathBuf::from(&doc.relative);
+                    if active.is_some_and(|active| doc.path == active.path) {
+                        tab.caret = self.cursor_char;
+                    }
+                    tab
+                })
+                .collect(),
+            active: active.map(|active| PathBuf::from(&active.relative)).unwrap_or_default(),
+            layout: self.pane_layout,
+            view: self.editor_mode,
+            show_left: self.show_left,
+            panels: self.workspace_panels,
+            pdf: {
+                let mut view = self.pdf.workspace_view();
+                view.0 = self.workspace_pdf_pending.unwrap_or(view.0);
+                view
+            },
+        };
+        if self.workspace_saved.as_ref() == Some(&snapshot) {
+            return;
+        }
+        match workspace::save(dir, &snapshot) {
+            Ok(()) => {
+                self.workspace_saved = Some(snapshot);
+                self.workspace_error = None;
+            }
+            Err(error) => {
+                // A read-only or full state folder keeps failing; retry silently instead of
+                // re-arming the same toast every checkpoint.
+                let message = error.to_string();
+                let recent = self.workspace_error.as_ref().is_some_and(|(seen, at)| seen == &message && at.elapsed() < Duration::from_secs(60));
+                if !recent {
+                    self.notify_error(i18n::tf("Could not save workspace: {error}", &[("error", &message)]));
+                    self.workspace_error = Some((message, Instant::now()));
+                }
+            }
+        }
+    }
+
+    fn restore_workspace(&mut self) {
+        self.workspace_tabs.clear();
+        self.workspace_saved = None;
+        self.workspace_scroll_pending = None;
+        self.workspace_pdf_pending = None;
+        self.workspace_recovery_active = None;
+        self.workspace_restore_pending = false;
+        self.workspace_write_blocked = false;
+        self.workspace_checked = None;
+        self.pdf.restore_workspace_view((1, 1.0, true));
+        let defaults =
+            *self.workspace_defaults.get_or_insert((self.saved_settings.pane_layout, self.saved_settings.editor_view, self.saved_settings.show_left));
+        self.pane_layout = defaults.0;
+        self.editor_mode = defaults.1;
+        self.show_left = defaults.2;
+        self.workspace_panels = workspace::default_panels();
+        self.workspace_panels_pending = [true; 2];
+        let (Some(dir), Some(project)) = (self.workspace_dir.as_ref(), self.session.project()) else { return };
+        let root = project.root().to_path_buf();
+        let main = PathBuf::from(project.main_relative());
+        let snapshot = match workspace::load_checked(dir, &root, &main) {
+            workspace::Loaded::Missing => return,
+            workspace::Loaded::Unreadable => {
+                // Keep the good bytes: no checkpoint may replace them until the next open retries.
+                self.workspace_write_blocked = true;
+                self.notify_error(i18n::t("The saved workspace could not be read; the old file was kept."));
+                return;
+            }
+            workspace::Loaded::Invalid => {
+                self.notify_error(i18n::t("The saved workspace could not be read; the old file was kept."));
+                return;
+            }
+            workspace::Loaded::Snapshot(snapshot) => snapshot,
+        };
+        if let Err(error) = self.session.execute("file.close_all", &serde_json::json!({ "discard": true })) {
+            // Keep the freshly opened main rather than mixing it with the saved tabs.
+            self.notify_error(error.to_string());
+            return;
+        }
+        let mut skipped = 0;
+        for tab in &snapshot.tabs {
+            let path = root.join(&tab.path);
+            let Ok(path) = path.canonicalize() else {
+                skipped += 1;
+                continue;
+            };
+            if path.starts_with(&root) && path.is_file() && self.session.open_file(&path).is_ok() {
+                self.workspace_tabs.insert(path, tab.clone());
+            } else {
+                skipped += 1;
+            }
+        }
+        if skipped > 0 {
+            self.notify(i18n::tf("Skipped {count} saved tab(s) that could not be opened", &[("count", &skipped.to_string())]));
+        }
+        if !snapshot.tabs.is_empty() && self.session.documents().is_empty() {
+            // Every saved tab is gone; keep the project usable instead of the welcome screen.
+            let _ = self.session.open_file(root.join(&main));
+        }
+        let target = root.join(&snapshot.active).canonicalize().ok();
+        // Documents use canonical paths; keep the saved active comparable to them.
+        self.workspace_recovery_active = Some(target.clone().unwrap_or_else(|| root.join(&snapshot.active)));
+        // The prompt's answer decides whether the saved caret applies to a draft or to disk text.
+        self.workspace_restore_pending = self.session.pending_recovery_count() > 0;
+        for tab in &snapshot.tabs {
+            self.workspace_tabs.entry(root.join(&tab.path)).or_insert_with(|| tab.clone());
+        }
+        if let Some(index) = self.session.documents().iter().position(|doc| Some(&doc.path) == target.as_ref()) {
+            self.set_active_document(index);
+        } else {
+            // The saved active tab could not reopen; keep the current tab's saved caret/scroll.
+            self.activate_document();
+        }
+        self.workspace_panels = snapshot.panels;
+        self.workspace_panels_pending = [true; 2];
+        self.pane_layout = snapshot.layout;
+        self.editor_mode = snapshot.view;
+        self.show_left = snapshot.show_left;
+        self.workspace_pdf_pending = Some(snapshot.pdf.0);
+        self.pdf.restore_workspace_view(snapshot.pdf);
+    }
+
+    fn open_main_selector(&mut self) {
+        let Some(project) = self.session.project() else { return };
+        let current = project.main_relative().to_owned();
+        let configured = project.config().main.as_deref().is_some_and(|main| project.main_relative() == main);
+        let root = project.root().to_path_buf();
+        let remembered = self
+            .store
+            .as_ref()
+            .and_then(|store| store.list().iter().find(|record| record.root == root))
+            .and_then(|record| record.main.as_ref())
+            // A stale override is ignored on open, so the label must ignore it too.
+            .filter(|main| {
+                root.join(main).canonicalize().ok().is_some_and(|path| {
+                    path.is_file() && path.starts_with(&root) && matches!(FileKind::from_path(&path), FileKind::Tex | FileKind::Typst)
+                })
+            });
+        let source = if remembered.is_some() {
+            i18n::t("Explicit or remembered override")
+        } else if configured {
+            i18n::t("Project configuration")
+        } else {
+            i18n::t("Automatic detection")
+        };
+        let candidates = match typesetcraft_project::source_files(&root) {
+            Ok(files) => files.into_iter().map(|file| PathBuf::from(file.relative)).collect(),
+            Err(error) => {
+                self.notify_error(error.to_string());
+                return;
+            }
+        };
+        self.dialogs.open(dialogs::AppDialog::MainSelector { root, candidates, current, source: source.to_owned() });
+    }
+
+    fn refresh_project_scan(&mut self) {
+        let error = self.session.refresh_project().err();
+        // The rescan can succeed even when the config reload fails; the tree must still follow it.
+        self.tree = self.session.project().map(FileTree::build);
+        if let Some(root) = self.session.project().map(|project| project.root().to_path_buf())
+            && let Some(store) = self.store.as_mut()
+        {
+            let _ = store.upsert(&root, None).map(|record| record.id.clone()).and_then(|_| store.save());
+        }
+        if let Some(error) = error {
+            self.notify_error(error.to_string());
+        }
+    }
+
+    fn resume_project(&mut self, root: &Path, main: Option<&Path>) -> bool {
+        let Some(active) = self.session.project() else { return false };
+        let Ok(root) = root.canonicalize() else { return false };
+        if root != active.root() {
+            return false;
+        }
+        let remembered = self
+            .store
+            .as_ref()
+            .and_then(|store| store.list().iter().find(|record| record.root == root))
+            .and_then(|record| record.main.as_deref())
+            .filter(|main| Project::open_with_main(&root, Some(main)).is_ok());
+        let chosen = main.or(remembered);
+        let target = match Project::open_with_main(&root, chosen) {
+            Ok(project) => project,
+            // A source added outside made detection ambiguous; the open project keeps its main.
+            Err(typesetcraft_project::ProjectError::AmbiguousMain(_)) if chosen.is_none() => {
+                let Ok(project) = Project::open_with_main(&root, Some(active.main())) else { return false };
+                project
+            }
+            Err(_) => return false,
+        };
+        if target.main() != active.main() {
+            return false;
+        }
+        if self.session.documents().is_empty() && main.is_none() && self.main_reset_pending.is_none() {
+            // With every tab closed resume would land on the welcome screen; open the main tab.
+            // An explicit main or a reset still takes the normal path below.
+            if self.session.open_file(target.main()).is_err() {
+                return false;
+            }
+            self.refresh_project_scan();
+            self.activate_document();
+            self.screen = Screen::Editor;
+            return true;
+        }
+        if let Some(main) = main.and_then(|main| root.join(main).canonicalize().ok()) {
+            // File → Open on the main document must still bring its tab forward.
+            match self.session.documents().iter().position(|document| document.path == main) {
+                Some(index) => self.set_active_document(index),
+                None => {
+                    if self.session.open_file(&main).is_ok() {
+                        self.activate_document();
+                    }
+                }
+            }
+        }
+        if self.main_reset_pending.as_ref() == Some(&root) {
+            if let Some(store) = self.store.as_mut() {
+                let id = store.list().iter().find(|record| record.root == root).map(|record| record.id.clone());
+                if let Some(id) = id
+                    && let Err(error) = store.clear_main(&id).and_then(|_| store.save())
+                {
+                    self.notify_error(error.to_string());
+                }
+            }
+            self.main_reset_pending = None;
+        } else if main.is_some()
+            && let Some(store) = self.store.as_mut()
+        {
+            let selected = PathBuf::from(target.main_relative());
+            let result = store.upsert(&root, None).map(|record| record.id.clone()).and_then(|id| {
+                store.set_main(&id, selected)?;
+                store.save()
+            });
+            if let Err(error) = result {
+                self.notify_error(i18n::tf("Could not update the project library: {error}", &[("error", &error.to_string())]));
+            }
+        }
+        // Same-root resume still refreshes files and config changed outside the app.
+        self.refresh_project_scan();
+        self.screen = Screen::Editor;
+        true
+    }
+
     fn open_project(&mut self, path: PathBuf, main: Option<PathBuf>, discard: bool) -> bool {
         let explicit_main = main.clone();
         let main = main.or_else(|| {
@@ -922,9 +1235,11 @@ impl TypesetCraftApp {
             let remembered = self.store.as_ref()?.list().iter().find(|record| record.root == root)?.main.clone()?;
             // Stale overrides must not prevent normal project detection/configuration.
             let resolved = root.join(&remembered).canonicalize().ok()?;
-            (resolved.is_file() && resolved.starts_with(&root)).then_some(remembered)
+            (resolved.is_file() && resolved.starts_with(&root) && matches!(FileKind::from_path(&resolved), FileKind::Tex | FileKind::Typst))
+                .then_some(remembered)
         });
         let Some(path) = path.to_str() else {
+            self.main_reset_pending = None;
             self.notify_error(i18n::t("Project path is not valid UTF-8"));
             return false;
         };
@@ -932,6 +1247,7 @@ impl TypesetCraftApp {
             Some(main) => match main.to_str() {
                 Some(main) => Some(main),
                 None => {
+                    self.main_reset_pending = None;
                     self.notify_error(i18n::t("Main file path is not valid UTF-8"));
                     return false;
                 }
@@ -942,6 +1258,7 @@ impl TypesetCraftApp {
         if let Some(main) = main {
             params["main"] = serde_json::json!(main);
         }
+        self.checkpoint_workspace(true);
         match self.session.execute("project.open", &params) {
             Ok(_) => {
                 self.recovery_deadline = None;
@@ -978,6 +1295,8 @@ impl TypesetCraftApp {
                 if self.is_typst() && self.side_tab == SideTab::Bibliography {
                     self.side_tab = SideTab::Files;
                 }
+                self.pdf.clear();
+                self.loaded_pdf = None;
                 self.load_pdf();
                 if let Some(project) = self.session.project() {
                     let warnings = project.warnings().len();
@@ -994,7 +1313,9 @@ impl TypesetCraftApp {
                     let selected_main =
                         explicit_main.as_ref().and_then(|_| self.session.project().map(|project| PathBuf::from(project.main_relative())));
                     let result = store.upsert(&root, None).map(|record| record.id.clone()).and_then(|id| {
-                        if let Some(main) = selected_main {
+                        if self.main_reset_pending.as_ref() == Some(&root) {
+                            store.clear_main(&id)?;
+                        } else if let Some(main) = selected_main {
                             store.set_main(&id, main)?;
                         }
                         store.save()
@@ -1003,6 +1324,9 @@ impl TypesetCraftApp {
                         library_error = Some(error.to_string());
                     }
                 }
+                self.main_reset_pending = None;
+                self.workspace_pdf_pending = None;
+                self.restore_workspace();
                 if let Some(error) = library_error {
                     self.notify_error(i18n::tf("Could not update the project library: {error}", &[("error", &error.to_string())]));
                 }
@@ -1012,6 +1336,7 @@ impl TypesetCraftApp {
                 true
             }
             Err(error) => {
+                self.main_reset_pending = None;
                 self.notify_error(error.to_string());
                 false
             }
@@ -1023,21 +1348,55 @@ impl TypesetCraftApp {
         match self.session.execute("file.open", &params) {
             Ok(_) => {
                 self.screen = Screen::Editor;
-                self.cursor = (1, 1);
-                self.cursor_char = 0;
+                self.activate_document();
             }
             Err(error) => self.notify_error(error.to_string()),
         }
+    }
+
+    fn finish_workspace_recovery(&mut self) {
+        self.workspace_restore_pending = false;
+        if let Some(path) = self.workspace_recovery_active.take()
+            && let Some(index) = self.session.documents().iter().position(|doc| doc.path == path)
+        {
+            self.set_active_document(index);
+        } else {
+            self.activate_document();
+        }
+    }
+
+    fn activate_document(&mut self) {
+        self.cursor = (1, 1);
+        self.cursor_char = 0;
+        self.editor_cursor = None;
+        self.editor_goto = None;
+        if let Some(document) = self.session.active_document() {
+            self.text_index.update(&document.text);
+            if let Some(tab) = self.workspace_tabs.get(&document.path) {
+                let caret = tab.caret.min(document.text.chars().count());
+                self.editor_cursor = Some((document.path.clone(), caret));
+                self.cursor_char = caret;
+                self.workspace_scroll_pending = Some((document.path.clone(), tab.scroll));
+            }
+        }
+    }
+
+    fn set_active_document(&mut self, index: usize) {
+        self.session.set_active(index);
+        self.activate_document();
     }
 
     fn open_file_at(&mut self, path: &Path, line: u32) {
         let params = serde_json::json!({ "path": path.to_string_lossy() });
         match self.session.execute("file.open", &params) {
             Ok(_) => {
-                if let Some(index) = self.session.active_index()
-                    && let Some(document) = self.session.documents().get(index)
-                {
-                    self.editor_goto = Some((document.path.clone(), line));
+                if let Some(index) = self.session.active_index() {
+                    self.activate_document();
+                    if let Some(document) = self.session.documents().get(index) {
+                        self.editor_cursor = None;
+                        self.workspace_scroll_pending = None;
+                        self.editor_goto = Some((document.path.clone(), line));
+                    }
                 }
             }
             Err(error) => self.notify_error(error.to_string()),
@@ -1073,9 +1432,18 @@ impl TypesetCraftApp {
         }
     }
 
-    fn show_new_project_dialog(&mut self, ctx: &egui::Context, template: TemplateKind) {
-        if let Some(root) = rfd::FileDialog::new().set_title(format!("Choose an empty folder for the new {}", template.label())).pick_folder() {
-            self.request_release(ctx, Release::NewProject(root, template));
+    fn show_new_project_dialog(&mut self, _ctx: &egui::Context, template: TemplateKind) {
+        if !self.host_has_dialog(dialogs::NEW_PROJECT) {
+            // The entry point's template wins over a cancelled draft's; its name and location stay.
+            let state = self.new_project_draft.as_ref().map_or_else(
+                || project_flow::NewProject::new(template),
+                |draft| {
+                    let mut state = draft.clone();
+                    state.template = template;
+                    state
+                },
+            );
+            self.dialogs.open(dialogs::AppDialog::NewProject { state });
         }
     }
 
@@ -1087,6 +1455,7 @@ impl TypesetCraftApp {
     }
 
     fn enter_dashboard(&mut self) {
+        self.checkpoint_workspace(true);
         self.screen = Screen::Dashboard;
         self.dashboard.enter();
     }
@@ -1268,9 +1637,7 @@ impl TypesetCraftApp {
         }
         let index = self.session.active_index().unwrap_or(0) as isize;
         let next = (index + delta).rem_euclid(count as isize) as usize;
-        self.session.set_active(next);
-        self.cursor = (1, 1);
-        self.cursor_char = 0;
+        self.set_active_document(next);
     }
 
     fn select_numbered_tab(&mut self, ctx: &egui::Context) -> bool {
@@ -1287,9 +1654,7 @@ impl TypesetCraftApp {
         ];
         let Some(index) = KEYS.iter().position(|key| ctx.input(|input| input.key_pressed(*key))) else { return false };
         if index < self.session.documents().len() {
-            self.session.set_active(index);
-            self.cursor = (1, 1);
-            self.cursor_char = 0;
+            self.set_active_document(index);
         }
         true
     }
@@ -1326,15 +1691,20 @@ impl TypesetCraftApp {
     }
 
     fn sync_settings(&mut self, ctx: &egui::Context) {
+        let defaults = if self.workspace_dir.is_some() && self.session.project().is_some() {
+            self.workspace_defaults.unwrap_or((self.saved_settings.pane_layout, self.saved_settings.editor_view, self.saved_settings.show_left))
+        } else {
+            (self.pane_layout, self.editor_mode, self.show_left)
+        };
         let current = settings::UiSettings {
             theme: settings::ThemeChoice::from_preference(ctx.options(|options| options.theme_preference)),
             language: i18n::chosen_language().map(str::to_owned),
-            show_left: self.show_left,
+            show_left: defaults.2,
             build_on_save: self.build_on_save,
             engine: self.preferred_engine,
             line_wrap: self.line_wrap,
-            pane_layout: self.pane_layout,
-            editor_view: self.editor_mode,
+            pane_layout: defaults.0,
+            editor_view: defaults.1,
             breadcrumbs: self.show_breadcrumbs,
             equation_preview: self.equation_preview,
             autosave: self.autosave,

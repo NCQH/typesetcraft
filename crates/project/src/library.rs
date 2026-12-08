@@ -173,6 +173,12 @@ impl ProjectStore {
         Ok(())
     }
 
+    pub fn clear_main(&mut self, id: &str) -> io::Result<()> {
+        let index = self.index_of(id)?;
+        self.records[index].main = None;
+        Ok(())
+    }
+
     pub fn rename_title(&mut self, id: &str, title: impl Into<String>) -> io::Result<()> {
         let title = title.into().trim().to_string();
         if title.is_empty() {

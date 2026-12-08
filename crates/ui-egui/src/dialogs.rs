@@ -16,6 +16,9 @@ use crate::{
 };
 
 pub(crate) const TEMPLATE: &str = "template";
+pub(crate) const NEW_PROJECT: &str = "new-project";
+pub(crate) const MAIN_RESOLVER: &str = "main-resolver";
+pub(crate) const MAIN_SELECTOR: &str = "main-selector";
 pub(crate) const SYMBOL: &str = "symbol";
 pub(crate) const ABOUT: &str = "about";
 pub(crate) const SHORTCUTS_ID: &str = "shortcuts";
@@ -36,6 +39,20 @@ pub(crate) const SETUP: &str = "setup";
 
 #[derive(Clone)]
 pub(crate) enum AppDialog {
+    NewProject {
+        state: crate::project_flow::NewProject,
+    },
+    MainResolver {
+        root: std::path::PathBuf,
+        candidates: Vec<std::path::PathBuf>,
+        reset: bool,
+    },
+    MainSelector {
+        root: std::path::PathBuf,
+        candidates: Vec<std::path::PathBuf>,
+        current: String,
+        source: String,
+    },
     Template {
         focus: bool,
     },
@@ -140,6 +157,9 @@ pub(crate) enum ConfirmChoice {
 impl AppDialog {
     fn key(&self) -> &'static str {
         match self {
+            AppDialog::NewProject { .. } => NEW_PROJECT,
+            AppDialog::MainResolver { .. } => MAIN_RESOLVER,
+            AppDialog::MainSelector { .. } => MAIN_SELECTOR,
             AppDialog::Template { .. } => TEMPLATE,
             AppDialog::Symbol { .. } => SYMBOL,
             AppDialog::Confirmation { .. } => CONFIRMATION,
@@ -163,6 +183,9 @@ impl AppDialog {
 
     fn title(&self) -> String {
         match self {
+            AppDialog::NewProject { .. } => t("New project").to_owned(),
+            AppDialog::MainResolver { .. } => t("Choose main document").to_owned(),
+            AppDialog::MainSelector { .. } => t("Main document").to_owned(),
             AppDialog::Template { .. } => t("New from template").to_owned(),
             AppDialog::Symbol { .. } => t("Insert symbol").to_owned(),
             AppDialog::Confirmation { title, .. } => title.clone(),
@@ -190,6 +213,11 @@ impl AppDialog {
 }
 
 pub(crate) enum AppDialogResult {
+    NewProject(crate::project_flow::NewProject),
+    NewProjectCancelled(crate::project_flow::NewProject),
+    MainSelected(std::path::PathBuf, std::path::PathBuf),
+    MainResetSelected(std::path::PathBuf, std::path::PathBuf),
+    MainReset(std::path::PathBuf),
     Template(TemplateKind),
     Symbol(&'static str),
     Confirmation(ConfirmChoice),
@@ -230,6 +258,9 @@ pub(crate) enum SpellAction {
 impl AppDialogResult {
     pub(crate) fn key(&self) -> &'static str {
         match self {
+            AppDialogResult::NewProject(_) | AppDialogResult::NewProjectCancelled(_) => NEW_PROJECT,
+            AppDialogResult::MainSelected(..) | AppDialogResult::MainResetSelected(..) => MAIN_RESOLVER,
+            AppDialogResult::MainReset(..) => MAIN_SELECTOR,
             AppDialogResult::Template(_) => TEMPLATE,
             AppDialogResult::Symbol(_) => SYMBOL,
             AppDialogResult::Confirmation(_) => CONFIRMATION,
@@ -284,7 +315,14 @@ impl StackDialog for AppDialog {
         if let Some(result) = result {
             return Some(DialogResult::Ok(result));
         }
-        if cancelled || !open || shown.output.closed.is_some() { Some(DialogResult::Cancel) } else { None }
+        if cancelled || !open || shown.output.closed.is_some() {
+            Some(match self {
+                AppDialog::NewProject { state } => DialogResult::Ok(AppDialogResult::NewProjectCancelled(state.clone())),
+                _ => DialogResult::Cancel,
+            })
+        } else {
+            None
+        }
     }
 }
 
@@ -298,6 +336,79 @@ impl AppDialog {
                 let mut action = None;
                 crate::setup_view::show(ui, state, &mut action, &mut cancelled);
                 result = action.map(AppDialogResult::Setup);
+            }
+            AppDialog::NewProject { state } => {
+                crate::components::field(
+                    ui,
+                    t("Project name"),
+                    &mut state.name,
+                    crate::components::FieldOptions { focus: std::mem::take(&mut state.focus), ..Default::default() },
+                );
+                crate::components::field(
+                    ui,
+                    t("Parent folder"),
+                    &mut state.location,
+                    crate::components::FieldOptions { mono: true, ..Default::default() },
+                );
+                if crate::components::button(ui, t("Choose folder…"), crate::components::Kind::Secondary).clicked()
+                    && let Some(folder) = rfd::FileDialog::new().pick_folder()
+                {
+                    state.location = folder.display().to_string();
+                }
+                let mut selected = TEMPLATES.iter().position(|template| *template == state.template).unwrap_or(0) as u32;
+                let entries: Vec<_> = TEMPLATES.iter().enumerate().map(|(index, template)| Entry::new(index as u32, template.label())).collect();
+                crate::components::select(ui, t("Template"), &mut selected, &entries);
+                state.template = TEMPLATES[selected as usize];
+                ui.label(t("A new subfolder will be created. Compilers can be installed later; no build runs automatically."));
+                if let Ok(target) = state.target() {
+                    ui.label(target.display().to_string());
+                }
+                if let Some(error) = &state.error {
+                    let response = ui.label(egui::RichText::new(error).color(crate::theme::error(ui)));
+                    ui.ctx().accesskit_node_builder(response.id, |node| node.set_live(egui::accesskit::Live::Polite));
+                }
+                let (cancel, create) = crate::components::dialog_footer(ui, t("Cancel"), t("Create"), crate::components::Confirm::Primary, true);
+                if cancel.clicked() {
+                    cancelled = true;
+                }
+                if create.clicked() {
+                    match state.target() {
+                        Ok(_) => result = Some(AppDialogResult::NewProject(state.clone())),
+                        Err(error) => state.error = Some(error),
+                    }
+                }
+            }
+            AppDialog::MainSelector { root, candidates, current, source } => {
+                ui.label(tf("Current main: {main}", &[("main", current)]));
+                ui.label(tf("Selection source: {source}", &[("source", source)]));
+                for main in candidates.iter() {
+                    if crate::components::button(ui, &main.display().to_string(), crate::components::Kind::Secondary).clicked() {
+                        result = Some(AppDialogResult::MainSelected(root.clone(), main.clone()));
+                    }
+                }
+                if crate::components::button(ui, t("Reset to project default"), crate::components::Kind::Secondary).clicked() {
+                    result = Some(AppDialogResult::MainReset(root.clone()));
+                }
+                if crate::components::button(ui, t("Cancel"), crate::components::Kind::Secondary).clicked() {
+                    cancelled = true;
+                }
+            }
+            AppDialog::MainResolver { root, candidates, reset } => {
+                ui.label(t(
+                    "More than one source can be the main document. Choose one; existing unsaved work is kept until the switch is confirmed.",
+                ));
+                for main in candidates.iter() {
+                    if crate::components::button(ui, &main.display().to_string(), crate::components::Kind::Secondary).clicked() {
+                        result = Some(if *reset {
+                            AppDialogResult::MainResetSelected(root.clone(), main.clone())
+                        } else {
+                            AppDialogResult::MainSelected(root.clone(), main.clone())
+                        });
+                    }
+                }
+                if crate::components::button(ui, t("Cancel"), crate::components::Kind::Secondary).clicked() {
+                    cancelled = true;
+                }
             }
             AppDialog::Template { focus } => {
                 ui.set_max_width(420.0);

@@ -1087,6 +1087,16 @@ impl Session {
         Ok(new_cursor)
     }
 
+    /// Re-scan the project's files while keeping open buffers, after outside changes.
+    pub fn refresh_project(&mut self) -> Result<()> {
+        let Some(project) = self.project.as_mut() else { return Err(EngineError::NoProject) };
+        project.refresh_files()?;
+        project.reload_config()?;
+        self.refresh_labels();
+        self.refresh_bibliography();
+        Ok(())
+    }
+
     pub fn project(&self) -> Option<&Project> {
         self.project.as_ref()
     }
@@ -1614,6 +1624,19 @@ impl Session {
                 let index = self.open_file(path)?;
                 let document = self.documents.get(index).ok_or(EngineError::NoProject)?;
                 Ok(json!({ "path": document.path, "relative": document.relative }))
+            }
+            // Views are clean right after a project opens; clearing them in one step avoids one
+            // recovery-snapshot rewrite per tab. Drafts already on disk are left untouched.
+            "file.close_all" => {
+                let discard = params.get("discard").and_then(Value::as_bool) == Some(true);
+                if !discard && self.documents.iter().any(|document| document.dirty) {
+                    return Err(EngineError::UnsavedChanges);
+                }
+                // Like `file.close`: keep dirty buffers as drafts unless the caller discards them.
+                self.write_recovery(None, !discard)?;
+                self.documents.clear();
+                self.active = None;
+                Ok(json!({ "closed": true }))
             }
             "file.close" => {
                 let index = params
@@ -2422,6 +2445,7 @@ pub fn commands() -> &'static [(&'static str, &'static str)] {
         ("project.info", "Project Info"),
         ("file.open", "Open File"),
         ("file.close", "Close File"),
+        ("file.close_all", "Close All Files"),
         ("file.save", "Save"),
         ("file.save_all", "Save All"),
         ("file.autosave", "Autosave"),
