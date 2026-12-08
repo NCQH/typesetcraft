@@ -97,6 +97,7 @@ enum SortBy {
 #[derive(Default)]
 pub(crate) struct DashboardState {
     search: String,
+    template_search: String,
     section: Section,
     tag: Option<String>,
     selected: BTreeSet<String>,
@@ -301,13 +302,16 @@ impl DashboardState {
         ui.add_space(crate::theme::spacing::MD);
         let mut enter = false;
         ui.horizontal(|ui| {
+            // Templates keep their own query; a project search must not hide every template.
+            let templates = self.section == Section::Templates;
+            let query = if templates { &mut self.template_search } else { &mut self.search };
             let field = crate::components::field(
                 ui,
-                crate::i18n::t("Search projects"),
-                &mut self.search,
+                crate::i18n::t(if templates { "Search templates" } else { "Search projects" }),
+                query,
                 crate::components::FieldOptions {
                     search: true,
-                    placeholder: Some(crate::i18n::t("Search in all projects…")),
+                    placeholder: Some(crate::i18n::t(if templates { "Search templates…" } else { "Search in all projects…" })),
                     width: Some((ui.available_width() - 150.0).max(160.0)),
                     focus: std::mem::take(&mut self.focus_search),
                     ..Default::default()
@@ -335,24 +339,20 @@ impl DashboardState {
         if self.section == Section::Templates {
             ui.label(RichText::new(crate::i18n::t("START FROM A TEMPLATE")).small().strong().color(tokens.text_muted));
             ui.add_space(crate::theme::spacing::SM);
-            Grid::new("dashboard-templates").num_columns(6).spacing([12.0, 12.0]).show(ui, |ui| {
-                for (index, kind) in [
-                    TemplateKind::Article,
-                    TemplateKind::Report,
-                    TemplateKind::Letter,
-                    TemplateKind::Book,
-                    TemplateKind::Beamer,
-                    TemplateKind::TypstNote,
-                    TemplateKind::TypstReport,
-                    TemplateKind::TypstLetter,
-                ]
-                .into_iter()
-                .enumerate()
-                {
+            let templates: Vec<_> = crate::dialogs::TEMPLATES.into_iter().filter(|kind| template_matches(*kind, &self.template_search)).collect();
+            if templates.is_empty() {
+                ui.label(RichText::new(crate::i18n::t("No templates match your search.")).color(tokens.text_secondary));
+                return;
+            }
+            // The cards keep a fixed width; narrow windows get fewer columns, not clipping.
+            let (card, gap) = (crate::theme::size::TEMPLATE_CARD, crate::theme::size::TEMPLATE_GAP);
+            let columns = (((ui.available_width() + gap) / (card + gap)).floor() as usize).clamp(1, 6);
+            Grid::new("dashboard-templates").num_columns(columns).spacing([gap, gap]).show(ui, |ui| {
+                for (index, kind) in templates.into_iter().enumerate() {
                     if template_card(ui, kind) {
                         *action = Some(DashboardAction::NewFromTemplateKind(kind));
                     }
-                    if (index + 1) % 6 == 0 {
+                    if (index + 1) % columns == 0 {
                         ui.end_row();
                     }
                 }
@@ -554,6 +554,9 @@ impl DashboardState {
                                         }
                                         for tag in &record.tags {
                                             crate::components::badge(ui, tag, crate::components::Tone::Neutral);
+                                        }
+                                        if record.archived {
+                                            crate::components::badge(ui, crate::i18n::t("Archived"), crate::components::Tone::Neutral);
                                         }
                                         if record.missing {
                                             ui.label(RichText::new(crate::i18n::t("Missing")).small().color(tokens.warning));
@@ -854,7 +857,8 @@ fn can_open(record: &ProjectRecord) -> bool {
 
 fn record_matches(record: &ProjectRecord, section: Section, tag: Option<&str>, query: &str) -> bool {
     let in_section = match section {
-        Section::All => !record.archived && !record.trashed,
+        // All is the library minus the trash; Archive is the archived subset of it.
+        Section::All => !record.trashed,
         Section::Templates => false,
         Section::Workspace => !record.archived && can_open(record),
         Section::Archive => record.archived && !record.trashed,
@@ -873,6 +877,20 @@ fn record_matches(record: &ProjectRecord, section: Section, tag: Option<&str>, q
         || record.title.to_lowercase().contains(&query)
         || record.root.to_string_lossy().to_lowercase().contains(&query)
         || record.tags.iter().any(|tag| tag.to_lowercase().contains(&query))
+}
+
+fn template_matches(kind: TemplateKind, search: &str) -> bool {
+    let query = search.trim().to_lowercase();
+    if query.is_empty() {
+        return true;
+    }
+    let engine = if kind.label().starts_with("Typst") { "typst" } else { "latex" };
+    kind.label().to_lowercase().contains(query.as_str())
+        || kind.description().to_lowercase().contains(query.as_str())
+        // The card shows the translated description, so that text must match too.
+        || crate::i18n::t(kind.description()).to_lowercase().contains(query.as_str())
+        // The engine word filters a whole engine; a stray letter must not.
+        || engine == query
 }
 
 fn template_card(ui: &mut Ui, kind: TemplateKind) -> bool {
@@ -1010,6 +1028,18 @@ mod tests {
     }
 
     #[test]
+    fn template_search_matches_labels_descriptions_and_engine() {
+        assert!(template_matches(TemplateKind::TypstNote, "typst"));
+        assert!(template_matches(TemplateKind::Article, "LaTeX"));
+        assert!(template_matches(TemplateKind::Letter, "signature"));
+        assert!(template_matches(TemplateKind::Book, "  "));
+        assert!(!template_matches(TemplateKind::TypstLetter, "beamer"));
+        // A stray letter is not the engine word ("LaTeX article" itself contains an x).
+        assert!(!template_matches(TemplateKind::Article, "q"));
+        assert!(!template_matches(TemplateKind::TypstNote, "z"));
+    }
+
+    #[test]
     fn sections_tags_and_search_filter_records() {
         let paper = record("Paper", &["Thesis"], false, false, false);
         let old = record("Old", &[], true, false, false);
@@ -1018,8 +1048,9 @@ mod tests {
 
         assert!(record_matches(&paper, Section::All, None, ""));
         assert!(record_matches(&paper, Section::Workspace, None, ""));
-        assert!(!record_matches(&old, Section::All, None, ""));
+        assert!(record_matches(&old, Section::All, None, ""));
         assert!(record_matches(&old, Section::Archive, None, ""));
+        assert!(!record_matches(&old, Section::Workspace, None, ""));
         assert!(!record_matches(&gone, Section::Workspace, None, ""));
         assert!(record_matches(&gone, Section::All, None, ""));
         assert!(record_matches(&bin, Section::Trash, None, ""));

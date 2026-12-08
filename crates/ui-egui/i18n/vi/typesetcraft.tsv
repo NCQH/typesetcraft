@@ -1,6 +1,14 @@
 @id	language.name	Tiếng Việt
 	Could not save workspace: {error}	Không thể lưu không gian làm việc: {error}
 	Skipped {count} saved tab(s) that could not be opened	Đã bỏ qua {count} tab đã lưu không thể mở
+	No templates match your search.	Không có mẫu nào khớp tìm kiếm.
+	Archived	Đã lưu trữ
+	Search templates	Tìm mẫu
+	Search templates…	Tìm mẫu…
+	Search source files	Tìm tệp nguồn
+	Filter by path…	Lọc theo đường dẫn…
+	No source files match your search.	Không có tệp nguồn nào khớp tìm kiếm.
+	Template preview	Xem trước mẫu
 	The saved workspace could not be read; the old file was kept.	Không đọc được không gian làm việc đã lưu; tệp cũ vẫn được giữ.
 	could not identify the new project folder	không nhận dạng được thư mục dự án mới
 	The main candidates changed; open the project again.	Danh sách tài liệu chính đã thay đổi; hãy mở lại dự án.

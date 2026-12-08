@@ -610,17 +610,18 @@ impl PdfPane {
                 let zoom_text = format!("{:.0}%", self.zoom * 100.0);
                 let zoom = crate::components::menu_button(ui, &zoom_text, Some("400%"));
                 zoom.response.clone().on_hover_text(crate::i18n::t("Zoom"));
+                let loaded = self.page_count() > 0;
                 crate::components::menu_for(&zoom).align(egui::RectAlign::BOTTOM_END).show(|ui| {
                     ui.set_min_width(150.0);
-                    if crate::components::menu_item_key(ui, crate::i18n::t("Zoom in"), &crate::components::chord("="), true).clicked() {
+                    if crate::components::menu_item_key(ui, crate::i18n::t("Zoom in"), &crate::components::chord("="), loaded).clicked() {
                         self.zoom_in();
                         ui.close();
                     }
-                    if crate::components::menu_item_key(ui, crate::i18n::t("Zoom out"), &crate::components::chord("-"), true).clicked() {
+                    if crate::components::menu_item_key(ui, crate::i18n::t("Zoom out"), &crate::components::chord("-"), loaded).clicked() {
                         self.zoom_out();
                         ui.close();
                     }
-                    if crate::components::menu_item_key(ui, crate::i18n::t("Fit width"), &crate::components::chord("0"), true).clicked() {
+                    if crate::components::menu_item_key(ui, crate::i18n::t("Fit width"), &crate::components::chord("0"), loaded).clicked() {
                         self.fit_width();
                         ui.close();
                     }
@@ -651,11 +652,13 @@ impl PdfPane {
                         }
                     }
                     crate::components::menu_separator(ui);
-                    for percent in [50, 75, 100, 150, 200, 400] {
-                        let selected = (self.zoom * 100.0 - percent as f32).abs() < 0.5;
-                        if crate::components::menu_radio(ui, &format!("{percent}%"), selected).clicked() {
-                            self.set_zoom(percent as f32 / 100.0);
-                            ui.close();
+                    if loaded {
+                        for percent in [50, 75, 100, 150, 200, 400] {
+                            let selected = (self.zoom * 100.0 - percent as f32).abs() < 0.5;
+                            if crate::components::menu_radio(ui, &format!("{percent}%"), selected).clicked() {
+                                self.set_zoom(percent as f32 / 100.0);
+                                ui.close();
+                            }
                         }
                     }
                 });
@@ -669,7 +672,7 @@ impl PdfPane {
                 let pair = ICON * 2.0 + crate::theme::spacing::XS * 2.0 + crate::theme::spacing::SM;
                 let page_box = if count > 0 { PAGE_GROUP } else { 0.0 };
                 let fits = |ui: &Ui, width: f32, reserve: f32| ui.available_width() >= width + reserve;
-                let zoom_buttons = fits(ui, pair, page_box);
+                let zoom_buttons = count > 0 && fits(ui, pair, page_box);
                 if zoom_buttons {
                     ui.add_space(crate::theme::spacing::XS);
                     if crate::icons::icon_button(ui, crate::icons::PLUS, crate::i18n::t("Zoom in")).clicked() {

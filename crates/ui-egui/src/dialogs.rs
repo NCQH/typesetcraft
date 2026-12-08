@@ -52,6 +52,8 @@ pub(crate) enum AppDialog {
         candidates: Vec<std::path::PathBuf>,
         current: String,
         source: String,
+        query: String,
+        focus: bool,
     },
     Template {
         focus: bool,
@@ -359,6 +361,12 @@ impl AppDialog {
                 let entries: Vec<_> = TEMPLATES.iter().enumerate().map(|(index, template)| Entry::new(index as u32, template.label())).collect();
                 crate::components::select(ui, t("Template"), &mut selected, &entries);
                 state.template = TEMPLATES[selected as usize];
+                ui.label(egui::RichText::new(t("Template preview")).small().weak());
+                let preview: String = state.template.content().lines().take(24).collect::<Vec<_>>().join("\n");
+                egui::ScrollArea::vertical().max_height(crate::theme::size::TEMPLATE_PREVIEW).id_salt("template-preview").show(ui, |ui| {
+                    // Read-only: picking the template is the only way it reaches a file.
+                    ui.add(egui::Label::new(egui::RichText::new(preview).monospace().small()).wrap());
+                });
                 ui.label(t("A new subfolder will be created. Compilers can be installed later; no build runs automatically."));
                 if let Ok(target) = state.target() {
                     ui.label(target.display().to_string());
@@ -378,14 +386,34 @@ impl AppDialog {
                     }
                 }
             }
-            AppDialog::MainSelector { root, candidates, current, source } => {
+            AppDialog::MainSelector { root, candidates, current, source, query, focus } => {
                 ui.label(tf("Current main: {main}", &[("main", current)]));
                 ui.label(tf("Selection source: {source}", &[("source", source)]));
-                for main in candidates.iter() {
-                    if crate::components::button(ui, &main.display().to_string(), crate::components::Kind::Secondary).clicked() {
-                        result = Some(AppDialogResult::MainSelected(root.clone(), main.clone()));
+                crate::components::field(
+                    ui,
+                    t("Search source files"),
+                    query,
+                    crate::components::FieldOptions {
+                        search: true,
+                        placeholder: Some(t("Filter by path…")),
+                        focus: std::mem::take(focus),
+                        ..Default::default()
+                    },
+                );
+                let needle = query.trim().to_lowercase();
+                // A book can list thousands of sources; the list scrolls and filters.
+                egui::ScrollArea::vertical().max_height(crate::theme::size::SOURCE_LIST).id_salt("main-selector").show(ui, |ui| {
+                    let mut shown = false;
+                    for main in candidates.iter().filter(|main| needle.is_empty() || main.to_string_lossy().to_lowercase().contains(&needle)) {
+                        shown = true;
+                        if crate::components::button(ui, &main.display().to_string(), crate::components::Kind::Secondary).clicked() {
+                            result = Some(AppDialogResult::MainSelected(root.clone(), main.clone()));
+                        }
                     }
-                }
+                    if !shown {
+                        ui.label(t("No source files match your search."));
+                    }
+                });
                 if crate::components::button(ui, t("Reset to project default"), crate::components::Kind::Secondary).clicked() {
                     result = Some(AppDialogResult::MainReset(root.clone()));
                 }
@@ -1385,7 +1413,7 @@ fn ai_fields(ui: &mut Ui, settings: &mut AiSettings) {
     }
 }
 
-const TEMPLATES: [TemplateKind; 8] = [
+pub(crate) const TEMPLATES: [TemplateKind; 8] = [
     TemplateKind::Article,
     TemplateKind::Report,
     TemplateKind::Letter,

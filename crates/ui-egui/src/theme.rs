@@ -187,6 +187,14 @@ pub(crate) mod size {
     pub const PDF_PANE: f32 = 480.0;
     /// Inner padding of panels and toolbars, horizontally.
     pub const PAD: f32 = 8.0;
+    /// Outer width of a template card (136 px content plus its margins).
+    pub const TEMPLATE_CARD: f32 = 160.0;
+    /// Gap between template cards.
+    pub const TEMPLATE_GAP: f32 = 12.0;
+    /// Read-only template preview inside the New Project wizard.
+    pub const TEMPLATE_PREVIEW: f32 = 120.0;
+    /// Scroll height of a long source list in a dialog.
+    pub const SOURCE_LIST: f32 = 320.0;
 }
 
 /// The type scale (points). Body text, small labels and hints, panel and dialog titles, code.

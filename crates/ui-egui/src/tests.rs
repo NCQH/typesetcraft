@@ -11,6 +11,19 @@ fn host_context() -> egui::Context {
 }
 
 #[test]
+fn the_sample_opens_from_a_writable_copy() {
+    let sample = sample_dir().expect("sample copy");
+    assert!(sample.join("main.tex").is_file());
+    assert!(sample.join("sections/method.tex").is_file());
+    assert!(sample.join("typesetcraft.toml").is_file());
+    // A corrected sample reaches installs that seeded an older copy.
+    let main = std::fs::read_to_string(sample.join("main.tex")).unwrap();
+    assert_eq!(main.matches("\\section{Result}").count(), 1);
+    // The embedded checkout sample is never edited; the copy is a separate path.
+    assert!(!sample.starts_with(Path::new(env!("CARGO_MANIFEST_DIR"))));
+}
+
+#[test]
 fn every_template_has_a_main_file_and_content() {
     for kind in [
         TemplateKind::Article,
@@ -429,7 +442,7 @@ fn editor_image(theme: egui::Theme, line_editor: bool, spelling: bool) -> Option
 /// The sample's PDF in the split layout, zoomed in `steps` times (×1.2 each), as a 1280×720
 /// harness; `None` without the sample's built PDF.
 fn zoomed_pdf_app(steps: usize) -> Option<(tempfile::TempDir, TypesetCraftApp)> {
-    let sample = sample_dir().filter(|sample| sample.join("main.pdf").is_file())?;
+    let sample = checkout_sample()?;
     let copy = sample_copy();
     std::fs::copy(sample.join("main.pdf"), copy.path().join("main.pdf")).unwrap();
     let mut app = TypesetCraftApp::empty();
@@ -900,6 +913,12 @@ fn an_idle_editor_schedules_no_repaint() {
         delay = output.viewport_output.get(&egui::ViewportId::ROOT).map_or(Duration::MAX, |viewport| viewport.repaint_delay);
     }
     assert!(delay > Duration::from_secs(60), "an idle editor asked to repaint after {delay:?}: {:?}", ctx.repaint_causes());
+}
+
+/// The checkout's built sample, for tests that need a real PDF; absent in CI, which skips them.
+fn checkout_sample() -> Option<PathBuf> {
+    let sample = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sample/hello");
+    sample.join("main.pdf").is_file().then_some(sample)
 }
 
 /// A throwaway copy of the hello sample, for tests that edit and run frames.
@@ -2407,7 +2426,7 @@ fn overleaf_shortcuts_format_and_compile() {
 /// inside that page's document node. Needs the sample's built PDF; skipped without one.
 #[test]
 fn pdf_pages_expose_their_text_lines_to_screen_readers() {
-    let Some(sample) = sample_dir().filter(|sample| sample.join("main.pdf").is_file()) else { return };
+    let Some(sample) = checkout_sample() else { return };
     let ctx = crate::fonts::test_context();
     ctx.enable_accesskit();
     let copy = sample_copy();
@@ -2422,7 +2441,10 @@ fn pdf_pages_expose_their_text_lines_to_screen_readers() {
     let mut found = None;
     for _ in 0..100 {
         let tree = frames.step(&mut app, vec![]);
-        let page = tree.nodes.iter().find(|(_, node)| node.role() == egui::Role::Document && node.label() == Some("Page 1 of 3"));
+        let page = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| node.role() == egui::Role::Document && node.label().is_some_and(|label| label.starts_with("Page 1 of ")));
         if let Some((page, node)) = page
             && let Some(line) = node.children().iter().find_map(|child| {
                 tree.nodes
@@ -2444,7 +2466,7 @@ fn pdf_pages_expose_their_text_lines_to_screen_readers() {
 /// selection too. Needs the sample's built PDF; skipped without one.
 #[test]
 fn pdf_text_is_read_and_selected_by_keyboard() {
-    let Some(sample) = sample_dir().filter(|sample| sample.join("main.pdf").is_file()) else { return };
+    let Some(sample) = checkout_sample() else { return };
     let ctx = crate::fonts::test_context();
     ctx.enable_accesskit();
     let copy = sample_copy();
@@ -2459,7 +2481,7 @@ fn pdf_text_is_read_and_selected_by_keyboard() {
     let page = |tree: &egui::accesskit::TreeUpdate| {
         tree.nodes
             .iter()
-            .find(|(_, node)| node.role() == egui::Role::Document && node.label() == Some("Page 1 of 3"))
+            .find(|(_, node)| node.role() == egui::Role::Document && node.label().is_some_and(|label| label.starts_with("Page 1 of ")))
             .map(|(id, node)| (*id, node.clone()))
     };
     let mut target = None;

@@ -112,9 +112,16 @@ merge, commit, push hay phát hành.
    liệu original, mở bản sao writable không sửa sample gốc. Shortcut/menu/palette dùng chung
    handler và enable predicate trước khi cân nhắc command-registry refactor. Đặt lại ý nghĩa
    Workspace/All và Archive/Trash theo mô hình navigation đã chốt.
-6. **P2 có thiết kế riêng — Cached PDF.** Hiện engine cố ý không adopt PDF trên đĩa khi open.
-   Chỉ triển khai khi có provenance + nhãn stale/last-built, gate SyncTeX và không gây nhầm
-   với output build thành công của session. Đây là tính năng mới, không sửa bằng cách bỏ guard.
+6. **P2 có thiết kế riêng — Cached PDF.** Hiện engine cố ý không adopt PDF trên đĩa khi open,
+   nhưng `load_pdf` của UI vẫn fallback sang `main.pdf` có sẵn; UI chưa phân biệt PDF của session
+   với PDF cũ. Thiết kế đề xuất (chưa triển khai):
+   - `PdfSource::SessionBuilt { build_revision }` chỉ sau build thành công trong phiên; mọi nguồn
+     khác là `PdfSource::OnDisk { modified, source_fingerprint }`.
+   - Snapshot workspace lưu nguồn và fingerprint (đường dẫn + size/mtime của main); khi restore,
+     PDF chỉ hiện kèm nhãn “last built”/“stale” và không tự bật Export/SyncTeX bằng nguồn cũ.
+   - SyncTeX inverse và Export PDF chỉ bật cho `SessionBuilt`, hoặc cho `OnDisk` khi fingerprint
+     khớp và người dùng xác nhận; nếu lệch, chỉ xem read-only với banner stale.
+   - Không đổi guard trong engine; đây là feature UI + metadata, không phải bỏ kiểm tra.
 
 ### Tiến độ triển khai local (2026-12-07)
 
@@ -172,8 +179,20 @@ merge, commit, push hay phát hành.
   không bị ghi đè; quarantine `.invalid` cũng được prune; diagnostic không xoá Go To line;
   wizard trả draft/không để lại thư mục mồ côi; selector dùng scan mới và nhãn source đúng.
   Vòng review cuối: **không còn lỗi must-fix**.
-  P2 chưa triển khai; P1c vẫn cần review lại trước commit, không coi GUI/native đã nghiệm thu.
-- UI check mới nhất: **405 test pass, 5 ignored**, fmt/clippy/ratchet/required snapshots pass.
+  P2 đã bắt đầu: Dashboard Templates lọc theo tìm kiếm (label/mô tả/engine), số cột responsive
+  theo bề rộng, empty state; wizard có preview template read-only. Sample giờ được seed thành bản
+  sao writable trong thư mục người dùng bằng atomic no-clobber, nên package không cần copy sample
+  và không sửa `sample/hello` trong checkout. Templates có query riêng (project search không lọc
+  mẫu), grid tính cột theo kích thước card/gap thật và lọc cả mô tả đã dịch; card archived có
+  badge trong All; “All projects” = thư viện trừ Trash, Archive là tập con. Main selector có ô
+  lọc source; mọi entry point zoom PDF dùng cùng predicate có-PDF; bản sao sample đặt theo hash
+  nội dung (`samples/<hash>/hello`) nên sửa sample tới được bản cài cũ, fallback temp khi thư mục
+  trạng thái không ghi được. `sample/hello/main.tex` bị lặp 14
+  lần từ commit gốc đã sửa còn một section; test PDF dùng sample checkout khi có bản build thay
+  vì âm thầm skip. Cached PDF đã có thiết kế ở mục 6 nhưng chưa triển khai; shortcut registry
+  đầy đủ vẫn để sau. Review riêng diff P2 đã sạch (không must-fix); P2 chưa commit/push.
+  P1c đã review sạch và commit `2eee85a`; GUI/native vẫn chưa nghiệm thu thủ công.
+- UI check mới nhất: **407 test pass, 5 ignored**, fmt/clippy/ratchet/required snapshots pass.
   Một lượt trước bị setup fixture `Text file busy`, retry pass; không bỏ test khỏi gate.
   Chưa thử GUI/IME thật hoặc native ba OS/máy sạch cho diff này; không coi headless là smoke install.
 

@@ -608,15 +608,17 @@ impl TypesetCraftApp {
         components::menu_separator(ui);
         self.layout_menu(ui);
         components::menu_separator(ui);
-        if components::menu_item(ui, i18n::t("Zoom in"), true).clicked() {
+        // Same predicate as the palette and shortcuts.
+        let pdf = self.loaded_pdf.is_some();
+        if components::menu_item(ui, i18n::t("Zoom in"), pdf).clicked() {
             self.pdf.zoom_in();
             ui.close();
         }
-        if components::menu_item(ui, i18n::t("Zoom out"), true).clicked() {
+        if components::menu_item(ui, i18n::t("Zoom out"), pdf).clicked() {
             self.pdf.zoom_out();
             ui.close();
         }
-        if components::menu_item(ui, i18n::t("Fit width"), true).clicked() {
+        if components::menu_item(ui, i18n::t("Fit width"), pdf).clicked() {
             self.pdf.fit_width();
             ui.close();
         }
@@ -738,6 +740,8 @@ impl TypesetCraftApp {
         let dirty = self.session.active_document().is_some_and(|document| document.dirty);
         let any_dirty = self.session.documents().iter().any(|document| document.dirty);
         let running = self.session.status().is_running();
+        // `load_pdf` clears this on a read error, so it means a parsed PDF. Pages are not required:
+        // Export copies the file, and the pane may be hidden while it loads.
         let pdf = self.loaded_pdf.is_some();
         let key = |keys: &str| Some(components::chord(keys));
         [
@@ -833,11 +837,15 @@ impl TypesetCraftApp {
             } else if command && ui.ctx().input(|input| input.key_pressed(egui::Key::Tab)) {
                 let backwards = ui.ctx().input(|input| input.modifiers.shift);
                 self.select_relative_tab(if backwards { -1 } else { 1 });
-            } else if command && ui.ctx().input(|input| input.key_pressed(egui::Key::Equals) || input.key_pressed(egui::Key::Plus)) {
+            // Zoom shortcuts follow the menu/palette predicate: no PDF, no zoom change.
+            } else if command
+                && self.loaded_pdf.is_some()
+                && ui.ctx().input(|input| input.key_pressed(egui::Key::Equals) || input.key_pressed(egui::Key::Plus))
+            {
                 self.pdf.zoom_in();
-            } else if command && ui.ctx().input(|input| input.key_pressed(egui::Key::Minus)) {
+            } else if command && self.loaded_pdf.is_some() && ui.ctx().input(|input| input.key_pressed(egui::Key::Minus)) {
                 self.pdf.zoom_out();
-            } else if command && ui.ctx().input(|input| input.key_pressed(egui::Key::Num0)) {
+            } else if command && self.loaded_pdf.is_some() && ui.ctx().input(|input| input.key_pressed(egui::Key::Num0)) {
                 self.pdf.fit_width();
             } else if command && self.select_numbered_tab(ui.ctx()) {
             } else if command && ui.ctx().input(|input| input.modifiers.shift && input.key_pressed(egui::Key::L)) {

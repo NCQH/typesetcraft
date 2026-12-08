@@ -1136,7 +1136,14 @@ impl TypesetCraftApp {
                 return;
             }
         };
-        self.dialogs.open(dialogs::AppDialog::MainSelector { root, candidates, current, source: source.to_owned() });
+        self.dialogs.open(dialogs::AppDialog::MainSelector {
+            root,
+            candidates,
+            current,
+            source: source.to_owned(),
+            query: String::new(),
+            focus: true,
+        });
     }
 
     fn refresh_project_scan(&mut self) {
@@ -1977,7 +1984,61 @@ fn library_directory() -> Option<PathBuf> {
     recovery_directory().and_then(|directory| directory.parent().map(Path::to_path_buf))
 }
 
+/// The sample is written as a writable per-user copy, so packages need no sample resource and the
+/// checkout's own `sample/hello` is never edited.
 fn sample_dir() -> Option<PathBuf> {
-    let candidates = [PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../sample/hello"), PathBuf::from("sample/hello")];
-    candidates.into_iter().find(|path| path.is_dir())
+    const FILES: [(&str, &str); 3] = [
+        ("main.tex", include_str!("../../../sample/hello/main.tex")),
+        ("sections/method.tex", include_str!("../../../sample/hello/sections/method.tex")),
+        ("typesetcraft.toml", include_str!("../../../sample/hello/typesetcraft.toml")),
+    ];
+    // The content hash names the folder, so a corrected sample reaches installs that seeded an
+    // older one, while a copy the user edited is left alone.
+    let mut hash = 0xcbf29ce484222325_u64;
+    for (name, content) in FILES {
+        for byte in name.bytes().chain(content.bytes()) {
+            hash = (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3);
+        }
+    }
+    let seed = |root: PathBuf| -> Option<PathBuf> {
+        // The project's folder stays "hello"; only its parent names the content version.
+        let base = root.join("samples").join(format!("{hash:016x}")).join("hello");
+        let marker = base.join(".seeded");
+        // Once seeded, the folder belongs to the user: deleting a file must stay deleted.
+        if marker.is_file() {
+            return Some(base);
+        }
+        for (name, content) in FILES {
+            let path = base.join(name);
+            if !path.is_file() {
+                std::fs::create_dir_all(path.parent()?).ok()?;
+                // Atomic no-clobber: two windows (or parallel tests) can seed the same copy.
+                let mut staged = tempfile::NamedTempFile::new_in(path.parent()?).ok()?;
+                std::io::Write::write_all(&mut staged, content.as_bytes()).ok()?;
+                staged.as_file().sync_all().ok()?;
+                match staged.persist_noclobber(&path) {
+                    Ok(_) => {}
+                    Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                    Err(_) => return None,
+                }
+            }
+        }
+        std::fs::write(&marker, b"1").ok()?;
+        Some(base)
+    };
+    // A read-only state directory still gets a sample, in a private random temp folder no other
+    // user can pre-create; it is recreated if temp cleanup removes it.
+    static FALLBACK: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+    library_directory().and_then(seed).or_else(|| {
+        let mut slot = FALLBACK.lock().ok()?;
+        if let Some(base) = slot.as_ref()
+            && base.join(".seeded").is_file()
+        {
+            return Some(base.clone());
+        }
+        let root = tempfile::Builder::new().prefix("typesetcraft-sample-").tempdir().ok()?.keep();
+        let base = seed(root)?;
+        *slot = Some(base.clone());
+        Some(base)
+    })
 }
