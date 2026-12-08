@@ -190,7 +190,8 @@ merge, commit, push hay phát hành.
   trạng thái không ghi được. `sample/hello/main.tex` bị lặp 14
   lần từ commit gốc đã sửa còn một section; test PDF dùng sample checkout khi có bản build thay
   vì âm thầm skip. Cached PDF đã có thiết kế ở mục 6 nhưng chưa triển khai; shortcut registry
-  đầy đủ vẫn để sau. Review riêng diff P2 đã sạch (không must-fix); P2 chưa commit/push.
+  đầy đủ vẫn để sau. Review riêng diff P2 đã sạch (không must-fix); P2 đã commit `67971b5`
+  và đẩy vào PR #7.
   P1c đã review sạch và commit `2eee85a`; GUI/native vẫn chưa nghiệm thu thủ công.
 - UI check mới nhất: **407 test pass, 5 ignored**, fmt/clippy/ratchet/required snapshots pass.
   Một lượt trước bị setup fixture `Text file busy`, retry pass; không bỏ test khỏi gate.
