@@ -621,10 +621,10 @@ impl TypesetCraftApp {
                         self.recovery_tabs.insert(new.clone(), tab);
                     }
                     if let Some(tab) = self.workspace_tabs.remove(&old) {
-                        self.workspace_tabs.insert(new, tab);
+                        self.workspace_tabs.insert(new.clone(), tab);
                     }
-                    // The editor state is keyed by path; reapply the moved position.
-                    if state.action == FileAction::Rename {
+                    // Only the active editor is keyed by path; a tree rename must not steal focus.
+                    if self.session.active_document().is_some_and(|document| document.path == new) {
                         self.activate_document();
                     }
                 }
