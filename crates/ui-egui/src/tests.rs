@@ -1226,6 +1226,12 @@ fn new_project_dialog_has_accessible_controls_and_escape_does_not_write() {
     for label in ["Project name", "Parent folder", "Create", "Cancel"] {
         assert!(tree.nodes.iter().any(|(_, node)| node.label() == Some(label)), "{label}");
     }
+    for label in ["Project name", "Parent folder"] {
+        assert!(
+            tree.nodes.iter().any(|(_, node)| node.role() == egui::Role::Label && (node.label() == Some(label) || node.value() == Some(label))),
+            "visible {label}"
+        );
+    }
     frames.step(
         &mut app,
         vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }],
@@ -1591,6 +1597,72 @@ fn later_on_recovery_resumes_workspace_checkpoints() {
     app.cursor_char = 2;
     app.checkpoint_workspace(true);
     assert_eq!(app.workspace_saved.as_ref().unwrap().tabs[0].caret, 2);
+}
+
+#[test]
+fn crash_later_then_manual_restore_keeps_draft_navigation_and_sources() {
+    let root = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    let recovery = tempfile::tempdir().unwrap();
+    for name in ["main.tex", "chapter.tex"] {
+        std::fs::write(root.path().join(name), "disk").unwrap();
+    }
+    let mut app = TypesetCraftApp::empty();
+    app.workspace_dir = Some(state.path().into());
+    app.session = Session::with_recovery(recovery.path().into());
+    app.open_project(root.path().into(), None, false);
+    app.session.execute("file.insert", &serde_json::json!({"text":"x\n".repeat(600)})).unwrap();
+    app.open_file(root.path().join("chapter.tex"));
+    app.session.execute("file.insert", &serde_json::json!({"text":"chapter draft"})).unwrap();
+    app.set_active_document(0);
+    let main = app.session.active_document().unwrap().path.clone();
+    app.workspace_tabs.insert(main.clone(), workspace::Tab { path: "main.tex".into(), caret: 500, scroll: [0.0, 800.0] });
+    app.cursor_char = 500;
+    app.session.checkpoint_recovery().unwrap();
+    app.checkpoint_workspace(true);
+    drop(app); // crash-equivalent: no recovery.finish or source save
+    let mut app = TypesetCraftApp::empty();
+    app.workspace_dir = Some(state.path().into());
+    app.session = Session::with_recovery(recovery.path().into());
+    app.open_project(root.path().into(), None, false);
+    let ctx = host_context();
+    app.confirm(&ctx, Confirmation::RecoverDrafts);
+    app.apply_confirmation(&ctx, dialogs::ConfirmChoice::Cancel);
+    let mut frames = Frames::new(&ctx);
+    frames.step(&mut app, vec![]);
+    frames.step(&mut app, vec![]);
+    app.checkpoint_workspace(true);
+    assert!(app.workspace_saved.as_ref().unwrap().tabs[0].caret <= 4);
+    app.confirm(&ctx, Confirmation::RecoverDrafts);
+    let revision = app.session.revision();
+    app.apply_confirmation(&ctx, dialogs::ConfirmChoice::Continue);
+    assert_eq!(app.session.active_document().unwrap().path, main);
+    assert_eq!(app.cursor_char, 500);
+    assert_eq!(app.workspace_scroll_pending.as_ref().unwrap().1, [0.0, 800.0]);
+    assert!(app.session.revision() > revision);
+    assert_eq!(app.autosave_revision, app.session.revision());
+    assert!(app.autosave_deadline.is_none());
+    assert!(app.session.documents().iter().all(|doc| doc.dirty));
+    for name in ["main.tex", "chapter.tex"] {
+        assert_eq!(std::fs::read_to_string(root.path().join(name)).unwrap(), "disk");
+    }
+}
+
+#[test]
+fn discarding_recovery_does_not_cancel_an_unrelated_autosave() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("main.tex"), "disk").unwrap();
+    let mut app = TypesetCraftApp::empty();
+    app.open_project(root.path().into(), None, false);
+    app.session.execute("file.insert", &serde_json::json!({"text":"unrelated"})).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(1);
+    app.autosave_deadline = Some(deadline);
+    let seen = app.autosave_revision;
+    let ctx = host_context();
+    app.confirm(&ctx, Confirmation::RecoverDrafts);
+    app.apply_confirmation(&ctx, dialogs::ConfirmChoice::Save);
+    assert_eq!(app.autosave_deadline, Some(deadline));
+    assert_eq!(app.autosave_revision, seen);
 }
 
 #[test]

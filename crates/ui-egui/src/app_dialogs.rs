@@ -7,6 +7,19 @@ impl TypesetCraftApp {
     pub(crate) fn confirm(&mut self, ctx: &egui::Context, confirmation: Confirmation) {
         // A confirmation replaces whatever dialog is open, so keep the wizard's live edits.
         self.preserve_new_project_state();
+        if matches!(confirmation, Confirmation::RecoverDrafts) {
+            if self.recovery_tabs.is_empty() {
+                self.recovery_tabs = self
+                    .workspace_tabs
+                    .iter()
+                    .filter(|(path, _)| self.session.has_pending_draft(path))
+                    .map(|(path, tab)| (path.clone(), tab.clone()))
+                    .collect();
+            }
+            if !self.workspace_restore_pending {
+                self.workspace_recovery_active = self.session.active_document().map(|doc| doc.path.clone());
+            }
+        }
         let previous_focus = self.restore_focus.take().or_else(|| ctx.memory(|memory| memory.focused()));
         ctx.memory_mut(|memory| memory.stop_text_input());
         self.pending = Some(Pending { confirmation, previous_focus, focus_cancel: true });
@@ -299,8 +312,12 @@ impl TypesetCraftApp {
             }
             Confirmation::RecoverDrafts => {
                 let command = if choice == dialogs::ConfirmChoice::Save { "recovery.discard" } else { "recovery.restore" };
+                let revision = self.session.revision();
                 match self.session.execute(command, &serde_json::json!({})) {
-                    Ok(_) if choice == dialogs::ConfirmChoice::Save => self.notify(i18n::t("Recovery drafts discarded")),
+                    Ok(_) if choice == dialogs::ConfirmChoice::Save => {
+                        self.recovery_tabs.clear();
+                        self.notify(i18n::t("Recovery drafts discarded"));
+                    }
                     Ok(result) if result["conflicts"].as_u64().unwrap_or(0) > 0 => {
                         self.notify_error(i18n::t(
                             "Drafts restored. Some source files changed on disk; copy those drafts elsewhere before discarding them.",
@@ -308,6 +325,11 @@ impl TypesetCraftApp {
                     }
                     Ok(_) => self.notify(i18n::t("Drafts restored as unsaved changes")),
                     Err(error) => self.notify_error(error.to_string()),
+                }
+                // Restoring buffers invalidates outline/count caches, but must not arm autosave.
+                if self.session.revision() != revision {
+                    self.autosave_revision = self.session.revision();
+                    self.autosave_deadline = None;
                 }
                 // The prompt is answered even if the command failed; persistence must resume.
                 self.finish_workspace_recovery();

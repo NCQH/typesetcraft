@@ -637,6 +637,8 @@ pub struct TypesetCraftApp {
     workspace_recovery_active: Option<PathBuf>,
     /// A workspace snapshot was applied and its caret waits for the recovery prompt's answer.
     workspace_restore_pending: bool,
+    /// Draft navigation survives Later while the disk workspace continues to checkpoint.
+    recovery_tabs: std::collections::HashMap<PathBuf, workspace::Tab>,
     /// The last failed save and when it was reported, so a hidden toast is reported later.
     workspace_error: Option<(String, Instant)>,
     /// Recent input, so the one settle checkpoint is scheduled without an idle wake loop.
@@ -823,6 +825,7 @@ impl TypesetCraftApp {
             workspace_defaults: None,
             workspace_recovery_active: None,
             workspace_restore_pending: false,
+            recovery_tabs: Default::default(),
             workspace_error: None,
             workspace_active: None,
             workspace_write_blocked: false,
@@ -1026,6 +1029,7 @@ impl TypesetCraftApp {
 
     fn restore_workspace(&mut self) {
         self.workspace_tabs.clear();
+        self.recovery_tabs.clear();
         self.workspace_saved = None;
         self.workspace_scroll_pending = None;
         self.workspace_pdf_pending = None;
@@ -1363,6 +1367,9 @@ impl TypesetCraftApp {
 
     fn finish_workspace_recovery(&mut self) {
         self.workspace_restore_pending = false;
+        if self.session.pending_recovery_count() == 0 {
+            self.workspace_tabs.extend(self.recovery_tabs.drain());
+        }
         if let Some(path) = self.workspace_recovery_active.take()
             && let Some(index) = self.session.documents().iter().position(|doc| doc.path == path)
         {

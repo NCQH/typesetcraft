@@ -340,12 +340,15 @@ impl AppDialog {
                 result = action.map(AppDialogResult::Setup);
             }
             AppDialog::NewProject { state } => {
+                ui.set_max_width(crate::theme::size::PDF_PANE.min(ui.available_width()));
+                ui.label(t("Project name"));
                 crate::components::field(
                     ui,
                     t("Project name"),
                     &mut state.name,
                     crate::components::FieldOptions { focus: std::mem::take(&mut state.focus), ..Default::default() },
                 );
+                ui.label(t("Parent folder"));
                 crate::components::field(
                     ui,
                     t("Parent folder"),

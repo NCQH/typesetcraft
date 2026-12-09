@@ -284,6 +284,7 @@ impl Session {
             }
         }
         let conflicts = docs.iter().filter(|(conflict, _)| *conflict).count();
+        let changed = !docs.is_empty();
         store.pending.clear();
         for (_, doc) in docs {
             if let Some(index) = self.documents.iter().position(|open| open.path == doc.path) {
@@ -293,6 +294,9 @@ impl Session {
                 self.documents.push(doc);
                 self.active = Some(self.documents.len() - 1);
             }
+        }
+        if changed {
+            self.revision += 1;
         }
         self.recovery_dirty = true;
         Ok(conflicts)
