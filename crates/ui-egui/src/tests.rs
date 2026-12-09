@@ -1632,7 +1632,18 @@ fn crash_later_then_manual_restore_keeps_draft_navigation_and_sources() {
     frames.step(&mut app, vec![]);
     frames.step(&mut app, vec![]);
     app.checkpoint_workspace(true);
-    assert!(app.workspace_saved.as_ref().unwrap().tabs[0].caret <= 4);
+    let saved = app.workspace_saved.as_ref().unwrap();
+    assert!(saved.tabs[0].caret <= 4);
+    assert_eq!(saved.drafts[0].caret, 500);
+    assert_eq!(saved.drafts[0].scroll, [0.0, 800.0]);
+    // The draft position also survives closing and reopening before the manual restore.
+    drop(app);
+    let mut app = TypesetCraftApp::empty();
+    app.workspace_dir = Some(state.path().into());
+    app.session = Session::with_recovery(recovery.path().into());
+    app.open_project(root.path().into(), None, false);
+    app.confirm(&ctx, Confirmation::RecoverDrafts);
+    app.apply_confirmation(&ctx, dialogs::ConfirmChoice::Cancel);
     app.confirm(&ctx, Confirmation::RecoverDrafts);
     let revision = app.session.revision();
     app.apply_confirmation(&ctx, dialogs::ConfirmChoice::Continue);
@@ -1663,6 +1674,43 @@ fn discarding_recovery_does_not_cancel_an_unrelated_autosave() {
     app.apply_confirmation(&ctx, dialogs::ConfirmChoice::Save);
     assert_eq!(app.autosave_deadline, Some(deadline));
     assert_eq!(app.autosave_revision, seen);
+}
+
+#[test]
+fn autosave_publishes_unrelated_edits_but_not_a_restored_draft() {
+    let root = tempfile::tempdir().unwrap();
+    let recovery = tempfile::tempdir().unwrap();
+    for name in ["main.tex", "other.tex"] {
+        std::fs::write(root.path().join(name), "disk").unwrap();
+    }
+    let mut app = TypesetCraftApp::empty();
+    app.session = Session::with_recovery(recovery.path().into());
+    app.open_project(root.path().into(), None, false);
+    app.session.execute("file.insert", &serde_json::json!({"text":"draft text"})).unwrap();
+    app.session.checkpoint_recovery().unwrap();
+    drop(app);
+    let mut app = TypesetCraftApp::empty();
+    app.session = Session::with_recovery(recovery.path().into());
+    app.open_project(root.path().into(), None, false);
+    let ctx = host_context();
+    app.confirm(&ctx, Confirmation::RecoverDrafts);
+    app.apply_confirmation(&ctx, dialogs::ConfirmChoice::Continue);
+    app.open_file(root.path().join("other.tex"));
+    app.session.execute("file.insert", &serde_json::json!({"text":"ordinary edit"})).unwrap();
+    app.autosave_revision = app.session.revision();
+    app.autosave_deadline = Instant::now().checked_sub(Duration::from_secs(1));
+    app.autosave_tick(&ctx);
+    assert!(std::fs::read_to_string(root.path().join("other.tex")).unwrap().contains("ordinary edit"));
+    assert_eq!(std::fs::read_to_string(root.path().join("main.tex")).unwrap(), "disk");
+    assert!(app.session.documents().iter().any(|document| document.relative == "main.tex" && document.dirty));
+    // After the explicit Save publishes the draft, later edits autosave again.
+    assert!(app.write_files(true));
+    app.set_active_document(0);
+    app.session.execute("file.insert", &serde_json::json!({"text":"after save"})).unwrap();
+    app.autosave_revision = app.session.revision();
+    app.autosave_deadline = Instant::now().checked_sub(Duration::from_secs(1));
+    app.autosave_tick(&ctx);
+    assert!(std::fs::read_to_string(root.path().join("main.tex")).unwrap().contains("after save"));
 }
 
 #[test]

@@ -313,9 +313,17 @@ impl TypesetCraftApp {
             Confirmation::RecoverDrafts => {
                 let command = if choice == dialogs::ConfirmChoice::Save { "recovery.discard" } else { "recovery.restore" };
                 let revision = self.session.revision();
-                match self.session.execute(command, &serde_json::json!({})) {
+                let outcome = self.session.execute(command, &serde_json::json!({}));
+                let restored: Vec<PathBuf> = outcome
+                    .as_ref()
+                    .ok()
+                    .and_then(|value| value["restored"].as_array())
+                    .map(|paths| paths.iter().filter_map(|path| path.as_str()).map(PathBuf::from).collect())
+                    .unwrap_or_default();
+                match outcome {
                     Ok(_) if choice == dialogs::ConfirmChoice::Save => {
                         self.recovery_tabs.clear();
+                        self.recovery_autosave.clear();
                         self.notify(i18n::t("Recovery drafts discarded"));
                     }
                     Ok(result) if result["conflicts"].as_u64().unwrap_or(0) > 0 => {
@@ -328,6 +336,8 @@ impl TypesetCraftApp {
                 }
                 // Restoring buffers invalidates outline/count caches, but must not arm autosave.
                 if self.session.revision() != revision {
+                    // Recovered buffers are dirty but must wait for an explicit Save.
+                    self.recovery_autosave.extend(restored);
                     self.autosave_revision = self.session.revision();
                     self.autosave_deadline = None;
                 }

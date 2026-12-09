@@ -19,6 +19,9 @@ pub(crate) struct Snapshot {
     pub root: PathBuf,
     pub main: PathBuf,
     pub tabs: Vec<Tab>,
+    /// Positions of drafts still waiting for a restore decision; `tabs` tracks disk buffers.
+    #[serde(default)]
+    pub drafts: Vec<Tab>,
     pub active: PathBuf,
     pub layout: crate::PaneLayout,
     pub view: crate::EditorMode,
@@ -56,6 +59,9 @@ impl Snapshot {
             && self.tabs.iter().map(|tab| &tab.path).collect::<std::collections::HashSet<_>>().len() == self.tabs.len()
             && self.panels.iter().all(|size| size.is_finite() && (80.0..=4096.0).contains(size))
             && self.tabs.iter().all(|tab| relative(&tab.path) && tab.scroll.iter().all(|value| value.is_finite() && *value >= 0.0 && *value <= 1e7))
+            && self.drafts.len() <= 64
+            && self.drafts.iter().map(|tab| &tab.path).collect::<std::collections::HashSet<_>>().len() == self.drafts.len()
+            && self.drafts.iter().all(|tab| relative(&tab.path) && tab.scroll.iter().all(|value| value.is_finite() && *value >= 0.0 && *value <= 1e7))
             && self.pdf.1.is_finite()
             && (0.25..=4.0).contains(&self.pdf.1)
     }
@@ -162,6 +168,7 @@ mod tests {
             root: root.into(),
             main: "main.tex".into(),
             tabs: vec![Tab { path: "main.tex".into(), caret: 42, scroll: [0.0, 100.0] }],
+            drafts: Vec::new(),
             active: "main.tex".into(),
             layout: Default::default(),
             view: Default::default(),
@@ -188,9 +195,16 @@ mod tests {
     fn bounded_versioned_snapshot_roundtrips_without_source_or_trust() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("project");
+        let mut state = snapshot(&root);
+        state.drafts = vec![Tab { path: "main.tex".into(), caret: 500, scroll: [0.0, 800.0] }];
+        save(dir.path(), &state).unwrap();
+        let loaded = load(dir.path(), &root, Path::new("main.tex")).unwrap();
+        assert_eq!(loaded.tabs, state.tabs);
+        assert_eq!(loaded.drafts, state.drafts);
+        state.drafts[0].path = "../outside.tex".into();
+        assert!(save(dir.path(), &state).is_err());
         let state = snapshot(&root);
         save(dir.path(), &state).unwrap();
-        assert_eq!(load(dir.path(), &root, Path::new("main.tex")).unwrap().tabs, state.tabs);
         let bytes = fs::read(filename(dir.path(), &root, Path::new("main.tex"))).unwrap();
         let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         for key in ["text", "trust", "api_key"] {

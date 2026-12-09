@@ -297,6 +297,9 @@ impl Session {
         }
         if changed {
             self.revision += 1;
+            // Restored text adds labels, commands and citations the indexes have not seen.
+            self.refresh_labels();
+            self.refresh_bibliography();
         }
         self.recovery_dirty = true;
         Ok(conflicts)
@@ -817,9 +820,17 @@ impl Session {
         let mut typst_definitions = Vec::new();
         if let Some(project) = &self.project {
             for file in project.files() {
-                if matches!(file.kind, FileKind::Tex | FileKind::Typst)
-                    && let Ok(text) = project.read_text(&file.path)
-                {
+                if !matches!(file.kind, FileKind::Tex | FileKind::Typst) {
+                    continue;
+                }
+                // An open buffer wins: a restored draft's labels are not on disk yet.
+                let text = self
+                    .documents
+                    .iter()
+                    .find(|document| document.path == file.path)
+                    .map(|document| document.text.clone())
+                    .or_else(|| project.read_text(&file.path).ok());
+                if let Some(text) = text {
                     labels.extend(completion::labels(&text, file.kind));
                     match file.kind {
                         FileKind::Tex => tex_definitions.extend(completion::definitions(&text, file.kind)),
@@ -1352,9 +1363,16 @@ impl Session {
     /// Returns how many were written even when one failed, so the caller still snapshots those
     /// before it reports the error.
     fn write_all_dirty(&mut self) -> (usize, Result<()>) {
+        self.write_dirty_except(&[])
+    }
+
+    fn write_dirty_except(&mut self, excluded: &[PathBuf]) -> (usize, Result<()>) {
         let mut saved = 0;
         let mut result = Ok(());
         for index in 0..self.documents.len() {
+            if excluded.contains(&self.documents[index].path) {
+                continue;
+            }
             match self.write_dirty_document(index) {
                 Ok(written) => saved += usize::from(written),
                 Err(error) => {
@@ -1389,7 +1407,12 @@ impl Session {
     /// pause in typing; a snapshot each time read the whole project and wrote it out on the UI
     /// thread, and pushed the older snapshots out of the history within minutes.
     pub fn autosave(&mut self) -> Result<usize> {
-        let (saved, result) = self.write_all_dirty();
+        self.autosave_except(&[])
+    }
+
+    /// Autosave ordinary edits without publishing recovered buffers before explicit Save.
+    pub fn autosave_except(&mut self, excluded: &[PathBuf]) -> Result<usize> {
+        let (saved, result) = self.write_dirty_except(excluded);
         let due = self.last_history_capture.is_none_or(|last| last.elapsed() >= AUTOSAVE_HISTORY_INTERVAL);
         if saved > 0 && due {
             self.capture_history();
@@ -1664,6 +1687,14 @@ impl Session {
                 Ok(json!({ "saved": saved }))
             }
             "file.autosave" => Ok(json!({ "saved": self.autosave()? })),
+            "file.autosave_except" => {
+                let excluded: Vec<PathBuf> = params
+                    .get("paths")
+                    .and_then(Value::as_array)
+                    .map(|paths| paths.iter().filter_map(Value::as_str).map(PathBuf::from).collect())
+                    .unwrap_or_default();
+                Ok(json!({ "saved": self.autosave_except(&excluded)? }))
+            }
             "project.file.import" => {
                 let source = string_param(params, "source")?;
                 let relative = params.get("path").and_then(Value::as_str);
@@ -1800,7 +1831,17 @@ impl Session {
                 Ok(json!({ "entries": entries }))
             }
             "recovery.status" => Ok(json!({ "pending": self.pending_recovery_count() })),
-            "recovery.restore" => Ok(json!({ "conflicts": self.restore_drafts()? })),
+            "recovery.restore" => {
+                let before: Vec<PathBuf> = self.documents.iter().filter(|document| document.dirty).map(|document| document.path.clone()).collect();
+                let conflicts = self.restore_drafts()?;
+                let restored: Vec<String> = self
+                    .documents
+                    .iter()
+                    .filter(|document| document.dirty && !before.contains(&document.path))
+                    .map(|document| document.path.to_string_lossy().into_owned())
+                    .collect();
+                Ok(json!({ "conflicts": conflicts, "restored": restored }))
+            }
             "recovery.discard" => {
                 let store = self.recovery.as_mut().ok_or(EngineError::NoProject)?;
                 let pending = std::mem::take(&mut store.pending);

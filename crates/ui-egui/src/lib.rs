@@ -639,6 +639,8 @@ pub struct TypesetCraftApp {
     workspace_restore_pending: bool,
     /// Draft navigation survives Later while the disk workspace continues to checkpoint.
     recovery_tabs: std::collections::HashMap<PathBuf, workspace::Tab>,
+    /// Restored drafts wait for an explicit Save; autosave must not publish them.
+    recovery_autosave: std::collections::HashSet<PathBuf>,
     /// The last failed save and when it was reported, so a hidden toast is reported later.
     workspace_error: Option<(String, Instant)>,
     /// Recent input, so the one settle checkpoint is scheduled without an idle wake loop.
@@ -826,6 +828,7 @@ impl TypesetCraftApp {
             workspace_recovery_active: None,
             workspace_restore_pending: false,
             recovery_tabs: Default::default(),
+            recovery_autosave: Default::default(),
             workspace_error: None,
             workspace_active: None,
             workspace_write_blocked: false,
@@ -995,6 +998,19 @@ impl TypesetCraftApp {
                     tab
                 })
                 .collect(),
+            // Document order, not HashMap order, keeps the snapshot stable between runs.
+            drafts: self
+                .session
+                .documents()
+                .iter()
+                .filter(|document| self.session.has_pending_draft(&document.path))
+                .filter_map(|document| {
+                    let mut tab = self.recovery_tabs.get(&document.path)?.clone();
+                    tab.path = PathBuf::from(&document.relative);
+                    Some(tab)
+                })
+                .take(64)
+                .collect(),
             active: active.map(|active| PathBuf::from(&active.relative)).unwrap_or_default(),
             layout: self.pane_layout,
             view: self.editor_mode,
@@ -1030,6 +1046,7 @@ impl TypesetCraftApp {
     fn restore_workspace(&mut self) {
         self.workspace_tabs.clear();
         self.recovery_tabs.clear();
+        self.recovery_autosave.clear();
         self.workspace_saved = None;
         self.workspace_scroll_pending = None;
         self.workspace_pdf_pending = None;
@@ -1094,6 +1111,16 @@ impl TypesetCraftApp {
         self.workspace_restore_pending = self.session.pending_recovery_count() > 0;
         for tab in &snapshot.tabs {
             self.workspace_tabs.entry(root.join(&tab.path)).or_insert_with(|| tab.clone());
+        }
+        // Older snapshots kept draft positions in `tabs`; newer ones keep them apart so Later
+        // can checkpoint the disk view without losing the draft's caret.
+        let drafts = if snapshot.drafts.is_empty() { &snapshot.tabs } else { &snapshot.drafts };
+        for tab in drafts {
+            if let Ok(path) = root.join(&tab.path).canonicalize()
+                && self.session.has_pending_draft(&path)
+            {
+                self.recovery_tabs.insert(path, tab.clone());
+            }
         }
         if let Some(index) = self.session.documents().iter().position(|doc| Some(&doc.path) == target.as_ref()) {
             self.set_active_document(index);
@@ -1536,7 +1563,13 @@ impl TypesetCraftApp {
         }
         self.autosave_deadline = None;
         if self.session.documents().iter().any(|document| document.dirty) {
-            match self.session.execute("file.autosave", &serde_json::json!({})) {
+            // A restored draft waits for explicit Save; ordinary dirty buffers still autosave.
+            let dirty: Vec<PathBuf> =
+                self.session.documents().iter().filter(|document| document.dirty).map(|document| document.path.clone()).collect();
+            self.recovery_autosave.retain(|path| dirty.contains(path));
+            let excluded: Vec<String> = self.recovery_autosave.iter().map(|path| path.to_string_lossy().into_owned()).collect();
+            let command = if excluded.is_empty() { "file.autosave" } else { "file.autosave_except" };
+            match self.session.execute(command, &serde_json::json!({ "paths": excluded })) {
                 // Auto compile builds after every save, autosave included, as Overleaf compiles
                 // after a pause in typing.
                 Ok(value) if value["saved"].as_u64().unwrap_or(0) > 0 => {
@@ -1589,6 +1622,10 @@ impl TypesetCraftApp {
         let (command, message) = if all { ("file.save_all", i18n::t("Saved all files")) } else { ("file.save", i18n::t("Saved")) };
         match self.session.execute(command, &serde_json::json!({})) {
             Ok(_) => {
+                // A restored draft is published by this explicit save; later edits autosave.
+                let dirty: std::collections::HashSet<PathBuf> =
+                    self.session.documents().iter().filter(|document| document.dirty).map(|document| document.path.clone()).collect();
+                self.recovery_autosave.retain(|path| dirty.contains(path));
                 self.notify(message);
                 true
             }

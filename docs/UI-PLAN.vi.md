@@ -192,8 +192,12 @@ merge, commit, push hay phát hành.
   vì âm thầm skip. Cached PDF đã có thiết kế ở mục 6 nhưng chưa triển khai; shortcut registry
   đầy đủ vẫn để sau. Review riêng diff P2 đã sạch (không must-fix); P2 đã commit `67971b5`
   và đẩy vào PR #7.
+  Crash smoke bằng package X11: Restore và Later→manual Restore giữ text, không ghi source.
+  Theo review sau đó, workspace lưu vị trí draft riêng (`drafts`) qua Later/đóng-mở, autosave
+  loại các draft vừa restore tới khi Save tường minh nhưng vẫn lưu tab khác, restore làm mới
+  label/bibliography từ buffer, wizard có nhãn nhìn thấy và giới hạn chiều rộng.
   P1c đã review sạch và commit `2eee85a`; GUI/native vẫn chưa nghiệm thu thủ công.
-- UI check mới nhất: **407 test pass, 5 ignored**, fmt/clippy/ratchet/required snapshots pass.
+- UI check mới nhất: **410 test pass, 5 ignored**, fmt/clippy/ratchet/required snapshots pass.
   Một lượt trước bị setup fixture `Text file busy`, retry pass; không bỏ test khỏi gate.
   Chưa thử GUI/IME thật hoặc native ba OS/máy sạch cho diff này; không coi headless là smoke install.
 
