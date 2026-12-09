@@ -336,10 +336,9 @@ impl TypesetCraftApp {
                 }
                 // Restoring buffers invalidates outline/count caches, but must not arm autosave.
                 if self.session.revision() != revision {
-                    // Recovered buffers are dirty but must wait for an explicit Save.
+                    // Recovered buffers are dirty but wait for an explicit Save; the exclusion
+                    // keeps an autosave already scheduled for other files alive.
                     self.recovery_autosave.extend(restored);
-                    self.autosave_revision = self.session.revision();
-                    self.autosave_deadline = None;
                 }
                 // The prompt is answered even if the command failed; persistence must resume.
                 self.finish_workspace_recovery();
@@ -539,6 +538,12 @@ impl TypesetCraftApp {
     }
 
     pub(crate) fn apply_file_action(&mut self, mut state: FileActionState) {
+        let rename_old = if state.action == FileAction::Rename {
+            let from = state.target.clone().or_else(|| self.session.active_document().map(|document| document.relative.clone())).unwrap_or_default();
+            self.session.project().map(|project| project.root().join(&from)).and_then(|path| path.canonicalize().ok())
+        } else {
+            None
+        };
         let result = match state.action {
             FileAction::New => {
                 let text = new_file_text(&state.path);
@@ -567,6 +572,7 @@ impl TypesetCraftApp {
                 {
                     self.open_file(PathBuf::from(path));
                 }
+                let mut library_error = None;
                 if state.action == FileAction::Rename
                     && let (Some(store), Some(project)) = (self.store.as_mut(), self.session.project())
                 {
@@ -575,9 +581,20 @@ impl TypesetCraftApp {
                     if let Some(id) = record {
                         let result = store.set_main(&id, PathBuf::from(project.main_relative())).and_then(|_| store.save());
                         if let Err(error) = result {
-                            self.notify_error(error.to_string());
-                            return;
+                            // The rename already committed; keep the dialog closed and report it.
+                            library_error = Some(error.to_string());
                         }
+                    }
+                }
+                if let Some(old) = rename_old
+                    && let Some(new) = value["path"].as_str().map(PathBuf::from)
+                {
+                    // The autosave exclusion and draft navigation follow the document's new path.
+                    if self.recovery_autosave.remove(&old) {
+                        self.recovery_autosave.insert(new.clone());
+                    }
+                    if let Some(tab) = self.recovery_tabs.remove(&old) {
+                        self.recovery_tabs.insert(new, tab);
                     }
                 }
                 self.file_action = None;
@@ -587,6 +604,9 @@ impl TypesetCraftApp {
                     FileAction::Delete => i18n::t("File deleted"),
                 });
                 self.show_file_mutation_warning(&value);
+                if let Some(error) = library_error {
+                    self.notify_error(error);
+                }
             }
             Err(error) => {
                 state.error = Some(error.to_string());

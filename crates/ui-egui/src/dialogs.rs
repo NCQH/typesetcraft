@@ -428,15 +428,18 @@ impl AppDialog {
                 ui.label(t(
                     "More than one source can be the main document. Choose one; existing unsaved work is kept until the switch is confirmed.",
                 ));
-                for main in candidates.iter() {
-                    if crate::components::button(ui, &main.display().to_string(), crate::components::Kind::Secondary).clicked() {
-                        result = Some(if *reset {
-                            AppDialogResult::MainResetSelected(root.clone(), main.clone())
-                        } else {
-                            AppDialogResult::MainSelected(root.clone(), main.clone())
-                        });
+                // A book can list many candidates; Cancel must stay reachable.
+                egui::ScrollArea::vertical().max_height(crate::theme::size::SOURCE_LIST).id_salt("main-resolver").show(ui, |ui| {
+                    for main in candidates.iter() {
+                        if crate::components::button(ui, &main.display().to_string(), crate::components::Kind::Secondary).clicked() {
+                            result = Some(if *reset {
+                                AppDialogResult::MainResetSelected(root.clone(), main.clone())
+                            } else {
+                                AppDialogResult::MainSelected(root.clone(), main.clone())
+                            });
+                        }
                     }
-                }
+                });
                 if crate::components::button(ui, t("Cancel"), crate::components::Kind::Secondary).clicked() {
                     cancelled = true;
                 }

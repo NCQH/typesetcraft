@@ -116,7 +116,10 @@ pub(crate) fn load_checked(dir: &Path, root: &Path, main: &Path) -> Loaded {
                     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
                     quarantine = path.with_file_name(format!("{}.{stamp}.invalid", name.to_string_lossy()));
                 }
-                let _ = fs::rename(&path, quarantine);
+                if fs::rename(&path, quarantine).is_err() {
+                    // The bytes were not moved aside, so a checkpoint must not overwrite them.
+                    return Loaded::Unreadable;
+                }
             }
             Loaded::Invalid
         }

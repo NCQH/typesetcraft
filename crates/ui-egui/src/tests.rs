@@ -1651,8 +1651,7 @@ fn crash_later_then_manual_restore_keeps_draft_navigation_and_sources() {
     assert_eq!(app.cursor_char, 500);
     assert_eq!(app.workspace_scroll_pending.as_ref().unwrap().1, [0.0, 800.0]);
     assert!(app.session.revision() > revision);
-    assert_eq!(app.autosave_revision, app.session.revision());
-    assert!(app.autosave_deadline.is_none());
+    assert_eq!(app.recovery_autosave.len(), 2);
     assert!(app.session.documents().iter().all(|doc| doc.dirty));
     for name in ["main.tex", "chapter.tex"] {
         assert_eq!(std::fs::read_to_string(root.path().join(name)).unwrap(), "disk");
@@ -1711,6 +1710,29 @@ fn autosave_publishes_unrelated_edits_but_not_a_restored_draft() {
     app.autosave_deadline = Instant::now().checked_sub(Duration::from_secs(1));
     app.autosave_tick(&ctx);
     assert!(std::fs::read_to_string(root.path().join("main.tex")).unwrap().contains("after save"));
+}
+
+#[test]
+fn renaming_a_restored_draft_keeps_it_out_of_autosave() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("main.tex"), "disk").unwrap();
+    let mut app = TypesetCraftApp::empty();
+    app.open_project(root.path().into(), None, false);
+    let old = app.session.active_document().unwrap().path.clone();
+    app.recovery_autosave.insert(old.clone());
+    app.recovery_tabs.insert(old.clone(), workspace::Tab { path: "main.tex".into(), caret: 3, scroll: [0.0, 9.0] });
+    app.apply_file_action(FileActionState {
+        action: FileAction::Rename,
+        target: Some("main.tex".into()),
+        path: "renamed.tex".into(),
+        error: None,
+        focus: false,
+    });
+    let new = root.path().join("renamed.tex").canonicalize().unwrap();
+    assert!(!app.recovery_autosave.contains(&old));
+    assert!(app.recovery_autosave.contains(&new));
+    assert!(!app.recovery_tabs.contains_key(&old));
+    assert_eq!(app.recovery_tabs[&new].caret, 3);
 }
 
 #[test]
