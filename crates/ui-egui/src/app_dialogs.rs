@@ -355,9 +355,11 @@ impl TypesetCraftApp {
                 if choice == dialogs::ConfirmChoice::Continue {
                     match self.session.execute("history.restore", &serde_json::json!({ "id": id })) {
                         Ok(value) => {
-                            // Buffers were replaced; no earlier recovery exclusion still applies.
-                            self.recovery_autosave.clear();
-                            self.recovery_tabs.clear();
+                            // Buffers the snapshot did not replace stay dirty and stay excluded.
+                            let dirty: std::collections::HashSet<PathBuf> =
+                                self.session.documents().iter().filter(|document| document.dirty).map(|document| document.path.clone()).collect();
+                            self.recovery_autosave.retain(|path| dirty.contains(path));
+                            self.recovery_tabs.retain(|path, _| self.session.has_pending_draft(path));
                             self.tree = self.session.project().map(FileTree::build);
                             self.cursor = (1, 1);
                             self.cursor_char = 0;
@@ -606,6 +608,7 @@ impl TypesetCraftApp {
                 if let Some(old) = delete_old {
                     self.recovery_autosave.remove(&old);
                     self.recovery_tabs.remove(&old);
+                    self.workspace_tabs.remove(&old);
                 }
                 if let Some(old) = rename_old
                     && let Some(new) = value["path"].as_str().map(PathBuf::from)
@@ -619,6 +622,10 @@ impl TypesetCraftApp {
                     }
                     if let Some(tab) = self.workspace_tabs.remove(&old) {
                         self.workspace_tabs.insert(new, tab);
+                    }
+                    // The editor state is keyed by path; reapply the moved position.
+                    if state.action == FileAction::Rename {
+                        self.activate_document();
                     }
                 }
                 self.file_action = None;

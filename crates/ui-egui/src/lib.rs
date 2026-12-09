@@ -985,9 +985,9 @@ impl TypesetCraftApp {
                 tab.path = PathBuf::from(self.session.project()?.relative(path));
                 Some(tab)
             })
-            .take(64)
             .collect();
         drafts.sort_by(|a, b| a.path.cmp(&b.path));
+        drafts.truncate(64);
         let snapshot = workspace::Snapshot {
             version: 1,
             root: project.root().to_path_buf(),
