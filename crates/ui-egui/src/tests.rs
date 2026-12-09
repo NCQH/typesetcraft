@@ -1631,11 +1631,17 @@ fn crash_later_then_manual_restore_keeps_draft_navigation_and_sources() {
     let mut frames = Frames::new(&ctx);
     frames.step(&mut app, vec![]);
     frames.step(&mut app, vec![]);
+    let chapter = root.path().join("chapter.tex").canonicalize().unwrap();
+    app.recovery_tabs.insert(chapter, workspace::Tab { path: "chapter.tex".into(), caret: 7, scroll: [0.0, 70.0] });
+    app.finish_release(&ctx, Release::CloseTab(1), false);
     app.checkpoint_workspace(true);
     let saved = app.workspace_saved.as_ref().unwrap();
+    let closed = saved.drafts.iter().find(|tab| tab.path == Path::new("chapter.tex")).unwrap();
+    assert_eq!((closed.caret, closed.scroll), (7, [0.0, 70.0]));
     assert!(saved.tabs[0].caret <= 4);
-    assert_eq!(saved.drafts[0].caret, 500);
-    assert_eq!(saved.drafts[0].scroll, [0.0, 800.0]);
+    let draft = saved.drafts.iter().find(|tab| tab.path == Path::new("main.tex")).unwrap();
+    assert_eq!(draft.caret, 500);
+    assert_eq!(draft.scroll, [0.0, 800.0]);
     // The draft position also survives closing and reopening before the manual restore.
     drop(app);
     let mut app = TypesetCraftApp::empty();
@@ -1721,6 +1727,7 @@ fn renaming_a_restored_draft_keeps_it_out_of_autosave() {
     let old = app.session.active_document().unwrap().path.clone();
     app.recovery_autosave.insert(old.clone());
     app.recovery_tabs.insert(old.clone(), workspace::Tab { path: "main.tex".into(), caret: 3, scroll: [0.0, 9.0] });
+    app.workspace_tabs.insert(old.clone(), workspace::Tab { path: "main.tex".into(), caret: 4, scroll: [0.0, 10.0] });
     app.apply_file_action(FileActionState {
         action: FileAction::Rename,
         target: Some("main.tex".into()),
@@ -1733,6 +1740,20 @@ fn renaming_a_restored_draft_keeps_it_out_of_autosave() {
     assert!(app.recovery_autosave.contains(&new));
     assert!(!app.recovery_tabs.contains_key(&old));
     assert_eq!(app.recovery_tabs[&new].caret, 3);
+    assert_eq!(app.workspace_tabs[&new].scroll, [0.0, 10.0]);
+}
+
+#[test]
+fn discarding_a_restored_tab_clears_its_autosave_exclusion() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("main.tex"), "disk").unwrap();
+    let mut app = TypesetCraftApp::empty();
+    app.open_project(root.path().into(), None, false);
+    let path = app.session.active_document().unwrap().path.clone();
+    app.session.execute("file.insert", &serde_json::json!({"text":"draft"})).unwrap();
+    app.recovery_autosave.insert(path.clone());
+    app.finish_release(&host_context(), Release::CloseTab(0), true);
+    assert!(!app.recovery_autosave.contains(&path));
 }
 
 #[test]

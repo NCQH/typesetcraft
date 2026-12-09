@@ -165,10 +165,18 @@ impl TypesetCraftApp {
             }
             Release::CloseTab(index) => {
                 let was_active = self.session.active_index() == Some(index);
+                let path = self.session.document(index).map(|document| document.path.clone());
                 match self.session.execute("file.close", &serde_json::json!({ "index": index, "discard": discard })) {
                     Err(error) => self.notify_error(error.to_string()),
-                    Ok(_) if was_active => self.activate_document(),
-                    Ok(_) => {}
+                    Ok(_) => {
+                        // A discarded buffer must not stay excluded if it is opened again.
+                        if let Some(path) = path {
+                            self.recovery_autosave.remove(&path);
+                        }
+                        if was_active {
+                            self.activate_document();
+                        }
+                    }
                 }
             }
             Release::Dashboard => self.enter_dashboard(),
@@ -347,6 +355,9 @@ impl TypesetCraftApp {
                 if choice == dialogs::ConfirmChoice::Continue {
                     match self.session.execute("history.restore", &serde_json::json!({ "id": id })) {
                         Ok(value) => {
+                            // Buffers were replaced; no earlier recovery exclusion still applies.
+                            self.recovery_autosave.clear();
+                            self.recovery_tabs.clear();
                             self.tree = self.session.project().map(FileTree::build);
                             self.cursor = (1, 1);
                             self.cursor_char = 0;
@@ -538,6 +549,12 @@ impl TypesetCraftApp {
     }
 
     pub(crate) fn apply_file_action(&mut self, mut state: FileActionState) {
+        let delete_old = if state.action == FileAction::Delete {
+            let path = state.target.clone().or_else(|| self.session.active_document().map(|document| document.relative.clone())).unwrap_or_default();
+            self.session.project().map(|project| project.root().join(&path)).and_then(|path| path.canonicalize().ok())
+        } else {
+            None
+        };
         let rename_old = if state.action == FileAction::Rename {
             let from = state.target.clone().or_else(|| self.session.active_document().map(|document| document.relative.clone())).unwrap_or_default();
             self.session.project().map(|project| project.root().join(&from)).and_then(|path| path.canonicalize().ok())
@@ -586,15 +603,22 @@ impl TypesetCraftApp {
                         }
                     }
                 }
+                if let Some(old) = delete_old {
+                    self.recovery_autosave.remove(&old);
+                    self.recovery_tabs.remove(&old);
+                }
                 if let Some(old) = rename_old
                     && let Some(new) = value["path"].as_str().map(PathBuf::from)
                 {
-                    // The autosave exclusion and draft navigation follow the document's new path.
+                    // The autosave exclusion and saved position follow the document's new path.
                     if self.recovery_autosave.remove(&old) {
                         self.recovery_autosave.insert(new.clone());
                     }
                     if let Some(tab) = self.recovery_tabs.remove(&old) {
-                        self.recovery_tabs.insert(new, tab);
+                        self.recovery_tabs.insert(new.clone(), tab);
+                    }
+                    if let Some(tab) = self.workspace_tabs.remove(&old) {
+                        self.workspace_tabs.insert(new, tab);
                     }
                 }
                 self.file_action = None;

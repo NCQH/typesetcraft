@@ -975,6 +975,19 @@ impl TypesetCraftApp {
         self.workspace_checked = Some(Instant::now());
         let (Some(dir), Some(project)) = (self.workspace_dir.as_ref(), self.session.project()) else { return };
         let active = self.session.active_document();
+        // Closed tabs can still have pending drafts; keep their saved positions too.
+        let mut drafts: Vec<workspace::Tab> = self
+            .recovery_tabs
+            .iter()
+            .filter(|(path, _)| self.session.has_pending_draft(path))
+            .filter_map(|(path, tab)| {
+                let mut tab = tab.clone();
+                tab.path = PathBuf::from(self.session.project()?.relative(path));
+                Some(tab)
+            })
+            .take(64)
+            .collect();
+        drafts.sort_by(|a, b| a.path.cmp(&b.path));
         let snapshot = workspace::Snapshot {
             version: 1,
             root: project.root().to_path_buf(),
@@ -998,19 +1011,7 @@ impl TypesetCraftApp {
                     tab
                 })
                 .collect(),
-            // Document order, not HashMap order, keeps the snapshot stable between runs.
-            drafts: self
-                .session
-                .documents()
-                .iter()
-                .filter(|document| self.session.has_pending_draft(&document.path))
-                .filter_map(|document| {
-                    let mut tab = self.recovery_tabs.get(&document.path)?.clone();
-                    tab.path = PathBuf::from(&document.relative);
-                    Some(tab)
-                })
-                .take(64)
-                .collect(),
+            drafts,
             active: active.map(|active| PathBuf::from(&active.relative)).unwrap_or_default(),
             layout: self.pane_layout,
             view: self.editor_mode,
