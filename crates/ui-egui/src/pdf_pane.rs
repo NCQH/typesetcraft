@@ -5,10 +5,14 @@ use super::*;
 impl TypesetCraftApp {
     pub(crate) fn show_right_panel(&mut self, ui: &mut Ui) -> egui::Rect {
         let tokens = theme::tokens(ui);
+        let panel_id = ui.scope_id().with("typesetcraft-pdf");
+        if std::mem::take(&mut self.workspace_panels_pending[1]) {
+            ui.ctx().data_mut(|data| data.remove::<egui::containers::panel::PanelState>(panel_id));
+        }
         let panel = egui::Panel::right("typesetcraft-pdf")
             .show_separator_line(false)
             .resizable(true)
-            .default_size(theme::size::PDF_PANE)
+            .default_size(self.workspace_panels[1])
             .frame(
                 Frame::new()
                     .fill(if self.right_tab == RightTab::Preview { tokens.canvas } else { tokens.surface })
@@ -17,6 +21,9 @@ impl TypesetCraftApp {
                     .outer_margin(shell::pane_margin(false, true)),
             )
             .show(ui, |ui| self.show_pdf_pane(ui));
+        if crate::shell::splitter_moved(ui, "typesetcraft-pdf") {
+            self.workspace_panels[1] = panel.response.rect.width().clamp(80.0, 4096.0);
+        }
         panel.response.rect
     }
 
@@ -281,6 +288,8 @@ impl TypesetCraftApp {
                 self.loaded_pdf = Some(path);
             }
             Err(error) => {
+                self.pdf.clear();
+                self.loaded_pdf = None;
                 self.notify_error(i18n::tf("Could not read {path}: {error}", &[("path", &path.display().to_string()), ("error", &error.to_string())]))
             }
         }

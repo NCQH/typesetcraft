@@ -257,9 +257,7 @@ impl TypesetCraftApp {
         }
         theme::rule(ui);
         if let Some(index) = switch_to {
-            self.session.set_active(index);
-            self.cursor = (1, 1);
-            self.cursor_char = 0;
+            self.set_active_document(index);
         }
         if let Some(index) = close {
             self.request_release(ui.ctx(), Release::CloseTab(index));
@@ -344,6 +342,27 @@ impl TypesetCraftApp {
             {
                 self.notify_error(error.to_string());
             }
+            if self.editor_mode == EditorMode::Visual {
+                let errors: Vec<_> = self.visual_assets.errors().map(str::to_owned).collect();
+                if !errors.is_empty() {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(i18n::t("Visual preview failed")).on_hover_text(errors.join("\n"));
+                        if components::button_with(
+                            ui,
+                            i18n::t("Retry visual previews"),
+                            components::Kind::Secondary,
+                            None,
+                            components::Density::Compact,
+                            true,
+                        )
+                        .clicked()
+                        {
+                            self.visual_assets.retry_failed();
+                        }
+                    });
+                }
+            }
+            let workspace_restoring = self.workspace_restore_pending;
             let Some(document) = self.session.document_mut(active) else { return };
             let is_typst = FileKind::from_path(&path) == FileKind::Typst;
             let index = self.text_index.update(&document.text);
@@ -362,7 +381,10 @@ impl TypesetCraftApp {
                 state.store(ui.ctx(), id);
                 ui.memory_mut(|memory| memory.request_focus(id));
             }
-            let target_line = search_target.map(|offset| line_col(&document.text, offset).0).or(target_line);
+            let saved_scroll = self.workspace_scroll_pending.take_if(|(pending, _)| pending == &path);
+            let target_line = search_target
+                .map(|offset| line_col(&document.text, offset).0)
+                .or_else(|| if saved_scroll.is_some() && goto_line.is_none() { None } else { target_line });
             let scroll_offset = target_line.map(|line| ((line.saturating_sub(1)) as f32 * line_height - ui.available_height() * 0.45).max(0.0));
             // The equation preview runs TeX, so it waits for the same approval as a build.
             let math_enabled = self.equation_preview && self.build_trusted && !is_typst;
@@ -376,13 +398,15 @@ impl TypesetCraftApp {
                 if wrap { ScrollArea::vertical() } else { ScrollArea::both() }.id_salt(("typesetcraft-editor", &path)).auto_shrink([false, false]);
             if let Some(offset) = scroll_offset {
                 scroll = scroll.vertical_scroll_offset(offset);
+            } else if let Some((_, offset)) = saved_scroll {
+                scroll = scroll.scroll_offset(egui::vec2(offset[0], offset[1]));
             }
             // The code sits straight on the editor's card, whose `surface` fill is the code colour
             // (`palette.background`). A second filled frame here drew its own bottom corners over
             // the card's and left a half-tone square outside the 6 px curve.
             debug_assert_eq!(palette.background, theme::tokens(ui).surface, "the card fill must be the code colour");
             ui.scope(|ui| {
-                scroll.show(ui, |ui| {
+                let output = scroll.show(ui, |ui| {
                     ui.set_width(content_width);
                     ui.add_space(theme::spacing::XS);
                     let highlight_cache = &mut self.highlight_cache;
@@ -545,6 +569,11 @@ impl TypesetCraftApp {
                         egui::Stroke::new(1.0, theme::editor_gutter_line(ui)),
                     );
                 });
+                if !workspace_restoring {
+                    let tab = self.workspace_tabs.entry(path.clone()).or_default();
+                    tab.scroll = [output.state.clamped_offset().x, output.state.clamped_offset().y];
+                    tab.caret = cursor_char;
+                }
             });
             // Visual's pictures: formulas once builds are approved, figures from the main file's folder.
             if self.editor_mode == EditorMode::Visual && !is_typst {

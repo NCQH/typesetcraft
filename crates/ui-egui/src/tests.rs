@@ -11,6 +11,19 @@ fn host_context() -> egui::Context {
 }
 
 #[test]
+fn the_sample_opens_from_a_writable_copy() {
+    let sample = sample_dir().expect("sample copy");
+    assert!(sample.join("main.tex").is_file());
+    assert!(sample.join("sections/method.tex").is_file());
+    assert!(sample.join("typesetcraft.toml").is_file());
+    // A corrected sample reaches installs that seeded an older copy.
+    let main = std::fs::read_to_string(sample.join("main.tex")).unwrap();
+    assert_eq!(main.matches("\\section{Result}").count(), 1);
+    // The embedded checkout sample is never edited; the copy is a separate path.
+    assert!(!sample.starts_with(Path::new(env!("CARGO_MANIFEST_DIR"))));
+}
+
+#[test]
 fn every_template_has_a_main_file_and_content() {
     for kind in [
         TemplateKind::Article,
@@ -36,11 +49,322 @@ fn every_template_has_a_main_file_and_content() {
 }
 
 #[test]
+fn opening_current_project_section_keeps_root_main_and_existing_tabs() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("sections")).unwrap();
+    std::fs::write(dir.path().join("main.tex"), "Main").unwrap();
+    let section = dir.path().join("sections/method.tex");
+    std::fs::write(&section, "Method").unwrap();
+    let mut app = TypesetCraftApp::empty();
+    assert!(app.open_project(dir.path().to_path_buf(), Some("main.tex".into()), false));
+    let main = app.session.project().unwrap().main().to_path_buf();
+    app.open_path(&host_context(), section);
+    assert_eq!(app.session.project().unwrap().main(), main);
+    assert_eq!(app.session.documents().len(), 2);
+}
+
+#[test]
+fn library_remembers_selected_main_without_persisting_trust() {
+    let dir = tempfile::tempdir().unwrap();
+    let library = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("main.tex"), "Main").unwrap();
+    std::fs::write(dir.path().join("paper.tex"), "Paper").unwrap();
+    let mut app = TypesetCraftApp::empty();
+    app.store = Some(typesetcraft_project::ProjectStore::open(library.path()).unwrap());
+    assert!(app.open_project(dir.path().to_path_buf(), Some("paper.tex".into()), false));
+    drop(app);
+    let mut app = TypesetCraftApp::empty();
+    app.store = Some(typesetcraft_project::ProjectStore::open(library.path()).unwrap());
+    assert!(app.open_project(dir.path().to_path_buf(), None, false));
+    assert_eq!(app.session.project().unwrap().main_relative(), "paper.tex");
+    assert!(!app.build_trusted);
+}
+
+#[test]
+fn selecting_current_main_remembers_override_without_reopening_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let library = tempfile::tempdir().unwrap();
+    for name in ["a.tex", "b.tex"] {
+        std::fs::write(dir.path().join(name), "source").unwrap();
+    }
+    let config = dir.path().join("typesetcraft.toml");
+    std::fs::write(&config, "main = 'a.tex'\n").unwrap();
+    let mut app = TypesetCraftApp::empty();
+    app.store = Some(typesetcraft_project::ProjectStore::open(library.path()).unwrap());
+    assert!(app.open_project(dir.path().into(), None, false));
+    app.session.execute("file.insert", &serde_json::json!({"text":"dirty"})).unwrap();
+    app.build_trusted = true;
+    app.request_release(&host_context(), Release::Open { root: dir.path().into(), main: Some("a.tex".into()) });
+    assert!(app.pending.is_none());
+    assert!(app.build_trusted);
+    assert!(app.session.active_document().unwrap().dirty);
+    drop(app);
+    std::fs::write(config, "main = 'b.tex'\n").unwrap();
+    let mut app = TypesetCraftApp::empty();
+    app.store = Some(typesetcraft_project::ProjectStore::open(library.path()).unwrap());
+    assert!(app.open_project(dir.path().into(), None, false));
+    assert_eq!(app.session.project().unwrap().main_relative(), "a.tex");
+}
+
+#[test]
+fn new_project_conflicts_and_invalid_config_leave_files_untouched() {
+    let ctx = host_context();
+    let mut app = TypesetCraftApp::empty();
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().join("main.tex");
+    std::fs::write(&main, "sentinel").unwrap();
+    app.finish_release(&ctx, Release::NewProject(dir.path().to_path_buf(), TemplateKind::Beamer), false);
+    assert!(app.toast.as_ref().unwrap().error);
+    assert!(app.session.project().is_none());
+    assert_eq!(std::fs::read_to_string(&main).unwrap(), "sentinel");
+    std::fs::remove_file(&main).unwrap();
+    std::fs::write(dir.path().join("typesetcraft.toml"), "[invalid").unwrap();
+    app.finish_release(&ctx, Release::NewProject(dir.path().to_path_buf(), TemplateKind::Article), false);
+    assert!(!main.exists());
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+}
+
+#[test]
+fn new_project_publishes_selected_template_and_dashboard_keeps_dirty_session() {
+    let ctx = host_context();
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = TypesetCraftApp::empty();
+    app.finish_release(&ctx, Release::NewProject(dir.path().to_path_buf(), TemplateKind::Beamer), false);
+    assert_eq!(std::fs::read_to_string(dir.path().join("main.tex")).unwrap(), TemplateKind::Beamer.content());
+    let doc = app.session.document_mut(0).unwrap();
+    doc.text.push_str("dirty");
+    doc.dirty = true;
+    app.request_release(&ctx, Release::Dashboard);
+    assert_eq!(app.screen, Screen::Dashboard);
+    assert!(app.session.document(0).unwrap().dirty);
+    assert!(app.session.document(0).unwrap().text.ends_with("dirty"));
+}
+
+#[test]
+fn automatic_main_does_not_override_changed_config_and_stale_override_falls_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let library = tempfile::tempdir().unwrap();
+    for name in ["main.tex", "paper.tex"] {
+        std::fs::write(dir.path().join(name), "source").unwrap();
+    }
+    let config = dir.path().join("typesetcraft.toml");
+    std::fs::write(&config, "main = 'main.tex'\n").unwrap();
+    let mut app = TypesetCraftApp::empty();
+    app.store = Some(typesetcraft_project::ProjectStore::open(library.path()).unwrap());
+    assert!(app.open_project(dir.path().to_path_buf(), None, false));
+    assert!(app.store.as_ref().unwrap().list()[0].main.is_none());
+    std::fs::write(&config, "main = 'paper.tex'\n").unwrap();
+    assert!(app.open_project(dir.path().to_path_buf(), None, false));
+    assert_eq!(app.session.project().unwrap().main_relative(), "paper.tex");
+    let id = app.store.as_ref().unwrap().list()[0].id.clone();
+    app.store.as_mut().unwrap().set_main(&id, "missing.tex".into()).unwrap();
+    assert!(app.open_project(dir.path().to_path_buf(), None, false));
+    assert_eq!(app.session.project().unwrap().main_relative(), "paper.tex");
+}
+
+#[test]
+fn renamed_explicit_main_is_persisted_in_library() {
+    let dir = tempfile::tempdir().unwrap();
+    let library = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("main.tex"), "source").unwrap();
+    let mut app = TypesetCraftApp::empty();
+    app.store = Some(typesetcraft_project::ProjectStore::open(library.path()).unwrap());
+    assert!(app.open_project(dir.path().to_path_buf(), Some("main.tex".into()), false));
+    app.apply_file_action(FileActionState {
+        action: FileAction::Rename,
+        path: "paper.tex".into(),
+        target: Some("main.tex".into()),
+        error: None,
+        focus: false,
+    });
+    assert_eq!(app.store.as_ref().unwrap().list()[0].main.as_deref(), Some(Path::new("paper.tex")));
+    assert!(app.open_project(dir.path().to_path_buf(), None, false));
+    assert_eq!(app.session.project().unwrap().main_relative(), "paper.tex");
+}
+
+#[test]
+fn failed_new_project_open_preserves_publication_and_reports_location() {
+    let dir = tempfile::tempdir().unwrap();
+    let old = tempfile::tempdir().unwrap();
+    std::fs::write(old.path().join("main.tex"), "old").unwrap();
+    let mut app = TypesetCraftApp::empty();
+    assert!(app.open_project(old.path().to_path_buf(), None, false));
+    let document = app.session.document_mut(0).unwrap();
+    document.text.push_str(" unsaved");
+    document.dirty = true;
+    app.finish_release(&host_context(), Release::NewProject(dir.path().to_path_buf(), TemplateKind::Article), false);
+    assert_eq!(std::fs::read_to_string(dir.path().join("main.tex")).unwrap(), TemplateKind::Article.content());
+    assert!(app.toast.as_ref().unwrap().error);
+    assert!(app.toast.as_ref().unwrap().message.contains(&dir.path().join("main.tex").display().to_string()));
+    assert_eq!(app.session.document(0).unwrap().text, "old unsaved");
+    assert!(app.session.document(0).unwrap().dirty);
+}
+
+#[test]
+fn new_project_at_scan_limit_does_not_publish_main() {
+    let dir = tempfile::tempdir().unwrap();
+    for index in 0..4000 {
+        std::fs::write(dir.path().join(format!("file{index}.txt")), "").unwrap();
+    }
+    let mut app = TypesetCraftApp::empty();
+    app.finish_release(&host_context(), Release::NewProject(dir.path().to_path_buf(), TemplateKind::Article), false);
+    assert!(!dir.path().join("main.tex").exists());
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 4000);
+    assert!(app.toast.as_ref().unwrap().error);
+}
+
+#[test]
+fn import_success_warning_is_shown_instead_of_plain_success() {
+    let mut app = TypesetCraftApp::empty();
+    app.notify("Imported file");
+    app.show_file_mutation_warning(&serde_json::json!({"warning": "scan limit reached\nsecond warning"}));
+    let toast = app.toast.as_ref().unwrap();
+    assert!(toast.error);
+    assert!(toast.message.contains("scan limit reached"));
+    assert!(toast.message.contains("second warning"));
+}
+
+#[test]
+fn import_batch_distinguishes_total_failure_from_partial_success() {
+    let mut app = TypesetCraftApp::empty();
+    app.finish_import_batch(&[], &["already exists".into()]);
+    assert_eq!(app.toast.as_ref().unwrap().message, "already exists");
+    app.finish_import_batch(&["copied.tex".into()], &["second import failed".into()]);
+    let toast = app.toast.as_ref().unwrap();
+    assert!(toast.error);
+    assert!(toast.message.contains("copied.tex"));
+    assert!(toast.message.contains("second import failed"));
+    app.show_file_mutation_warning(&serde_json::json!({"warning": "recovery checkpoint failed"}));
+    assert!(!app.toast.as_ref().unwrap().message.contains("project scan failed"));
+    assert!(app.toast.as_ref().unwrap().message.contains("recovery checkpoint failed"));
+}
+
+#[test]
+fn dashboard_same_project_selection_resumes_dirty_session_without_guard() {
+    let root = tempfile::tempdir().unwrap();
+    for name in ["main.tex", "section.tex"] {
+        std::fs::write(root.path().join(name), "source").unwrap();
+    }
+    let mut app = TypesetCraftApp::empty();
+    assert!(app.open_project(root.path().to_path_buf(), None, false));
+    app.open_file(root.path().join("section.tex"));
+    app.session.execute("file.insert", &serde_json::json!({"text": "dirty"})).unwrap();
+    app.build_trusted = true;
+    app.cursor = (7, 9);
+    let revision = app.session.revision();
+    let text = app.session.active_document().unwrap().text.clone();
+    app.screen = Screen::Dashboard;
+    app.request_release(&host_context(), Release::Open { root: root.path().join("."), main: None });
+    assert_eq!(app.screen, Screen::Editor);
+    assert!(app.pending.is_none());
+    assert_eq!(app.session.documents().len(), 2);
+    assert_eq!(app.session.revision(), revision);
+    assert_eq!(app.session.active_document().unwrap().text, text);
+    assert!(app.session.active_document().unwrap().dirty);
+    assert!(app.build_trusted);
+    assert_eq!(app.cursor, (7, 9));
+    app.request_release(&host_context(), Release::Open { root: root.path().to_path_buf(), main: Some("section.tex".into()) });
+    assert!(app.pending.is_some());
+    assert_eq!(app.session.project().unwrap().main_relative(), "main.tex");
+}
+
+#[test]
+fn dashboard_autosave_respects_setting_and_does_not_grant_build_trust() {
+    let root = tempfile::tempdir().unwrap();
+    let main = root.path().join("main.tex");
+    std::fs::write(&main, "source").unwrap();
+    let mut app = TypesetCraftApp::empty();
+    assert!(app.open_project(root.path().to_path_buf(), None, false));
+    app.session.execute("file.insert", &serde_json::json!({"text":"dirty"})).unwrap();
+    app.screen = Screen::Dashboard;
+    app.autosave = false;
+    app.autosave_tick(&host_context());
+    assert!(app.session.active_document().unwrap().dirty);
+    assert_eq!(std::fs::read_to_string(&main).unwrap(), "source");
+    app.autosave = true;
+    app.build_on_save = true;
+    app.autosave_revision = app.session.revision();
+    app.autosave_deadline = Some(Instant::now() - Duration::from_secs(1));
+    app.autosave_tick(&host_context());
+    assert!(!app.session.active_document().unwrap().dirty);
+    assert!(std::fs::read_to_string(&main).unwrap().contains("dirty"));
+    assert!(!app.build_trusted);
+    assert!(!app.session.status().is_running());
+}
+
+#[test]
+fn wizard_cancel_does_not_create_folder_and_submission_uses_selected_template() {
+    let parent = tempfile::tempdir().unwrap();
+    let mut app = TypesetCraftApp::empty();
+    let ctx = host_context();
+    app.show_new_project_dialog(&ctx, TemplateKind::TypstNote);
+    assert!(app.host_has_dialog(dialogs::NEW_PROJECT));
+    app.apply_dialog(&ctx, craft_ui::dialog::DialogResult::Cancel, Some(dialogs::NEW_PROJECT));
+    assert_eq!(std::fs::read_dir(parent.path()).unwrap().count(), 0);
+    let mut state = project_flow::NewProject::new(TemplateKind::TypstNote);
+    state.name = "Notes".into();
+    state.location = parent.path().display().to_string();
+    app.apply_dialog(&ctx, craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::NewProject(state)), None);
+    assert_eq!(std::fs::read_to_string(parent.path().join("Notes/main.typ")).unwrap(), TemplateKind::TypstNote.content());
+    assert!(!app.build_trusted);
+    assert!(!app.session.status().is_running());
+}
+
+#[test]
+fn ambiguous_open_resolver_does_not_replace_dirty_session_until_selection() {
+    let old = tempfile::tempdir().unwrap();
+    let target = tempfile::tempdir().unwrap();
+    std::fs::write(old.path().join("main.tex"), "old").unwrap();
+    std::fs::write(target.path().join("a.tex"), "\\documentclass{article}").unwrap();
+    std::fs::write(target.path().join("b.tex"), "\\documentclass{article}").unwrap();
+    let mut app = TypesetCraftApp::empty();
+    let ctx = host_context();
+    assert!(app.open_project(old.path().to_path_buf(), None, false));
+    app.session.execute("file.insert", &serde_json::json!({"text":"dirty"})).unwrap();
+    let text = app.session.active_document().unwrap().text.clone();
+    app.request_release(&ctx, Release::Open { root: target.path().to_path_buf(), main: None });
+    assert!(app.host_has_dialog(dialogs::MAIN_RESOLVER));
+    assert!(app.pending.is_none());
+    assert_eq!(app.session.active_document().unwrap().text, text);
+    app.apply_dialog(
+        &ctx,
+        craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::MainSelected(target.path().to_path_buf(), "b.tex".into())),
+        None,
+    );
+    assert!(app.pending.is_some());
+    assert_eq!(app.session.active_document().unwrap().text, text);
+}
+
+#[test]
 fn open_project_switches_to_the_editor_screen() {
     let mut app = TypesetCraftApp::empty();
     app.screen = Screen::Dashboard;
     assert!(app.open_project(sample_dir().unwrap(), None, false));
     assert_eq!(app.screen, Screen::Editor);
+}
+
+#[test]
+fn corrupt_recovery_is_reported_when_desktop_opens_disk_sources() {
+    let project = tempfile::tempdir().unwrap();
+    let recovery = tempfile::tempdir().unwrap();
+    let main = project.path().join("main.tex");
+    std::fs::write(&main, "\\documentclass{article}\n\\begin{document}Disk source\\end{document}\n").unwrap();
+    {
+        let mut session = Session::with_recovery(recovery.path().to_path_buf());
+        session.open_project(project.path()).unwrap();
+    }
+    let folder = std::fs::read_dir(recovery.path()).unwrap().map(|entry| entry.unwrap().path()).find(|path| path.is_dir()).unwrap();
+    std::fs::write(folder.join("drafts.json"), b"{broken draft").unwrap();
+    let mut app = TypesetCraftApp::empty();
+    app.session = Session::with_recovery(recovery.path().to_path_buf());
+    assert!(app.open_project(project.path().to_path_buf(), None, false));
+    assert_eq!(app.screen, Screen::Editor);
+    let toast = app.toast.as_ref().expect("recovery warning must be visible");
+    assert!(toast.error);
+    assert!(toast.message.contains("drafts-invalid-"));
+    assert!(toast.message.contains(&folder.display().to_string()));
+    assert!(app.session.document(0).unwrap().text.contains("Disk source"));
+    assert_eq!(std::fs::read_to_string(main).unwrap(), "\\documentclass{article}\n\\begin{document}Disk source\\end{document}\n");
 }
 
 /// The editor shell, editor-only so the PDF's background render cannot make it flaky.
@@ -118,7 +442,7 @@ fn editor_image(theme: egui::Theme, line_editor: bool, spelling: bool) -> Option
 /// The sample's PDF in the split layout, zoomed in `steps` times (×1.2 each), as a 1280×720
 /// harness; `None` without the sample's built PDF.
 fn zoomed_pdf_app(steps: usize) -> Option<(tempfile::TempDir, TypesetCraftApp)> {
-    let sample = sample_dir().filter(|sample| sample.join("main.pdf").is_file())?;
+    let sample = checkout_sample()?;
     let copy = sample_copy();
     std::fs::copy(sample.join("main.pdf"), copy.path().join("main.pdf")).unwrap();
     let mut app = TypesetCraftApp::empty();
@@ -591,6 +915,12 @@ fn an_idle_editor_schedules_no_repaint() {
     assert!(delay > Duration::from_secs(60), "an idle editor asked to repaint after {delay:?}: {:?}", ctx.repaint_causes());
 }
 
+/// The checkout's built sample, for tests that need a real PDF; absent in CI, which skips them.
+fn checkout_sample() -> Option<PathBuf> {
+    let sample = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sample/hello");
+    sample.join("main.pdf").is_file().then_some(sample)
+}
+
 /// A throwaway copy of the hello sample, for tests that edit and run frames.
 fn sample_copy() -> tempfile::TempDir {
     let sample = sample_dir().unwrap();
@@ -852,6 +1182,871 @@ fn diagnostic_help_is_a_named_window_and_escape_closes_it() {
         vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }],
     );
     assert!(app.diagnostic_help.is_none());
+}
+
+#[test]
+fn wizard_draft_survives_dirty_guard_cancel_and_create_failure() {
+    let ctx = host_context();
+    let root = tempfile::tempdir().unwrap();
+    let parent = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("main.tex"), "old").unwrap();
+    let mut app = TypesetCraftApp::empty();
+    app.open_project(root.path().to_path_buf(), None, false);
+    app.session.execute("file.insert", &serde_json::json!({"text":"dirty"})).unwrap();
+    let mut state = project_flow::NewProject::new(TemplateKind::TypstNote);
+    state.name = "Thesis".into();
+    state.location = parent.path().display().to_string();
+    app.apply_dialog(&ctx, craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::NewProject(state)), None);
+    assert!(app.pending.is_some());
+    app.apply_confirmation(&ctx, dialogs::ConfirmChoice::Cancel);
+    let draft = app.new_project_draft.as_ref().unwrap();
+    assert_eq!(draft.name, "Thesis");
+    assert!(draft.template == TemplateKind::TypstNote);
+    assert!(app.host_has_dialog(dialogs::NEW_PROJECT));
+    assert!(!parent.path().join("Thesis").exists());
+    // Simulate target creation by another process after validation.
+    let target = parent.path().join("Thesis");
+    std::fs::create_dir(&target).unwrap();
+    std::fs::write(target.join("main.typ"), "sentinel").unwrap();
+    app.finish_release(&ctx, Release::NewProject(target.clone(), TemplateKind::TypstNote), true);
+    assert_eq!(std::fs::read_to_string(target.join("main.typ")).unwrap(), "sentinel");
+    assert!(app.new_project_draft.as_ref().unwrap().error.is_some());
+    assert!(app.session.active_document().unwrap().dirty);
+}
+
+#[test]
+fn new_project_dialog_has_accessible_controls_and_escape_does_not_write() {
+    let ctx = host_context();
+    let mut app = TypesetCraftApp::empty();
+    app.show_new_project_dialog(&ctx, TemplateKind::Article);
+    let mut frames = Frames::new(&ctx);
+    frames.step(&mut app, vec![]);
+    let tree = frames.step(&mut app, vec![]);
+    assert!(tree.nodes.iter().any(|(_, node)| node.role() == egui::Role::Dialog && node.label() == Some("New project")));
+    for label in ["Project name", "Parent folder", "Create", "Cancel"] {
+        assert!(tree.nodes.iter().any(|(_, node)| node.label() == Some(label)), "{label}");
+    }
+    for label in ["Project name", "Parent folder"] {
+        assert!(
+            tree.nodes.iter().any(|(_, node)| node.role() == egui::Role::Label && (node.label() == Some(label) || node.value() == Some(label))),
+            "visible {label}"
+        );
+    }
+    frames.step(
+        &mut app,
+        vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }],
+    );
+    assert!(!app.host_has_dialog(dialogs::NEW_PROJECT));
+    assert!(app.session.project().is_none());
+}
+
+#[test]
+fn main_selector_reset_uses_live_project_default_without_persisting_trust() {
+    let root = tempfile::tempdir().unwrap();
+    let library = tempfile::tempdir().unwrap();
+    for name in ["main.tex", "paper.tex"] {
+        std::fs::write(root.path().join(name), "source").unwrap();
+    }
+    std::fs::write(root.path().join("typesetcraft.toml"), "main = 'main.tex'\n").unwrap();
+    let mut app = TypesetCraftApp::empty();
+    app.store = Some(typesetcraft_project::ProjectStore::open(library.path()).unwrap());
+    assert!(app.open_project(root.path().to_path_buf(), Some("paper.tex".into()), false));
+    app.open_main_selector();
+    assert!(app.host_has_dialog(dialogs::MAIN_SELECTOR));
+    app.apply_dialog(&host_context(), craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::MainReset(root.path().to_path_buf())), None);
+    assert_eq!(app.session.project().unwrap().main_relative(), "main.tex");
+    assert!(app.store.as_ref().unwrap().list()[0].main.is_none());
+    assert!(!app.build_trusted);
+    assert!(app.main_reset_pending.is_none());
+}
+
+#[test]
+fn main_reset_cancel_keeps_remembered_override_and_dirty_buffer() {
+    let root = tempfile::tempdir().unwrap();
+    let library = tempfile::tempdir().unwrap();
+    for name in ["main.tex", "paper.tex"] {
+        std::fs::write(root.path().join(name), "source").unwrap();
+    }
+    let mut app = TypesetCraftApp::empty();
+    app.store = Some(typesetcraft_project::ProjectStore::open(library.path()).unwrap());
+    app.open_project(root.path().to_path_buf(), Some("paper.tex".into()), false);
+    app.session.execute("file.insert", &serde_json::json!({"text":"dirty"})).unwrap();
+    let ctx = host_context();
+    app.apply_dialog(&ctx, craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::MainReset(root.path().to_path_buf())), None);
+    assert!(app.pending.is_some());
+    app.apply_confirmation(&ctx, dialogs::ConfirmChoice::Cancel);
+    assert_eq!(app.session.project().unwrap().main_relative(), "paper.tex");
+    assert!(app.store.as_ref().unwrap().list()[0].main.is_some());
+    assert!(app.session.active_document().unwrap().dirty);
+    assert!(app.main_reset_pending.is_none());
+}
+
+#[test]
+fn workspace_reopens_tabs_active_caret_layout_without_restoring_trust_or_source_text() {
+    let root = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    for name in ["main.tex", "section.tex", "missing.tex"] {
+        std::fs::write(root.path().join(name), "disk source").unwrap();
+    }
+    let mut app = TypesetCraftApp::empty();
+    app.workspace_dir = Some(state.path().to_path_buf());
+    app.open_project(root.path().to_path_buf(), None, false);
+    app.open_file(root.path().join("missing.tex"));
+    app.open_file(root.path().join("section.tex"));
+    app.cursor_char = 5;
+    app.pane_layout = PaneLayout::EditorOnly;
+    app.editor_mode = EditorMode::Visual;
+    app.build_trusted = true;
+    app.workspace_pdf_pending = Some(3);
+    app.pdf.restore_workspace_view((3, 1.5, false));
+    app.checkpoint_workspace(true);
+    drop(app);
+    std::fs::remove_file(root.path().join("missing.tex")).unwrap();
+    std::fs::write(root.path().join("section.tex"), "external change").unwrap();
+    let mut app = TypesetCraftApp::empty();
+    app.workspace_dir = Some(state.path().to_path_buf());
+    assert!(app.open_project(root.path().to_path_buf(), None, false));
+    assert_eq!(app.session.documents().len(), 2);
+    assert_eq!(app.session.active_document().unwrap().relative, "section.tex");
+    assert_eq!(app.session.active_document().unwrap().text, "external change");
+    assert_eq!(app.cursor_char, 5);
+    assert_eq!(app.pane_layout, PaneLayout::EditorOnly);
+    assert_eq!(app.editor_mode, EditorMode::Visual);
+    assert!(!app.build_trusted);
+    assert_eq!(app.workspace_pdf_pending, Some(3));
+    assert_eq!(app.pdf.workspace_view(), (1, 1.5, false));
+    assert_eq!(std::fs::read_to_string(root.path().join("section.tex")).unwrap(), "external change");
+}
+
+#[test]
+fn workspace_preserves_closed_main_tab_order_and_per_tab_positions() {
+    let root = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    for name in ["main.tex", "a.tex", "b.tex"] {
+        std::fs::write(root.path().join(name), "long enough source text").unwrap();
+    }
+    let mut app = TypesetCraftApp::empty();
+    app.workspace_dir = Some(state.path().into());
+    app.open_project(root.path().into(), None, false);
+    app.open_file(root.path().join("b.tex"));
+    app.open_file(root.path().join("a.tex"));
+    app.session.execute("file.close", &serde_json::json!({"index":0,"discard":true})).unwrap();
+    for (name, caret, y) in [("a.tex", 9, 120.0), ("b.tex", 4, 50.0)] {
+        let path = root.path().join(name).canonicalize().unwrap();
+        app.workspace_tabs.insert(path, workspace::Tab { path: name.into(), caret, scroll: [0.0, y] });
+    }
+    app.cursor_char = 9;
+    app.workspace_panels = [310.0, 610.0];
+    app.checkpoint_workspace(true);
+    drop(app);
+    let mut app = TypesetCraftApp::empty();
+    app.workspace_dir = Some(state.path().into());
+    app.open_project(root.path().into(), None, false);
+    assert_eq!(app.session.documents().iter().map(|doc| doc.relative.as_str()).collect::<Vec<_>>(), ["b.tex", "a.tex"]);
+    assert_eq!(app.cursor_char, 9);
+    app.set_active_document(0);
+    assert_eq!(app.cursor_char, 4);
+    assert_eq!(app.workspace_scroll_pending.as_ref().unwrap().1, [0.0, 50.0]);
+    app.set_active_document(1);
+    assert_eq!(app.cursor_char, 9);
+    assert_eq!(app.workspace_panels, [310.0, 610.0]);
+}
+
+#[test]
+fn workspace_active_tab_beyond_limit_and_recovery_caret_are_preserved() {
+    let root = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    let recovery = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("main.tex"), "disk").unwrap();
+    let mut app = TypesetCraftApp::empty();
+    app.workspace_dir = Some(state.path().into());
+    app.session = Session::with_recovery(recovery.path().into());
+    app.open_project(root.path().into(), None, false);
+    for i in 0..65 {
+        let path = root.path().join(format!("{i}.tex"));
+        std::fs::write(&path, "disk").unwrap();
+        app.open_file(path);
+    }
+    app.session.execute("file.insert", &serde_json::json!({"text":"x".repeat(600)})).unwrap();
+    app.session.checkpoint_recovery().unwrap();
+    app.cursor_char = 500;
+    app.checkpoint_workspace(true);
+    drop(app);
+    let mut app = TypesetCraftApp::empty();
+    app.workspace_dir = Some(state.path().into());
+    app.session = Session::with_recovery(recovery.path().into());
+    app.open_project(root.path().into(), None, false);
+    assert_eq!(app.session.active_document().unwrap().relative, "64.tex");
+    let ctx = host_context();
+    app.autosave = false;
+    app.confirm(&ctx, Confirmation::RecoverDrafts);
+    let path = app.session.active_document().unwrap().path.clone();
+    let mut frames = Frames::new(&ctx);
+    frames.step(&mut app, vec![]);
+    frames.step(&mut app, vec![]);
+    assert_eq!(app.workspace_tabs[&path].caret, 500);
+    app.apply_confirmation(&ctx, dialogs::ConfirmChoice::Continue);
+    assert_eq!(app.session.active_document().unwrap().relative, "64.tex");
+    assert_eq!(app.cursor_char, 500);
+    assert!(app.session.active_document().unwrap().dirty);
+}
+
+#[test]
+fn close_active_tab_and_explicit_navigation_restore_correct_targets() {
+    let root = tempfile::tempdir().unwrap();
+    for name in ["main.tex", "b.tex"] {
+        std::fs::write(root.path().join(name), "one\ntwo\nthree\n").unwrap();
+    }
+    let mut app = TypesetCraftApp::empty();
+    let ctx = host_context();
+    app.open_project(root.path().into(), None, false);
+    app.open_file(root.path().join("b.tex"));
+    let main = root.path().join("main.tex").canonicalize().unwrap();
+    app.workspace_tabs.insert(main.clone(), workspace::Tab { path: "main.tex".into(), caret: 7, scroll: [0.0, 42.0] });
+    app.cursor_char = 2;
+    app.finish_release(&ctx, Release::CloseTab(1), false);
+    assert_eq!(app.cursor_char, 7);
+    app.open_file_at(&main, 3);
+    assert_eq!(app.editor_goto, Some((main, 3)));
+    assert!(app.editor_cursor.is_none());
+    assert!(app.workspace_scroll_pending.is_none());
+}
+
+#[test]
+fn same_root_config_change_requires_switch_guard() {
+    let root = tempfile::tempdir().unwrap();
+    for name in ["a.tex", "b.tex"] {
+        std::fs::write(root.path().join(name), "source").unwrap();
+    }
+    let config = root.path().join("typesetcraft.toml");
+    std::fs::write(&config, "main = 'a.tex'\n").unwrap();
+    let mut app = TypesetCraftApp::empty();
+    let ctx = host_context();
+    app.open_project(root.path().into(), None, false);
+    app.session.execute("file.insert", &serde_json::json!({"text":"dirty"})).unwrap();
+    std::fs::write(&config, "main = 'b.tex'\n").unwrap();
+    app.request_release(&ctx, Release::Open { root: root.path().into(), main: None });
+    assert!(app.pending.is_some());
+    assert_eq!(app.session.project().unwrap().main_relative(), "a.tex");
+}
+
+#[test]
+fn confirmation_host_cancel_clears_reset_and_reopens_wizard_draft() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("main.tex"), "source").unwrap();
+    let mut app = TypesetCraftApp::empty();
+    let ctx = host_context();
+    app.open_project(root.path().into(), None, false);
+    app.new_project_draft = Some(project_flow::NewProject::new(TemplateKind::Article));
+    app.main_reset_pending = Some(root.path().into());
+    app.confirm(&ctx, Confirmation::Release(Release::NewProject(root.path().join("new"), TemplateKind::Article)));
+    app.apply_dialog(&ctx, craft_ui::dialog::DialogResult::Cancel, Some(dialogs::CONFIRMATION));
+    assert!(app.pending.is_none());
+    assert!(app.main_reset_pending.is_none());
+    assert!(app.host_has_dialog(dialogs::NEW_PROJECT));
+}
+
+#[test]
+fn wizard_rejects_target_created_during_dirty_confirmation() {
+    let old = tempfile::tempdir().unwrap();
+    let parent = tempfile::tempdir().unwrap();
+    std::fs::write(old.path().join("main.tex"), "old").unwrap();
+    let mut app = TypesetCraftApp::empty();
+    let ctx = host_context();
+    app.open_project(old.path().into(), None, false);
+    app.session.execute("file.insert", &serde_json::json!({"text":"dirty"})).unwrap();
+    let mut draft = project_flow::NewProject::new(TemplateKind::Article);
+    draft.name = "New".into();
+    draft.location = parent.path().display().to_string();
+    app.apply_dialog(&ctx, craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::NewProject(draft)), None);
+    let target = parent.path().join("New");
+    std::fs::create_dir(&target).unwrap();
+    std::fs::write(target.join("sentinel.txt"), "keep").unwrap();
+    app.apply_confirmation(&ctx, dialogs::ConfirmChoice::Continue);
+    assert!(!target.join("main.tex").exists());
+    assert_eq!(std::fs::read_to_string(target.join("sentinel.txt")).unwrap(), "keep");
+    assert!(app.new_project_draft.as_ref().unwrap().error.is_some());
+}
+
+#[test]
+fn project_workspace_does_not_replace_global_layout_defaults() {
+    let root = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("main.tex"), "main").unwrap();
+    let mut app = TypesetCraftApp::empty();
+    app.workspace_dir = Some(state.path().into());
+    app.open_project(root.path().into(), None, false);
+    app.pane_layout = PaneLayout::PdfOnly;
+    app.show_left = false;
+    app.editor_mode = EditorMode::Visual;
+    app.sync_settings(&host_context());
+    assert_eq!(app.saved_settings.pane_layout, PaneLayout::Split);
+    assert!(app.saved_settings.show_left);
+    assert_eq!(app.saved_settings.editor_view, EditorMode::Source);
+}
+
+#[test]
+fn hidden_splitters_keep_restore_pending_until_each_panel_is_shown() {
+    let ctx = host_context();
+    let mut app = TypesetCraftApp::empty();
+    app.workspace_panels = [310.0, 610.0];
+    app.workspace_panels_pending = [true, true];
+    let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+        app.show_left_panel(ui);
+    });
+    output.textures_delta.clear();
+    assert_eq!(app.workspace_panels_pending, [false, true]);
+    let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+        app.show_right_panel(ui);
+    });
+    output.textures_delta.clear();
+    assert_eq!(app.workspace_panels_pending, [false, false]);
+}
+
+#[test]
+fn workspace_captures_the_caret_reported_by_the_current_editor_frame() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("main.tex"), "one\ntwo\nthree\n").unwrap();
+    let ctx = host_context();
+    let mut app = TypesetCraftApp::empty();
+    app.open_project(root.path().into(), None, false);
+    app.autosave = false;
+    let mut frames = Frames::new(&ctx);
+    frames.step(&mut app, vec![]);
+    frames.step(&mut app, vec![]);
+    let (path, id) = app.editor_id.clone().unwrap();
+    ctx.memory_mut(|memory| memory.request_focus(id));
+    let mut state = egui::text_edit::TextEditState::load(&ctx, id).unwrap();
+    state.cursor.set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(8))));
+    state.store(&ctx, id);
+    frames.step(&mut app, vec![]);
+    assert_eq!(app.workspace_tabs.get(&path).unwrap().caret, app.cursor_char);
+    assert_eq!(app.cursor_char, 8);
+}
+
+#[test]
+fn tab_restore_consumes_saved_viewport_with_caret_in_one_frame() {
+    for line_editor in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("main.tex"), "a line of text\n".repeat(300)).unwrap();
+        let ctx = host_context();
+        let mut app = TypesetCraftApp::empty();
+        app.open_project(root.path().into(), None, false);
+        app.autosave = false;
+        if line_editor {
+            app.line_editor = Some(line_editor::LineEditor::default());
+        }
+        let mut frames = Frames::new(&ctx);
+        frames.step(&mut app, vec![]);
+        frames.step(&mut app, vec![]);
+        let path = app.session.active_document().unwrap().path.clone();
+        app.workspace_tabs.insert(path.clone(), workspace::Tab { path: "main.tex".into(), caret: 0, scroll: [0.0, 900.0] });
+        app.activate_document();
+        frames.step(&mut app, vec![]);
+        assert!(app.workspace_scroll_pending.is_none());
+        assert_eq!(app.workspace_tabs[&path].caret, 0);
+        assert!((app.workspace_tabs[&path].scroll[1] - 900.0).abs() < 1.0);
+        app.open_file_at(&path, 200);
+        frames.step(&mut app, vec![]);
+        assert!(app.workspace_tabs[&path].scroll[1] > 900.0);
+    }
+}
+
+#[test]
+fn empty_pdf_checkpoint_keeps_new_zoom_and_deferred_page() {
+    let root = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("main.tex"), "main").unwrap();
+    let mut app = TypesetCraftApp::empty();
+    app.workspace_dir = Some(state.path().into());
+    app.open_project(root.path().into(), None, false);
+    app.workspace_pdf_pending = Some(9);
+    app.pdf.restore_workspace_view((9, 1.5, false));
+    app.pdf.zoom_in();
+    app.checkpoint_workspace(true);
+    let view = app.workspace_saved.as_ref().unwrap().pdf;
+    assert_eq!(view.0, 9);
+    assert!((view.1 - 1.8).abs() < 0.001);
+    assert!(!view.2);
+}
+
+#[test]
+fn later_on_recovery_resumes_workspace_checkpoints() {
+    let root = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    let recovery = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("main.tex"), "disk").unwrap();
+    let mut app = TypesetCraftApp::empty();
+    app.workspace_dir = Some(state.path().into());
+    app.session = Session::with_recovery(recovery.path().into());
+    app.open_project(root.path().into(), None, false);
+    app.session.execute("file.insert", &serde_json::json!({"text":"x".repeat(600)})).unwrap();
+    app.session.checkpoint_recovery().unwrap();
+    app.cursor_char = 500;
+    app.checkpoint_workspace(true);
+    drop(app);
+    let mut app = TypesetCraftApp::empty();
+    app.workspace_dir = Some(state.path().into());
+    app.session = Session::with_recovery(recovery.path().into());
+    app.open_project(root.path().into(), None, false);
+    let ctx = host_context();
+    app.confirm(&ctx, Confirmation::RecoverDrafts);
+    app.apply_confirmation(&ctx, dialogs::ConfirmChoice::Cancel);
+    assert!(!app.workspace_restore_pending);
+    assert!(app.workspace_recovery_active.is_none());
+    app.cursor_char = 2;
+    app.checkpoint_workspace(true);
+    assert_eq!(app.workspace_saved.as_ref().unwrap().tabs[0].caret, 2);
+}
+
+#[test]
+fn crash_later_then_manual_restore_keeps_draft_navigation_and_sources() {
+    let root = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    let recovery = tempfile::tempdir().unwrap();
+    for name in ["main.tex", "chapter.tex"] {
+        std::fs::write(root.path().join(name), "disk").unwrap();
+    }
+    let mut app = TypesetCraftApp::empty();
+    app.workspace_dir = Some(state.path().into());
+    app.session = Session::with_recovery(recovery.path().into());
+    app.open_project(root.path().into(), None, false);
+    app.session.execute("file.insert", &serde_json::json!({"text":"x\n".repeat(600)})).unwrap();
+    app.open_file(root.path().join("chapter.tex"));
+    app.session.execute("file.insert", &serde_json::json!({"text":"chapter draft"})).unwrap();
+    app.set_active_document(0);
+    let main = app.session.active_document().unwrap().path.clone();
+    app.workspace_tabs.insert(main.clone(), workspace::Tab { path: "main.tex".into(), caret: 500, scroll: [0.0, 800.0] });
+    app.cursor_char = 500;
+    app.session.checkpoint_recovery().unwrap();
+    app.checkpoint_workspace(true);
+    drop(app); // crash-equivalent: no recovery.finish or source save
+    let mut app = TypesetCraftApp::empty();
+    app.workspace_dir = Some(state.path().into());
+    app.session = Session::with_recovery(recovery.path().into());
+    app.open_project(root.path().into(), None, false);
+    let ctx = host_context();
+    app.confirm(&ctx, Confirmation::RecoverDrafts);
+    app.apply_confirmation(&ctx, dialogs::ConfirmChoice::Cancel);
+    let mut frames = Frames::new(&ctx);
+    frames.step(&mut app, vec![]);
+    frames.step(&mut app, vec![]);
+    let chapter = root.path().join("chapter.tex").canonicalize().unwrap();
+    app.recovery_tabs.insert(chapter, workspace::Tab { path: "chapter.tex".into(), caret: 7, scroll: [0.0, 70.0] });
+    app.finish_release(&ctx, Release::CloseTab(1), false);
+    app.checkpoint_workspace(true);
+    let saved = app.workspace_saved.as_ref().unwrap();
+    let closed = saved.drafts.iter().find(|tab| tab.path == Path::new("chapter.tex")).unwrap();
+    assert_eq!((closed.caret, closed.scroll), (7, [0.0, 70.0]));
+    assert!(saved.tabs[0].caret <= 4);
+    let draft = saved.drafts.iter().find(|tab| tab.path == Path::new("main.tex")).unwrap();
+    assert_eq!(draft.caret, 500);
+    assert_eq!(draft.scroll, [0.0, 800.0]);
+    // The draft position also survives closing and reopening before the manual restore.
+    drop(app);
+    let mut app = TypesetCraftApp::empty();
+    app.workspace_dir = Some(state.path().into());
+    app.session = Session::with_recovery(recovery.path().into());
+    app.open_project(root.path().into(), None, false);
+    app.confirm(&ctx, Confirmation::RecoverDrafts);
+    app.apply_confirmation(&ctx, dialogs::ConfirmChoice::Cancel);
+    app.confirm(&ctx, Confirmation::RecoverDrafts);
+    let revision = app.session.revision();
+    app.apply_confirmation(&ctx, dialogs::ConfirmChoice::Continue);
+    assert_eq!(app.session.active_document().unwrap().path, main);
+    assert_eq!(app.cursor_char, 500);
+    assert_eq!(app.workspace_scroll_pending.as_ref().unwrap().1, [0.0, 800.0]);
+    assert!(app.session.revision() > revision);
+    assert_eq!(app.recovery_autosave.len(), 2);
+    assert!(app.session.documents().iter().all(|doc| doc.dirty));
+    for name in ["main.tex", "chapter.tex"] {
+        assert_eq!(std::fs::read_to_string(root.path().join(name)).unwrap(), "disk");
+    }
+}
+
+#[test]
+fn discarding_recovery_does_not_cancel_an_unrelated_autosave() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("main.tex"), "disk").unwrap();
+    let mut app = TypesetCraftApp::empty();
+    app.open_project(root.path().into(), None, false);
+    app.session.execute("file.insert", &serde_json::json!({"text":"unrelated"})).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(1);
+    app.autosave_deadline = Some(deadline);
+    let seen = app.autosave_revision;
+    let ctx = host_context();
+    app.confirm(&ctx, Confirmation::RecoverDrafts);
+    app.apply_confirmation(&ctx, dialogs::ConfirmChoice::Save);
+    assert_eq!(app.autosave_deadline, Some(deadline));
+    assert_eq!(app.autosave_revision, seen);
+}
+
+#[test]
+fn autosave_publishes_unrelated_edits_but_not_a_restored_draft() {
+    let root = tempfile::tempdir().unwrap();
+    let recovery = tempfile::tempdir().unwrap();
+    for name in ["main.tex", "other.tex"] {
+        std::fs::write(root.path().join(name), "disk").unwrap();
+    }
+    let mut app = TypesetCraftApp::empty();
+    app.session = Session::with_recovery(recovery.path().into());
+    app.open_project(root.path().into(), None, false);
+    app.session.execute("file.insert", &serde_json::json!({"text":"draft text"})).unwrap();
+    app.session.checkpoint_recovery().unwrap();
+    drop(app);
+    let mut app = TypesetCraftApp::empty();
+    app.session = Session::with_recovery(recovery.path().into());
+    app.open_project(root.path().into(), None, false);
+    let ctx = host_context();
+    app.confirm(&ctx, Confirmation::RecoverDrafts);
+    app.apply_confirmation(&ctx, dialogs::ConfirmChoice::Continue);
+    app.open_file(root.path().join("other.tex"));
+    app.session.execute("file.insert", &serde_json::json!({"text":"ordinary edit"})).unwrap();
+    app.autosave_revision = app.session.revision();
+    app.autosave_deadline = Instant::now().checked_sub(Duration::from_secs(1));
+    app.autosave_tick(&ctx);
+    assert!(std::fs::read_to_string(root.path().join("other.tex")).unwrap().contains("ordinary edit"));
+    assert_eq!(std::fs::read_to_string(root.path().join("main.tex")).unwrap(), "disk");
+    assert!(app.session.documents().iter().any(|document| document.relative == "main.tex" && document.dirty));
+    // After the explicit Save publishes the draft, later edits autosave again.
+    assert!(app.write_files(true));
+    app.set_active_document(0);
+    app.session.execute("file.insert", &serde_json::json!({"text":"after save"})).unwrap();
+    app.autosave_revision = app.session.revision();
+    app.autosave_deadline = Instant::now().checked_sub(Duration::from_secs(1));
+    app.autosave_tick(&ctx);
+    assert!(std::fs::read_to_string(root.path().join("main.tex")).unwrap().contains("after save"));
+}
+
+#[test]
+fn renaming_a_restored_draft_keeps_it_out_of_autosave() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("main.tex"), "disk").unwrap();
+    let mut app = TypesetCraftApp::empty();
+    app.open_project(root.path().into(), None, false);
+    let old = app.session.active_document().unwrap().path.clone();
+    app.recovery_autosave.insert(old.clone());
+    app.recovery_tabs.insert(old.clone(), workspace::Tab { path: "main.tex".into(), caret: 3, scroll: [0.0, 9.0] });
+    app.workspace_tabs.insert(old.clone(), workspace::Tab { path: "main.tex".into(), caret: 4, scroll: [0.0, 10.0] });
+    app.apply_file_action(FileActionState {
+        action: FileAction::Rename,
+        target: Some("main.tex".into()),
+        path: "renamed.tex".into(),
+        error: None,
+        focus: false,
+    });
+    let new = root.path().join("renamed.tex").canonicalize().unwrap();
+    assert!(!app.recovery_autosave.contains(&old));
+    assert!(app.recovery_autosave.contains(&new));
+    assert!(!app.recovery_tabs.contains_key(&old));
+    assert_eq!(app.recovery_tabs[&new].caret, 3);
+    assert_eq!(app.workspace_tabs[&new].scroll, [0.0, 10.0]);
+}
+
+#[test]
+fn discarding_a_restored_tab_clears_its_autosave_exclusion() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("main.tex"), "disk").unwrap();
+    let mut app = TypesetCraftApp::empty();
+    app.open_project(root.path().into(), None, false);
+    let path = app.session.active_document().unwrap().path.clone();
+    app.session.execute("file.insert", &serde_json::json!({"text":"draft"})).unwrap();
+    app.recovery_autosave.insert(path.clone());
+    app.finish_release(&host_context(), Release::CloseTab(0), true);
+    assert!(!app.recovery_autosave.contains(&path));
+}
+
+#[test]
+fn checkpoint_retries_a_failing_state_folder_without_a_repeating_toast() {
+    let root = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("main.tex"), "main").unwrap();
+    let unusable = state.path().join("not-a-directory");
+    std::fs::write(&unusable, "file").unwrap();
+    let mut app = TypesetCraftApp::empty();
+    app.workspace_dir = Some(unusable);
+    app.open_project(root.path().into(), None, false);
+    app.cursor_char = 1;
+    app.checkpoint_workspace(true);
+    let first = app.workspace_error.clone().expect("first failure reported").0;
+    app.cursor_char = 2;
+    app.checkpoint_workspace(true);
+    // The caret changed, but the same failure is retried silently.
+    assert_eq!(app.workspace_error.as_ref().map(|(message, _)| message.as_str()), Some(first.as_str()));
+    assert!(app.workspace_saved.is_none());
+}
+
+#[test]
+fn missing_saved_active_tab_restores_the_current_tabs_position() {
+    let root = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    for name in ["main.tex", "section.tex"] {
+        std::fs::write(root.path().join(name), "long enough source").unwrap();
+    }
+    let mut app = TypesetCraftApp::empty();
+    app.workspace_dir = Some(state.path().into());
+    app.open_project(root.path().into(), None, false);
+    app.open_file(root.path().join("section.tex"));
+    let main = root.path().join("main.tex").canonicalize().unwrap();
+    app.workspace_tabs.insert(main, workspace::Tab { path: "main.tex".into(), caret: 7, scroll: [0.0, 42.0] });
+    app.cursor_char = 9;
+    app.checkpoint_workspace(true);
+    drop(app);
+    std::fs::remove_file(root.path().join("section.tex")).unwrap();
+    let mut app = TypesetCraftApp::empty();
+    app.workspace_dir = Some(state.path().into());
+    app.open_project(root.path().into(), None, false);
+    assert_eq!(app.session.documents().len(), 1);
+    assert_eq!(app.cursor_char, 7);
+    assert_eq!(app.workspace_scroll_pending.as_ref().unwrap().1, [0.0, 42.0]);
+}
+
+#[test]
+fn main_selector_lists_files_added_after_the_project_opened() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("main.tex"), "main").unwrap();
+    let mut app = TypesetCraftApp::empty();
+    app.open_project(root.path().into(), None, false);
+    std::fs::write(root.path().join("added.tex"), "added").unwrap();
+    app.open_main_selector();
+    let Some(dialogs::AppDialog::MainSelector { candidates, .. }) = app.dialogs.get_mut::<dialogs::AppDialog>() else {
+        panic!("selector not open");
+    };
+    assert!(candidates.iter().any(|path| path == Path::new("added.tex")));
+}
+
+#[test]
+fn resuming_without_open_tabs_reopens_the_project() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("main.tex"), "main").unwrap();
+    let ctx = host_context();
+    let state = tempfile::tempdir().unwrap();
+    let mut app = TypesetCraftApp::empty();
+    app.workspace_dir = Some(state.path().into());
+    app.open_project(root.path().into(), None, false);
+    app.autosave = false;
+    app.finish_release(&ctx, Release::CloseTab(0), false);
+    app.checkpoint_workspace(true);
+    assert!(app.session.documents().is_empty());
+    std::fs::write(root.path().join("added.tex"), "added").unwrap();
+    app.request_release(&ctx, Release::Open { root: root.path().into(), main: None });
+    assert!(app.pending.is_none());
+    assert_eq!(app.session.documents().len(), 1);
+    assert!(app.session.project().unwrap().files().iter().any(|file| file.relative == "added.tex"));
+    assert_eq!(app.screen, Screen::Editor);
+}
+
+#[test]
+fn resuming_keeps_its_main_when_new_files_make_detection_ambiguous() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("notes.tex"), "\\documentclass{article}\\begin{document}x\\end{document}").unwrap();
+    let ctx = host_context();
+    let mut app = TypesetCraftApp::empty();
+    app.open_project(root.path().into(), None, false);
+    app.autosave = false;
+    std::fs::write(root.path().join("draft.tex"), "\\documentclass{article}\\begin{document}y\\end{document}").unwrap();
+    app.request_release(&ctx, Release::Open { root: root.path().into(), main: None });
+    assert!(app.pending.is_none());
+    assert!(!app.host_has_dialog(dialogs::MAIN_RESOLVER));
+    assert_eq!(app.session.project().unwrap().main_relative(), "notes.tex");
+    assert_eq!(app.screen, Screen::Editor);
+}
+
+#[test]
+fn resuming_the_same_project_refreshes_files_added_outside() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("main.tex"), "main").unwrap();
+    let ctx = host_context();
+    let mut app = TypesetCraftApp::empty();
+    app.open_project(root.path().into(), None, false);
+    app.autosave = false;
+    std::fs::write(root.path().join("added.tex"), "added").unwrap();
+    app.request_release(&ctx, Release::Open { root: root.path().into(), main: None });
+    assert!(app.session.project().unwrap().files().iter().any(|file| file.relative == "added.tex"));
+    std::fs::write(root.path().join("typesetcraft.toml"), "shell_escape = true\n").unwrap();
+    app.request_release(&ctx, Release::Open { root: root.path().into(), main: None });
+    assert!(app.session.project().unwrap().config().shell_escape);
+}
+
+#[test]
+fn explicit_main_with_no_open_tabs_still_switches() {
+    let root = tempfile::tempdir().unwrap();
+    for name in ["a.tex", "b.tex"] {
+        std::fs::write(root.path().join(name), "source").unwrap();
+    }
+    std::fs::write(root.path().join("typesetcraft.toml"), "main = 'a.tex'\n").unwrap();
+    let ctx = host_context();
+    let mut app = TypesetCraftApp::empty();
+    app.open_project(root.path().into(), None, false);
+    app.autosave = false;
+    app.finish_release(&ctx, Release::CloseTab(0), false);
+    app.request_release(&ctx, Release::Open { root: root.path().into(), main: Some("b.tex".into()) });
+    assert!(app.pending.is_none());
+    assert_eq!(app.session.project().unwrap().main_relative(), "b.tex");
+    assert!(app.session.documents().iter().any(|document| document.relative == "b.tex"));
+}
+
+#[test]
+fn opening_the_active_main_selects_its_tab() {
+    let root = tempfile::tempdir().unwrap();
+    for name in ["main.tex", "section.tex"] {
+        std::fs::write(root.path().join(name), "source").unwrap();
+    }
+    let ctx = host_context();
+    let mut app = TypesetCraftApp::empty();
+    app.open_project(root.path().into(), None, false);
+    app.autosave = false;
+    app.open_file(root.path().join("section.tex"));
+    app.request_release(&ctx, Release::Open { root: root.path().into(), main: Some("main.tex".into()) });
+    assert_eq!(app.session.active_document().unwrap().relative, "main.tex");
+}
+
+#[test]
+fn a_leftover_wizard_draft_takes_the_entry_points_template() {
+    let ctx = host_context();
+    let mut app = TypesetCraftApp::empty();
+    let mut draft = project_flow::NewProject::new(TemplateKind::TypstNote);
+    draft.name = "kept".into();
+    app.new_project_draft = Some(draft);
+    app.show_new_project_dialog(&ctx, TemplateKind::Article);
+    let Some(dialogs::AppDialog::NewProject { state }) = app.dialogs.get_mut::<dialogs::AppDialog>() else {
+        panic!("wizard not reopened");
+    };
+    assert_eq!(state.name, "kept");
+    assert!(state.template == TemplateKind::Article);
+}
+
+#[test]
+fn an_unreadable_workspace_is_kept_as_invalid() {
+    let root = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("main.tex"), "main").unwrap();
+    let root_path = root.path().canonicalize().unwrap();
+    let path = workspace::filename(state.path(), &root_path, Path::new("main.tex"));
+    std::fs::write(&path, b"not json").unwrap();
+    let mut app = TypesetCraftApp::empty();
+    app.workspace_dir = Some(state.path().into());
+    app.open_project(root.path().into(), None, false);
+    assert!(!path.exists());
+    assert!(state.path().join(format!("{}.invalid", path.file_name().unwrap().to_string_lossy())).exists());
+    assert!(app.toast.as_ref().is_some_and(|toast| toast.error));
+}
+
+#[test]
+fn closing_last_tab_persists_empty_workspace() {
+    let root = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("main.tex"), "main").unwrap();
+    let mut app = TypesetCraftApp::empty();
+    app.workspace_dir = Some(state.path().into());
+    app.open_project(root.path().into(), None, false);
+    app.checkpoint_workspace(true);
+    app.finish_release(&host_context(), Release::CloseTab(0), false);
+    app.checkpoint_workspace(true);
+    drop(app);
+    let mut app = TypesetCraftApp::empty();
+    app.workspace_dir = Some(state.path().into());
+    app.open_project(root.path().into(), None, false);
+    assert!(app.session.documents().is_empty());
+    assert!(app.session.active_document().is_none());
+}
+
+#[test]
+fn editor_shortcuts_leave_the_open_wizard_alone() {
+    let ctx = host_context();
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("main.tex"), "main").unwrap();
+    let mut app = TypesetCraftApp::empty();
+    app.open_project(root.path().into(), None, false);
+    app.autosave = false;
+    app.show_new_project_dialog(&ctx, TemplateKind::Article);
+    let mut frames = Frames::new(&ctx);
+    frames.step(&mut app, vec![]);
+    frames.step_with(
+        &mut app,
+        vec![egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::COMMAND }],
+        egui::Modifiers::COMMAND,
+    );
+    assert!(app.pending.is_none());
+    assert!(app.host_has_dialog(dialogs::NEW_PROJECT));
+    assert!(!app.host_has_dialog(dialogs::CONFIRMATION));
+}
+
+#[test]
+fn escape_frame_reopens_wizard_and_clears_reset_intent() {
+    let ctx = host_context();
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("main.tex"), "main").unwrap();
+    let mut app = TypesetCraftApp::empty();
+    app.open_project(root.path().into(), None, false);
+    app.autosave = false;
+    app.new_project_draft = Some(project_flow::NewProject::new(TemplateKind::Article));
+    app.main_reset_pending = Some(root.path().into());
+    app.confirm(&ctx, Confirmation::Release(Release::NewProject(root.path().join("new"), TemplateKind::Article)));
+    let mut frames = Frames::new(&ctx);
+    frames.step(&mut app, vec![]);
+    frames.step(&mut app, vec![]);
+    frames.step(
+        &mut app,
+        vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }],
+    );
+    assert!(app.pending.is_none());
+    assert!(app.main_reset_pending.is_none());
+    assert!(app.host_has_dialog(dialogs::NEW_PROJECT));
+}
+
+#[test]
+fn main_reset_save_failure_disarms_intent() {
+    let root = tempfile::tempdir().unwrap();
+    let main = root.path().join("main.tex");
+    std::fs::write(&main, "source").unwrap();
+    let mut app = TypesetCraftApp::empty();
+    let ctx = host_context();
+    app.open_project(root.path().into(), None, false);
+    app.session.execute("file.insert", &serde_json::json!({"text":"dirty"})).unwrap();
+    std::fs::write(&main, "external").unwrap();
+    app.main_reset_pending = Some(root.path().into());
+    app.confirm(&ctx, Confirmation::Release(Release::Open { root: root.path().into(), main: Some("main.tex".into()) }));
+    app.apply_confirmation(&ctx, dialogs::ConfirmChoice::Save);
+    assert!(app.main_reset_pending.is_none());
+    assert!(app.session.active_document().unwrap().dirty);
+    assert_eq!(std::fs::read_to_string(main).unwrap(), "external");
+}
+
+#[test]
+fn unfinished_wizard_folder_can_retry_only_while_owned_and_empty() {
+    let parent = tempfile::tempdir().unwrap();
+    let mut draft = project_flow::NewProject::new(TemplateKind::Article);
+    draft.name = "Retry".into();
+    draft.location = parent.path().display().to_string();
+    let target = draft.target().unwrap();
+    std::fs::create_dir(&target).unwrap();
+    draft.unfinished = Some((target.clone(), std::sync::Arc::new(same_file::Handle::from_path(&target).unwrap())));
+    assert_eq!(draft.target().unwrap(), target);
+    std::fs::write(target.join("external.txt"), "keep").unwrap();
+    assert!(draft.target().is_err());
+    std::fs::remove_file(target.join("external.txt")).unwrap();
+    let mut app = TypesetCraftApp::empty();
+    app.new_project_draft = Some(draft);
+    app.finish_release(&host_context(), Release::NewProject(target.clone(), TemplateKind::Article), false);
+    assert_eq!(std::fs::read_to_string(target.join("main.tex")).unwrap(), TemplateKind::Article.content());
+}
+
+#[test]
+fn wizard_errors_are_announced_as_live_feedback() {
+    let ctx = host_context();
+    let mut app = TypesetCraftApp::empty();
+    let mut draft = project_flow::NewProject::new(TemplateKind::Article);
+    draft.error = Some("Validation failed".into());
+    app.dialogs.open(dialogs::AppDialog::NewProject { state: draft });
+    let mut frames = Frames::new(&ctx);
+    frames.step(&mut app, vec![]);
+    let tree = frames.step(&mut app, vec![]);
+    assert!(
+        tree.nodes
+            .iter()
+            .any(|(_, node)| node.label().or(node.value()) == Some("Validation failed") && node.live() == Some(egui::accesskit::Live::Polite))
+    );
 }
 
 #[test]
@@ -1394,7 +2589,7 @@ fn overleaf_shortcuts_format_and_compile() {
 /// inside that page's document node. Needs the sample's built PDF; skipped without one.
 #[test]
 fn pdf_pages_expose_their_text_lines_to_screen_readers() {
-    let Some(sample) = sample_dir().filter(|sample| sample.join("main.pdf").is_file()) else { return };
+    let Some(sample) = checkout_sample() else { return };
     let ctx = crate::fonts::test_context();
     ctx.enable_accesskit();
     let copy = sample_copy();
@@ -1409,7 +2604,10 @@ fn pdf_pages_expose_their_text_lines_to_screen_readers() {
     let mut found = None;
     for _ in 0..100 {
         let tree = frames.step(&mut app, vec![]);
-        let page = tree.nodes.iter().find(|(_, node)| node.role() == egui::Role::Document && node.label() == Some("Page 1 of 3"));
+        let page = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| node.role() == egui::Role::Document && node.label().is_some_and(|label| label.starts_with("Page 1 of ")));
         if let Some((page, node)) = page
             && let Some(line) = node.children().iter().find_map(|child| {
                 tree.nodes
@@ -1431,7 +2629,7 @@ fn pdf_pages_expose_their_text_lines_to_screen_readers() {
 /// selection too. Needs the sample's built PDF; skipped without one.
 #[test]
 fn pdf_text_is_read_and_selected_by_keyboard() {
-    let Some(sample) = sample_dir().filter(|sample| sample.join("main.pdf").is_file()) else { return };
+    let Some(sample) = checkout_sample() else { return };
     let ctx = crate::fonts::test_context();
     ctx.enable_accesskit();
     let copy = sample_copy();
@@ -1446,7 +2644,7 @@ fn pdf_text_is_read_and_selected_by_keyboard() {
     let page = |tree: &egui::accesskit::TreeUpdate| {
         tree.nodes
             .iter()
-            .find(|(_, node)| node.role() == egui::Role::Document && node.label() == Some("Page 1 of 3"))
+            .find(|(_, node)| node.role() == egui::Role::Document && node.label().is_some_and(|label| label.starts_with("Page 1 of ")))
             .map(|(id, node)| (*id, node.clone()))
     };
     let mut target = None;

@@ -284,6 +284,7 @@ impl Session {
             }
         }
         let conflicts = docs.iter().filter(|(conflict, _)| *conflict).count();
+        let changed = !docs.is_empty();
         store.pending.clear();
         for (_, doc) in docs {
             if let Some(index) = self.documents.iter().position(|open| open.path == doc.path) {
@@ -293,6 +294,12 @@ impl Session {
                 self.documents.push(doc);
                 self.active = Some(self.documents.len() - 1);
             }
+        }
+        if changed {
+            self.revision += 1;
+            // Restored text adds labels, commands and citations the indexes have not seen.
+            self.refresh_labels();
+            self.refresh_bibliography();
         }
         self.recovery_dirty = true;
         Ok(conflicts)
@@ -616,12 +623,25 @@ impl Session {
         let path = project.root().join(relative);
         if new {
             let parent = path.parent().ok_or_else(|| EngineError::Io("the file has no parent folder".into()))?;
-            fs::create_dir_all(parent).map_err(|error| EngineError::Io(format!("{}: {error}", parent.display())))?;
-            let parent = parent.canonicalize().map_err(|error| EngineError::Io(format!("{}: {error}", parent.display())))?;
-            if !project.contains(&parent) {
+            let mut existing = parent;
+            while !existing.exists() {
+                existing = existing.parent().ok_or_else(|| EngineError::Io("the file would be outside the project".into()))?;
+            }
+            let canonical = existing.canonicalize().map_err(|error| EngineError::Io(format!("{}: {error}", existing.display())))?;
+            if !project.contains(&canonical) {
                 return Err(EngineError::Io("the file would be outside the project".into()));
             }
-            let path = parent.join(relative.file_name().ok_or(EngineError::NoProject)?);
+            let suffix = parent.strip_prefix(existing).map_err(|error| EngineError::Io(error.to_string()))?;
+            let destination_parent = canonical.join(suffix);
+            let depth = destination_parent
+                .strip_prefix(project.root())
+                .map_err(|_| EngineError::Io("the file would be outside the project".into()))?
+                .components()
+                .count();
+            if depth > 12 {
+                return Err(EngineError::Io("the file would exceed the project scan depth limit".into()));
+            }
+            let path = destination_parent.join(relative.file_name().ok_or(EngineError::NoProject)?);
             if path.exists() {
                 return Err(EngineError::Io(format!("{} already exists", path.display())));
             }
@@ -636,20 +656,20 @@ impl Session {
     }
 
     pub fn create_file(&mut self, relative: &str, text: &str) -> Result<Value> {
-        let path = self.project_file(relative, true)?;
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-            .map_err(|error| EngineError::Io(format!("{}: {error}", path.display())))?;
-        file.write_all(text.as_bytes()).map_err(|error| EngineError::Io(format!("{}: {error}", path.display())))?;
-        if let Some(project) = self.project.as_mut() {
-            project.refresh_files()?;
+        if self.project.as_ref().is_some_and(|project| project.files().len() >= 4000) {
+            return Err(EngineError::Io("the project scan file limit has been reached".into()));
         }
-        self.refresh_labels();
-        self.revision = self.revision.wrapping_add(1);
+        let path = self.project_file(relative, true)?;
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|error| EngineError::Io(error.to_string()))?;
+        }
+        let mut file =
+            tempfile::NamedTempFile::new_in(path.parent().ok_or(EngineError::NoProject)?).map_err(|error| EngineError::Io(error.to_string()))?;
+        file.write_all(text.as_bytes()).map_err(|error| EngineError::Io(format!("{}: {error}", path.display())))?;
+        file.persist_noclobber(&path).map_err(|error| EngineError::Io(error.error.to_string()))?;
+        let warning = self.finish_file_mutation(None, Some(&path));
         let relative = self.project.as_ref().map(|project| project.relative(&path)).unwrap_or_default();
-        Ok(json!({ "path": path, "relative": relative }))
+        Ok(json!({ "path": path, "relative": relative, "warning": warning }))
     }
 
     pub fn import_file(&mut self, source: &Path, relative: Option<&str>) -> Result<Value> {
@@ -668,32 +688,58 @@ impl Session {
                 .map(|name| name.to_string_lossy().into_owned())
                 .ok_or_else(|| EngineError::Io("the import source has no file name".into()))?,
         };
+        if self.project.as_ref().is_some_and(|project| project.files().len() >= 4000) {
+            return Err(EngineError::Io("the project scan file limit has been reached".into()));
+        }
         let target = self.project_file(&relative, true)?;
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent).map_err(|error| EngineError::Io(error.to_string()))?;
+        }
         let mut input = fs::File::open(&source).map_err(|error| EngineError::Io(format!("{}: {error}", source.display())))?;
-        let mut output = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&target)
-            .map_err(|error| EngineError::Io(format!("{}: {error}", target.display())))?;
-        if let Err(error) = std::io::copy(&mut input, &mut output) {
-            drop(output);
-            let _ = fs::remove_file(&target);
-            return Err(EngineError::Io(format!("{}: {error}", target.display())));
+        let mut output =
+            tempfile::NamedTempFile::new_in(target.parent().ok_or(EngineError::NoProject)?).map_err(|error| EngineError::Io(error.to_string()))?;
+        let bytes = std::io::copy(&mut std::io::Read::take(&mut input, 64 * 1024 * 1024 + 1), &mut output)
+            .map_err(|error| EngineError::Io(error.to_string()))?;
+        if bytes > 64 * 1024 * 1024 {
+            return Err(EngineError::Io("the import source grew beyond 64 MiB".into()));
         }
-        drop(output);
-        if let Some(project) = self.project.as_mut() {
-            project.refresh_files()?;
-        }
-        self.refresh_labels();
-        self.revision = self.revision.wrapping_add(1);
+        output.persist_noclobber(&target).map_err(|error| EngineError::Io(error.error.to_string()))?;
+        let warning = self.finish_file_mutation(None, Some(&target));
         let relative = self.project.as_ref().map(|project| project.relative(&target)).unwrap_or_default();
-        Ok(json!({ "path": target, "relative": relative, "bytes": metadata.len() }))
+        Ok(json!({ "path": target, "relative": relative, "bytes": bytes, "warning": warning }))
     }
 
     pub fn rename_file(&mut self, from: &str, to: &str) -> Result<Value> {
+        let mut preflight = self.project.as_ref().ok_or(EngineError::NoProject)?.clone();
+        preflight.refresh_files()?;
         let from_path = self.project_file(from, false)?;
         let to_path = self.project_file(to, true)?;
-        fs::rename(&from_path, &to_path).map_err(|error| EngineError::Io(format!("{}: {error}", from_path.display())))?;
+        if self
+            .recovery
+            .as_ref()
+            .is_some_and(|store| store.pending.iter().any(|draft| rename_paths_conflict(&store.root.join(&draft.path), &to_path)))
+        {
+            return Err(EngineError::Io("restore or discard the destination recovery draft before renaming".into()));
+        }
+        if self.documents.iter().any(|document| rename_paths_conflict(&document.path, &to_path) && document.path != from_path) {
+            return Err(EngineError::Io("close or save the destination document before renaming".into()));
+        }
+        if configured_main_matches(preflight.root(), &from_path)? {
+            return Err(EngineError::Io("update the configured main in typesetcraft.toml before renaming this document".into()));
+        }
+        if let Some(parent) = to_path.parent() {
+            fs::create_dir_all(parent).map_err(|error| EngineError::Io(error.to_string()))?;
+        }
+        if preflight.main() == from_path && !matches!(FileKind::from_path(&to_path), FileKind::Tex | FileKind::Typst) {
+            return Err(EngineError::Io("the main document must have a TeX or Typst extension".into()));
+        }
+        #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+        rustix::fs::renameat_with(rustix::fs::CWD, &from_path, rustix::fs::CWD, &to_path, rustix::fs::RenameFlags::NOREPLACE)
+            .map_err(|error| EngineError::Io(error.to_string()))?;
+        #[cfg(windows)]
+        rename_noclobber_windows(&from_path, &to_path).map_err(|error| EngineError::Io(error.to_string()))?;
+        #[cfg(not(any(target_os = "linux", target_os = "android", target_vendor = "apple", windows)))]
+        return Err(EngineError::Io("safe no-replace rename is unsupported on this platform".into()));
         let relative = self.project.as_ref().map(|project| project.relative(&to_path)).unwrap_or_default();
         for document in &mut self.documents {
             if document.path == from_path {
@@ -701,35 +747,71 @@ impl Session {
                 document.relative = relative.clone();
             }
         }
-        if let Some(project) = self.project.as_ref()
-            && project.main() == from_path
-        {
-            let root = project.root().to_path_buf();
-            let main = to_path.strip_prefix(&root).map_err(|_| EngineError::Io("the new main file is outside the project".into()))?;
-            self.project = Some(Project::open_with_main(&root, Some(main))?);
-        } else if let Some(project) = self.project.as_mut() {
-            project.refresh_files()?;
+        if let Some(store) = self.recovery.as_mut() {
+            for draft in &mut store.pending {
+                if store.root.join(&draft.path) == from_path {
+                    draft.path = to_path.strip_prefix(&store.root).map_err(|error| EngineError::Io(error.to_string()))?.to_path_buf();
+                }
+            }
         }
-        self.refresh_labels();
-        self.revision = self.revision.wrapping_add(1);
-        Ok(json!({ "path": to_path, "relative": relative }))
+        self.recovery_dirty = true;
+        let mut warning = self.finish_file_mutation(Some(&from_path), Some(&to_path));
+        if let Err(error) = self.checkpoint_recovery() {
+            warning = Some(match warning {
+                Some(scan) => format!("{scan}; {error}"),
+                None => error.to_string(),
+            });
+            self.last_error = warning.clone();
+        }
+        Ok(json!({ "path": to_path, "relative": relative, "warning": warning }))
     }
 
     pub fn delete_file(&mut self, relative: &str) -> Result<Value> {
+        let mut preflight = self.project.as_ref().ok_or(EngineError::NoProject)?.clone();
+        preflight.refresh_files()?;
         let path = self.project_file(relative, false)?;
-        if self.project.as_ref().is_some_and(|project| project.main() == path) {
-            return Err(EngineError::Io("choose another main file before deleting this one".into()));
+        if self.project.as_ref().is_some_and(|project| project.main() == path) || configured_main_matches(preflight.root(), &path)? {
+            return Err(EngineError::Io("choose another main file and update typesetcraft.toml before deleting this one".into()));
         }
         fs::remove_file(&path).map_err(|error| EngineError::Io(format!("{}: {error}", path.display())))?;
         if let Some(index) = self.documents.iter().position(|document| document.path == path) {
             self.close_document_with_discard(index, true);
         }
-        if let Some(project) = self.project.as_mut() {
-            project.refresh_files()?;
+        if let Some(store) = self.recovery.as_mut() {
+            store.pending.retain(|draft| store.root.join(&draft.path) != path);
         }
+        self.recovery_dirty = true;
+        let mut warning = self.finish_file_mutation(Some(&path), None);
+        if let Err(error) = self.checkpoint_recovery() {
+            warning = Some(match warning {
+                Some(scan) => format!("{scan}; {error}"),
+                None => error.to_string(),
+            });
+            self.last_error = warning.clone();
+        }
+        Ok(json!({ "path": path, "warning": warning }))
+    }
+
+    fn finish_file_mutation(&mut self, old: Option<&Path>, new: Option<&Path>) -> Option<String> {
+        let warning = self.project.as_mut().and_then(|project| {
+            let renamed_main = new.is_some() && old.is_some_and(|old| project.main() == old);
+            project.apply_file_mutation(old, new);
+            let mut errors = Vec::new();
+            if renamed_main && let Err(error) = project.reload_config() {
+                errors.push(error.to_string());
+            }
+            if let Err(error) = project.refresh_files() {
+                errors.push(error.to_string());
+            }
+            (!errors.is_empty()).then(|| errors.join("; "))
+        });
+        self.last_error = warning.clone();
         self.refresh_labels();
+        if old.into_iter().chain(new).any(|path| FileKind::from_path(path) == FileKind::Bib) {
+            self.refresh_bibliography();
+        }
         self.revision = self.revision.wrapping_add(1);
-        Ok(json!({ "path": path }))
+        warning
     }
 
     fn refresh_labels(&mut self) {
@@ -738,9 +820,17 @@ impl Session {
         let mut typst_definitions = Vec::new();
         if let Some(project) = &self.project {
             for file in project.files() {
-                if matches!(file.kind, FileKind::Tex | FileKind::Typst)
-                    && let Ok(text) = project.read_text(&file.path)
-                {
+                if !matches!(file.kind, FileKind::Tex | FileKind::Typst) {
+                    continue;
+                }
+                // An open buffer wins: a restored draft's labels are not on disk yet.
+                let text = self
+                    .documents
+                    .iter()
+                    .find(|document| document.path == file.path)
+                    .map(|document| document.text.clone())
+                    .or_else(|| project.read_text(&file.path).ok());
+                if let Some(text) = text {
                     labels.extend(completion::labels(&text, file.kind));
                     match file.kind {
                         FileKind::Tex => tex_definitions.extend(completion::definitions(&text, file.kind)),
@@ -1012,6 +1102,16 @@ impl Session {
         Ok(new_cursor)
     }
 
+    /// Re-scan the project's files while keeping open buffers, after outside changes.
+    pub fn refresh_project(&mut self) -> Result<()> {
+        let Some(project) = self.project.as_mut() else { return Err(EngineError::NoProject) };
+        project.refresh_files()?;
+        project.reload_config()?;
+        self.refresh_labels();
+        self.refresh_bibliography();
+        Ok(())
+    }
+
     pub fn project(&self) -> Option<&Project> {
         self.project.as_ref()
     }
@@ -1207,7 +1307,7 @@ impl Session {
             .filter(|file| dest_canonical.as_ref() != Some(&file.path))
             .map(|file| (file.relative.clone(), file.path.clone()))
             .collect();
-        let count = archive::write_zip(dest, &files).map_err(|error| EngineError::Io(format!("{}: {error}", dest.display())))?;
+        let count = archive::write_zip(dest, project.root(), &files).map_err(|error| EngineError::Io(format!("{}: {error}", dest.display())))?;
         Ok(json!({ "path": dest, "files": count }))
     }
 
@@ -1263,9 +1363,16 @@ impl Session {
     /// Returns how many were written even when one failed, so the caller still snapshots those
     /// before it reports the error.
     fn write_all_dirty(&mut self) -> (usize, Result<()>) {
+        self.write_dirty_except(&[])
+    }
+
+    fn write_dirty_except(&mut self, excluded: &[PathBuf]) -> (usize, Result<()>) {
         let mut saved = 0;
         let mut result = Ok(());
         for index in 0..self.documents.len() {
+            if excluded.contains(&self.documents[index].path) {
+                continue;
+            }
             match self.write_dirty_document(index) {
                 Ok(written) => saved += usize::from(written),
                 Err(error) => {
@@ -1300,7 +1407,12 @@ impl Session {
     /// pause in typing; a snapshot each time read the whole project and wrote it out on the UI
     /// thread, and pushed the older snapshots out of the history within minutes.
     pub fn autosave(&mut self) -> Result<usize> {
-        let (saved, result) = self.write_all_dirty();
+        self.autosave_except(&[])
+    }
+
+    /// Autosave ordinary edits without publishing recovered buffers before explicit Save.
+    pub fn autosave_except(&mut self, excluded: &[PathBuf]) -> Result<usize> {
+        let (saved, result) = self.write_dirty_except(excluded);
         let due = self.last_history_capture.is_none_or(|last| last.elapsed() >= AUTOSAVE_HISTORY_INTERVAL);
         if saved > 0 && due {
             self.capture_history();
@@ -1369,6 +1481,10 @@ impl Session {
 
     pub fn synctex(&self) -> Option<&SyncIndex> {
         self.synctex.as_ref()
+    }
+
+    pub fn recovery_warning_path(&self) -> Option<&Path> {
+        self.recovery.as_ref()?.warning.as_deref()
     }
 
     pub fn last_error(&self) -> Option<&str> {
@@ -1536,6 +1652,19 @@ impl Session {
                 let document = self.documents.get(index).ok_or(EngineError::NoProject)?;
                 Ok(json!({ "path": document.path, "relative": document.relative }))
             }
+            // Views are clean right after a project opens; clearing them in one step avoids one
+            // recovery-snapshot rewrite per tab. Drafts already on disk are left untouched.
+            "file.close_all" => {
+                let discard = params.get("discard").and_then(Value::as_bool) == Some(true);
+                if !discard && self.documents.iter().any(|document| document.dirty) {
+                    return Err(EngineError::UnsavedChanges);
+                }
+                // Like `file.close`: keep dirty buffers as drafts unless the caller discards them.
+                self.write_recovery(None, !discard)?;
+                self.documents.clear();
+                self.active = None;
+                Ok(json!({ "closed": true }))
+            }
             "file.close" => {
                 let index = params
                     .get("index")
@@ -1558,6 +1687,14 @@ impl Session {
                 Ok(json!({ "saved": saved }))
             }
             "file.autosave" => Ok(json!({ "saved": self.autosave()? })),
+            "file.autosave_except" => {
+                let excluded: Vec<PathBuf> = params
+                    .get("paths")
+                    .and_then(Value::as_array)
+                    .map(|paths| paths.iter().filter_map(Value::as_str).map(PathBuf::from).collect())
+                    .unwrap_or_default();
+                Ok(json!({ "saved": self.autosave_except(&excluded)? }))
+            }
             "project.file.import" => {
                 let source = string_param(params, "source")?;
                 let relative = params.get("path").and_then(Value::as_str);
@@ -1694,7 +1831,17 @@ impl Session {
                 Ok(json!({ "entries": entries }))
             }
             "recovery.status" => Ok(json!({ "pending": self.pending_recovery_count() })),
-            "recovery.restore" => Ok(json!({ "conflicts": self.restore_drafts()? })),
+            "recovery.restore" => {
+                let before: Vec<PathBuf> = self.documents.iter().filter(|document| document.dirty).map(|document| document.path.clone()).collect();
+                let conflicts = self.restore_drafts()?;
+                let restored: Vec<String> = self
+                    .documents
+                    .iter()
+                    .filter(|document| document.dirty && !before.contains(&document.path))
+                    .map(|document| document.path.to_string_lossy().into_owned())
+                    .collect();
+                Ok(json!({ "conflicts": conflicts, "restored": restored }))
+            }
             "recovery.discard" => {
                 let store = self.recovery.as_mut().ok_or(EngineError::NoProject)?;
                 let pending = std::mem::take(&mut store.pending);
@@ -1985,6 +2132,160 @@ impl Session {
     }
 }
 
+fn configured_main_matches(root: &Path, path: &Path) -> Result<bool> {
+    let config = typesetcraft_project::ProjectConfig::load(root)?;
+    Ok(config.main.is_some_and(|main| root.join(main).canonicalize().is_ok_and(|configured| configured == path)))
+}
+
+fn rename_paths_conflict(a: &Path, b: &Path) -> bool {
+    if a == b {
+        return true;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        return macos_paths_conflict(a, b).unwrap_or(true);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        fn resolved_spelling(path: &Path) -> Option<PathBuf> {
+            let mut existing = path;
+            let mut suffix = Vec::new();
+            loop {
+                if let Ok(mut canonical) = existing.canonicalize() {
+                    for part in suffix.iter().rev() {
+                        canonical.push(part);
+                    }
+                    return Some(canonical);
+                }
+                suffix.push(existing.file_name()?.to_os_string());
+                existing = existing.parent()?;
+            }
+        }
+        // ponytail: conservatively ignore case even in case-sensitive Windows directories;
+        // add directory case-mode lookup if that distinction is needed.
+        if let (Some(a), Some(b)) = (resolved_spelling(a), resolved_spelling(b)) {
+            let a: Vec<_> = a.as_os_str().encode_wide().collect();
+            let b: Vec<_> = b.as_os_str().encode_wide().collect();
+            return win_text_sys::compare_string_ordinal(&a, &b, win_text_sys::Case::Insensitive)
+                .map_or(true, |order| order == std::cmp::Ordering::Equal);
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    false
+}
+
+#[cfg(target_os = "macos")]
+fn macos_paths_conflict(a: &Path, b: &Path) -> std::io::Result<bool> {
+    use std::os::unix::fs::MetadataExt;
+    fn resolve_parent(path: &Path) -> std::io::Result<(PathBuf, PathBuf)> {
+        let mut existing = path.parent().ok_or_else(|| std::io::Error::other("missing parent"))?;
+        let mut suffix = Vec::new();
+        while !existing.is_dir() {
+            suffix.push(existing.file_name().ok_or_else(|| std::io::Error::other("missing ancestor"))?.to_os_string());
+            existing = existing.parent().ok_or_else(|| std::io::Error::other("missing ancestor"))?;
+        }
+        let anchor = existing.canonicalize()?;
+        let mut resolved = anchor.clone();
+        for component in suffix.iter().rev() {
+            resolved.push(component);
+        }
+        resolved.push(path.file_name().ok_or_else(|| std::io::Error::other("missing filename"))?);
+        Ok((resolved, anchor))
+    }
+    let (a, a_anchor) = resolve_parent(a)?;
+    let (b, b_anchor) = resolve_parent(b)?;
+    if a == b {
+        return Ok(true);
+    }
+    if fs::metadata(&a_anchor)?.dev() != fs::metadata(&b_anchor)?.dev() {
+        return Ok(false);
+    }
+    // Ask the destination volume about missing suffixes, after resolving existing aliases.
+    // A writable destination directory is enough; the common ancestor need not be writable.
+    let mut ancestor = a.parent().ok_or_else(|| std::io::Error::other("missing parent"))?;
+    while !b.starts_with(ancestor) {
+        ancestor = ancestor.parent().ok_or_else(|| std::io::Error::other("no common ancestor"))?;
+    }
+    let first = a.strip_prefix(ancestor).map_err(std::io::Error::other)?;
+    let second = b.strip_prefix(ancestor).map_err(std::io::Error::other)?;
+    if first.components().chain(second.components()).any(|part| !matches!(part, std::path::Component::Normal(_))) {
+        return Err(std::io::Error::other("invalid reservation path"));
+    }
+    macos_probe_names(&b_anchor, first, second).or_else(|_| macos_probe_names(&a_anchor, first, second))
+}
+
+#[cfg(target_os = "macos")]
+fn macos_probe_names(anchor: &Path, first: &Path, second: &Path) -> std::io::Result<bool> {
+    use rustix::fs::{AtFlags, Mode, OFlags, mkdirat, open, openat, statat, unlinkat};
+    use std::{
+        ffi::OsString,
+        os::fd::OwnedFd,
+        sync::atomic::{AtomicU64, Ordering},
+    };
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    struct Probe {
+        // Handles keep every cleanup relative to its original parent, even after a rename.
+        created: Vec<(OwnedFd, OsString, AtFlags)>,
+    }
+    impl Drop for Probe {
+        fn drop(&mut self) {
+            for (parent, name, flags) in self.created.iter().rev() {
+                let _ = unlinkat(parent, name, *flags);
+            }
+        }
+    }
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let anchor = open(anchor, flags, Mode::empty())?;
+    let name = loop {
+        let name = OsString::from(format!(".tcp-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+        match mkdirat(&anchor, &name, Mode::RWXU) {
+            Ok(()) => break name,
+            Err(rustix::io::Errno::EXIST) => continue,
+            Err(error) => return Err(error.into()),
+        }
+    };
+    let mut probe = Probe { created: vec![(anchor.try_clone()?, name.clone(), AtFlags::REMOVEDIR)] };
+    let root = openat(&anchor, &name, flags, Mode::empty())?;
+    let parts: Vec<_> = first.components().collect();
+    let mut dir = root.try_clone()?;
+    for component in &parts[..parts.len() - 1] {
+        let name = component.as_os_str();
+        mkdirat(&dir, name, Mode::RWXU)?;
+        probe.created.push((dir.try_clone()?, name.to_os_string(), AtFlags::REMOVEDIR));
+        dir = openat(&dir, name, flags, Mode::empty())?;
+    }
+    let leaf = parts.last().ok_or_else(|| std::io::Error::other("missing probe name"))?.as_os_str();
+    let file = openat(&dir, leaf, OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::CLOEXEC, Mode::RUSR | Mode::WUSR)?;
+    probe.created.push((dir.try_clone()?, leaf.to_os_string(), AtFlags::empty()));
+    let expected = rustix::fs::fstat(&file)?;
+    let parts: Vec<_> = second.components().collect();
+    let mut dir = root;
+    for component in &parts[..parts.len() - 1] {
+        match openat(&dir, component.as_os_str(), flags, Mode::empty()) {
+            Ok(next) => dir = next,
+            Err(rustix::io::Errno::NOENT) => return Ok(false),
+            Err(error) => return Err(error.into()),
+        }
+    }
+    let leaf = parts.last().ok_or_else(|| std::io::Error::other("missing comparison name"))?.as_os_str();
+    match statat(&dir, leaf, AtFlags::SYMLINK_NOFOLLOW) {
+        Ok(actual) => Ok(expected.st_dev == actual.st_dev && expected.st_ino == actual.st_ino),
+        Err(rustix::io::Errno::NOENT) => Ok(false),
+        Err(error) => Err(error.into()),
+    }
+}
+
+#[cfg(windows)]
+fn rename_noclobber_windows(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    if [from, to].iter().any(|path| path.as_os_str().encode_wide().any(|unit| unit == 0)) {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "path contains NUL"));
+    }
+    // Native UTF-16 paths, no lossy conversion, attribute changes, or replacement fallback.
+    renamore::rename_exclusive(from, to)
+}
+
 fn write_document(document: &Document) -> std::io::Result<()> {
     let metadata = fs::symlink_metadata(&document.path)?;
     if !metadata.is_file() {
@@ -2189,6 +2490,7 @@ pub fn commands() -> &'static [(&'static str, &'static str)] {
         ("project.info", "Project Info"),
         ("file.open", "Open File"),
         ("file.close", "Close File"),
+        ("file.close_all", "Close All Files"),
         ("file.save", "Save"),
         ("file.save_all", "Save All"),
         ("file.autosave", "Autosave"),
@@ -2775,11 +3077,11 @@ mod tests {
         assert_eq!(found["line"], 1);
         let reference = text.find("fig:one").unwrap() + 1;
         let found = session.execute("editor.definition", &json!({ "cursor": reference })).unwrap();
-        assert!(found["path"].as_str().unwrap().ends_with("sections/other.tex"));
+        assert!(Path::new(found["path"].as_str().unwrap()).ends_with(Path::new("sections").join("other.tex")));
         assert_eq!(found["line"], 2);
         let input = text.find("sections/other").unwrap() + 2;
         let found = session.execute("editor.definition", &json!({ "cursor": input })).unwrap();
-        assert!(found["path"].as_str().unwrap().ends_with("sections/other.tex"));
+        assert!(Path::new(found["path"].as_str().unwrap()).ends_with(Path::new("sections").join("other.tex")));
         let stats = session.execute("document.stats", &json!({})).unwrap();
         assert!(stats["words"].as_u64().unwrap() >= 2);
         assert!(stats["charactersNoSpaces"].as_u64().unwrap() > 0);
@@ -2796,6 +3098,497 @@ mod tests {
         assert_eq!(session.autosave().unwrap(), 1);
         assert!(!session.active_document().unwrap().dirty);
         assert_eq!(fs::read_to_string(root.path().join("main.tex")).unwrap(), "new start\n");
+    }
+
+    #[test]
+    fn committed_mutations_keep_known_state_when_concurrent_scan_fails() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("main.tex"), "main").unwrap();
+        let mut session = Session::new();
+        session.open_project(root.path()).unwrap();
+        let revision = session.revision();
+        let deep = root.path().join("d/".repeat(13));
+        fs::create_dir_all(&deep).unwrap();
+        fs::write(deep.join("external.txt"), "").unwrap();
+        let path = root.path().canonicalize().unwrap().join("created.tex");
+        // Simulate another writer replacing the committed path before refresh.
+        fs::write(&path, "replacement owned by another writer").unwrap();
+        assert!(session.finish_file_mutation(None, Some(&path)).is_some());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "replacement owned by another writer");
+        assert!(session.project().unwrap().files().iter().any(|file| file.path == path));
+        assert!(session.revision() > revision);
+        let renamed = path.with_file_name("renamed.tex");
+        fs::rename(&path, &renamed).unwrap();
+        assert!(session.finish_file_mutation(Some(&path), Some(&renamed)).is_some());
+        assert!(session.project().unwrap().files().iter().any(|file| file.path == renamed));
+        fs::remove_file(&renamed).unwrap();
+        assert!(session.finish_file_mutation(Some(&renamed), None).is_some());
+        assert!(session.project().unwrap().files().iter().all(|file| file.path != renamed));
+    }
+
+    #[test]
+    fn invalid_main_extension_and_destination_conflict_do_not_move_source() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("main.tex"), "main").unwrap();
+        fs::write(root.path().join("existing.tex"), "keep").unwrap();
+        let mut session = Session::new();
+        session.open_project(root.path()).unwrap();
+        assert!(session.rename_file("main.tex", "main.txt").is_err());
+        assert!(session.rename_file("main.tex", "existing.tex").is_err());
+        assert_eq!(fs::read_to_string(root.path().join("main.tex")).unwrap(), "main");
+        assert_eq!(fs::read_to_string(root.path().join("existing.tex")).unwrap(), "keep");
+        assert!(!root.path().join("main.txt").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rename_via_internal_alias_keeps_canonical_document_identity() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("main.tex"), "main").unwrap();
+        fs::write(root.path().join("section.tex"), "section").unwrap();
+        fs::create_dir(root.path().join("real")).unwrap();
+        std::os::unix::fs::symlink(root.path().join("real"), root.path().join("alias")).unwrap();
+        let mut session = Session::new();
+        session.open_project(root.path()).unwrap();
+        session.open_file(root.path().join("section.tex")).unwrap();
+        session.rename_file("section.tex", "alias/section.tex").unwrap();
+        session.open_file(root.path().join("real/section.tex")).unwrap();
+        assert_eq!(session.documents().len(), 2);
+        assert_eq!(session.active_document().unwrap().path, root.path().join("real/section.tex").canonicalize().unwrap());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn alias_to_depth_limit_cannot_create_or_import_deeper_sources() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("main.tex"), "main").unwrap();
+        let deep = root.path().join("d/".repeat(12));
+        fs::create_dir_all(&deep).unwrap();
+        std::os::unix::fs::symlink(&deep, root.path().join("alias")).unwrap();
+        let mut session = Session::new();
+        session.open_project(root.path()).unwrap();
+        assert!(session.create_file("alias/child/new.tex", "new").is_err());
+        assert!(session.import_file(&root.path().join("main.tex"), Some("alias/child/import.tex")).is_err());
+        assert!(!deep.join("child").exists());
+        assert!(Project::open(root.path()).is_ok());
+    }
+
+    #[test]
+    fn renaming_dirty_document_checkpoints_draft_under_new_path() {
+        let root = tempfile::tempdir().unwrap();
+        let recovery = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("main.tex"), "main").unwrap();
+        fs::write(root.path().join("section.tex"), "disk").unwrap();
+        let mut session = Session::with_recovery(recovery.path().to_path_buf());
+        session.open_project(root.path()).unwrap();
+        session.open_file(root.path().join("section.tex")).unwrap();
+        session.execute("file.insert", &json!({"text": "unsaved"})).unwrap();
+        session.checkpoint_recovery().unwrap();
+        session.rename_file("section.tex", "renamed.tex").unwrap();
+        drop(session);
+        let mut reopened = Session::with_recovery(recovery.path().to_path_buf());
+        reopened.open_project(root.path()).unwrap();
+        assert!(reopened.has_pending_draft(&root.path().join("renamed.tex").canonicalize().unwrap()));
+        assert!(!reopened.has_pending_draft(&root.path().join("section.tex")));
+    }
+
+    #[test]
+    fn bib_file_mutations_refresh_loaded_keys_and_paths() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("main.tex"), "main").unwrap();
+        let mut session = Session::new();
+        session.open_project(root.path()).unwrap();
+        session.create_file("refs.bib", "@misc{fresh, title={New}}\n").unwrap();
+        assert_eq!(session.bibliography.entry_count(), 1);
+        session.rename_file("refs.bib", "renamed.bib").unwrap();
+        assert!(session.bibliography.files.iter().all(|file| file.path.ends_with("renamed.bib")));
+        session.delete_file("renamed.bib").unwrap();
+        assert_eq!(session.bibliography.entry_count(), 0);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_noclobber_rename_preserves_both_files_on_conflict() {
+        let dir = tempfile::tempdir().unwrap();
+        let from = dir.path().join("from.tex");
+        let to = dir.path().join("to.tex");
+        fs::write(&from, "source").unwrap();
+        fs::write(&to, "destination").unwrap();
+        let mut permissions = fs::metadata(&from).unwrap().permissions();
+        permissions.set_readonly(true);
+        fs::set_permissions(&from, permissions).unwrap();
+        use std::os::windows::fs::MetadataExt;
+        let attributes = fs::metadata(&from).unwrap().file_attributes();
+        assert!(rename_noclobber_windows(&from, &to).is_err());
+        assert_eq!(fs::metadata(&from).unwrap().file_attributes(), attributes);
+        assert_eq!(fs::read_to_string(&from).unwrap(), "source");
+        assert_eq!(fs::read_to_string(&to).unwrap(), "destination");
+        fs::remove_file(&to).unwrap();
+        rename_noclobber_windows(&from, &to).unwrap();
+        assert!(!from.exists());
+        assert_eq!(fs::read_to_string(&to).unwrap(), "source");
+        assert_eq!(fs::metadata(&to).unwrap().file_attributes(), attributes);
+        let mut permissions = fs::metadata(&to).unwrap().permissions();
+        permissions.set_readonly(false);
+        fs::set_permissions(&to, permissions).unwrap();
+    }
+
+    #[test]
+    fn pending_destination_draft_blocks_rename_and_delete_clears_checkpoint() {
+        let root = tempfile::tempdir().unwrap();
+        let recovery = tempfile::tempdir().unwrap();
+        for name in ["main.tex", "a.tex", "b.tex"] {
+            fs::write(root.path().join(name), "disk").unwrap();
+        }
+        {
+            let mut session = Session::with_recovery(recovery.path().to_path_buf());
+            session.open_project(root.path()).unwrap();
+            for name in ["a.tex", "b.tex"] {
+                session.open_file(root.path().join(name)).unwrap();
+                session.execute("file.insert", &json!({"text": "draft"})).unwrap();
+            }
+            session.checkpoint_recovery().unwrap();
+        }
+        fs::remove_file(root.path().join("b.tex")).unwrap();
+        let mut session = Session::with_recovery(recovery.path().to_path_buf());
+        session.open_project(root.path()).unwrap();
+        assert_eq!(session.pending_recovery_count(), 2);
+        assert!(session.rename_file("a.tex", "b.tex").is_err());
+        assert!(root.path().join("a.tex").exists());
+        assert!(!root.path().join("b.tex").exists());
+        session.delete_file("a.tex").unwrap();
+        drop(session);
+        let mut reopened = Session::with_recovery(recovery.path().to_path_buf());
+        reopened.open_project(root.path()).unwrap();
+        assert_eq!(reopened.pending_recovery_count(), 1);
+        assert!(!reopened.has_pending_draft(&root.path().join("a.tex")));
+    }
+
+    #[test]
+    fn deleting_dirty_document_removes_persisted_recovery_draft() {
+        let root = tempfile::tempdir().unwrap();
+        let recovery = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("main.tex"), "main").unwrap();
+        fs::write(root.path().join("section.tex"), "disk").unwrap();
+        let mut session = Session::with_recovery(recovery.path().to_path_buf());
+        session.open_project(root.path()).unwrap();
+        session.open_file(root.path().join("section.tex")).unwrap();
+        session.execute("file.insert", &json!({"text": "draft"})).unwrap();
+        session.checkpoint_recovery().unwrap();
+        session.delete_file("section.tex").unwrap();
+        drop(session);
+        let mut reopened = Session::with_recovery(recovery.path().to_path_buf());
+        reopened.open_project(root.path()).unwrap();
+        assert_eq!(reopened.pending_recovery_count(), 0);
+    }
+
+    #[test]
+    fn rename_rejects_restored_missing_destination_document_before_mutation() {
+        let root = tempfile::tempdir().unwrap();
+        let recovery = tempfile::tempdir().unwrap();
+        for name in ["main.tex", "a.tex", "b.tex"] {
+            fs::write(root.path().join(name), "disk").unwrap();
+        }
+        {
+            let mut session = Session::with_recovery(recovery.path().to_path_buf());
+            session.open_project(root.path()).unwrap();
+            session.open_file(root.path().join("b.tex")).unwrap();
+            session.execute("file.insert", &json!({"text": "draft"})).unwrap();
+            session.checkpoint_recovery().unwrap();
+        }
+        fs::remove_file(root.path().join("b.tex")).unwrap();
+        let mut session = Session::with_recovery(recovery.path().to_path_buf());
+        session.open_project(root.path()).unwrap();
+        session.restore_drafts().unwrap();
+        assert_eq!(session.pending_recovery_count(), 0);
+        let revision = session.revision();
+        assert!(session.rename_file("a.tex", "b.tex").is_err());
+        assert!(root.path().join("a.tex").exists());
+        assert!(!root.path().join("b.tex").exists());
+        assert_eq!(session.revision(), revision);
+        assert!(session.documents().iter().any(|doc| doc.path.ends_with("b.tex") && doc.dirty));
+    }
+
+    #[test]
+    fn configured_main_cannot_be_renamed_without_updating_config() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("main.tex"), "main").unwrap();
+        let config = "main = 'main.tex'\n";
+        fs::write(root.path().join("typesetcraft.toml"), config).unwrap();
+        let mut session = Session::new();
+        session.open_project(root.path()).unwrap();
+        assert!(session.rename_file("main.tex", "paper.tex").unwrap_err().to_string().contains("typesetcraft.toml"));
+        assert_eq!(fs::read_to_string(root.path().join("typesetcraft.toml")).unwrap(), config);
+        assert!(root.path().join("main.tex").exists());
+        assert!(!root.path().join("paper.tex").exists());
+        assert!(Project::open(root.path()).is_ok());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_rename_accepts_native_unpaired_surrogate_paths() {
+        use std::{ffi::OsString, os::windows::ffi::OsStringExt};
+        let root = tempfile::tempdir().unwrap();
+        let native = root.path().join(OsString::from_wide(&[b'd' as u16, 0xD800]));
+        fs::create_dir(&native).unwrap();
+        let source = native.join("section.tex");
+        let target = native.join("renamed.tex");
+        assert!(source.to_str().is_none());
+        fs::write(&source, "source").unwrap();
+        rename_noclobber_windows(&source, &target).unwrap();
+        assert!(!source.exists());
+        assert_eq!(fs::read_to_string(target).unwrap(), "source");
+    }
+
+    #[test]
+    fn configured_main_is_protected_when_session_uses_alternate_main() {
+        let root = tempfile::tempdir().unwrap();
+        for name in ["main.tex", "alternate.tex"] {
+            fs::write(root.path().join(name), "source").unwrap();
+        }
+        let config = "main = 'main.tex'\n";
+        fs::write(root.path().join("typesetcraft.toml"), config).unwrap();
+        let mut session = Session::new();
+        session.open_project_with_main(root.path(), Some(Path::new("alternate.tex")), false).unwrap();
+        assert_eq!(session.project().unwrap().main_relative(), "alternate.tex");
+        let revision = session.revision();
+        assert!(session.rename_file("main.tex", "paper.tex").unwrap_err().to_string().contains("typesetcraft.toml"));
+        assert!(root.path().join("main.tex").exists());
+        assert!(!root.path().join("paper.tex").exists());
+        assert_eq!(session.revision(), revision);
+        assert_eq!(fs::read_to_string(root.path().join("typesetcraft.toml")).unwrap(), config);
+        assert!(Project::open(root.path()).is_ok());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_missing_recovery_paths_reserve_case_variants() {
+        let root = tempfile::tempdir().unwrap();
+        let lower = root.path().join("b.tex");
+        let upper = root.path().join("B.tex");
+        assert!(rename_paths_conflict(&lower, &upper));
+        assert!(!rename_paths_conflict(&lower, &root.path().join("different.tex")));
+        fs::write(root.path().join("main.tex"), "main").unwrap();
+        fs::write(root.path().join("a.tex"), "source").unwrap();
+        let mut session = Session::new();
+        session.open_project(root.path()).unwrap();
+        session.documents.push(Document { path: lower, relative: "b.tex".into(), original: "".into(), text: "restored".into(), dirty: true });
+        assert!(session.rename_file("a.tex", "B.tex").is_err());
+        assert_eq!(fs::read_to_string(root.path().join("a.tex")).unwrap(), "source");
+        assert!(!upper.exists());
+    }
+
+    #[test]
+    fn live_config_change_releases_old_path_and_protects_new_main_from_rename_and_delete() {
+        let root = tempfile::tempdir().unwrap();
+        for name in ["main.tex", "alternate.tex", "session.tex"] {
+            fs::write(root.path().join(name), "source").unwrap();
+        }
+        let config = root.path().join("typesetcraft.toml");
+        fs::write(&config, "main = 'main.tex'\n").unwrap();
+        let mut session = Session::new();
+        session.open_project_with_main(root.path(), Some(Path::new("session.tex")), false).unwrap();
+        fs::write(&config, "main = 'alternate.tex'\n").unwrap();
+        assert!(session.rename_file("alternate.tex", "moved.tex").is_err());
+        assert!(session.delete_file("alternate.tex").is_err());
+        assert!(root.path().join("alternate.tex").exists());
+        session.rename_file("main.tex", "paper.tex").unwrap();
+        assert!(root.path().join("paper.tex").exists());
+        assert_eq!(Project::open(root.path()).unwrap().main_relative(), "alternate.tex");
+    }
+
+    #[test]
+    fn configured_main_delete_is_blocked_with_explicit_alternate_session() {
+        let root = tempfile::tempdir().unwrap();
+        for name in ["main.tex", "alternate.tex"] {
+            fs::write(root.path().join(name), "source").unwrap();
+        }
+        fs::write(root.path().join("typesetcraft.toml"), "main = 'main.tex'\n").unwrap();
+        let mut session = Session::new();
+        session.open_project_with_main(root.path(), Some(Path::new("alternate.tex")), false).unwrap();
+        assert!(session.delete_file("main.tex").is_err());
+        assert!(root.path().join("main.tex").exists());
+        assert!(Project::open(root.path()).is_ok());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_conflicts_do_not_reserve_unrelated_unicode_or_new_directories() {
+        let root = tempfile::tempdir().unwrap();
+        assert!(!rename_paths_conflict(&root.path().join("main.tex"), &root.path().join("résumé.tex")));
+        assert!(!rename_paths_conflict(&root.path().join("main.tex"), &root.path().join("new/main.tex")));
+        assert!(rename_paths_conflict(&root.path().join("résumé.tex"), &root.path().join("RÉSUMÉ.tex")));
+        for name in ["main.tex", "section.tex"] {
+            fs::write(root.path().join(name), "source").unwrap();
+        }
+        let mut session = Session::new();
+        session.open_project(root.path()).unwrap();
+        session.rename_file("section.tex", "résumé.tex").unwrap();
+        session.rename_file("résumé.tex", "new/main.tex").unwrap();
+        assert!(root.path().join("new/main.tex").exists());
+        assert!(root.path().join("main.tex").exists());
+    }
+
+    #[test]
+    fn main_rename_reloads_live_build_configuration_after_commit() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("main.tex"), "main").unwrap();
+        let mut session = Session::new();
+        session.open_project(root.path()).unwrap();
+        fs::write(root.path().join("typesetcraft.toml"), "engine = 'xelatex'\n").unwrap();
+        session.rename_file("main.tex", "paper.tex").unwrap();
+        let project = session.project().unwrap();
+        assert_eq!(project.main_relative(), "paper.tex");
+        assert_eq!(project.config().engine(), Some(typesetcraft_project::Engine::XeLatex));
+    }
+
+    #[test]
+    fn failed_config_reload_keeps_committed_main_path_and_returns_warning() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("main.tex"), "main").unwrap();
+        let mut session = Session::new();
+        session.open_project(root.path()).unwrap();
+        let old = root.path().canonicalize().unwrap().join("main.tex");
+        let new = old.with_file_name("paper.tex");
+        fs::rename(&old, &new).unwrap();
+        fs::write(root.path().join("typesetcraft.toml"), "[broken").unwrap();
+        let revision = session.revision();
+        assert!(session.finish_file_mutation(Some(&old), Some(&new)).is_some());
+        assert_eq!(session.project().unwrap().main(), new);
+        assert!(new.exists());
+        assert!(session.revision() > revision);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_ordinal_comparison_does_not_expand_sharp_s() {
+        let root = tempfile::tempdir().unwrap();
+        assert!(!rename_paths_conflict(&root.path().join("straße.tex"), &root.path().join("strasse.tex")));
+        assert!(rename_paths_conflict(&root.path().join("résumé.tex"), &root.path().join("RÉSUMÉ.tex")));
+        fs::write(root.path().join("main.tex"), "main").unwrap();
+        fs::write(root.path().join("a.tex"), "source").unwrap();
+        let mut session = Session::new();
+        session.open_project(root.path()).unwrap();
+        session.documents.push(Document {
+            path: root.path().join("straße.tex"),
+            relative: "straße.tex".into(),
+            original: "".into(),
+            text: "draft".into(),
+            dirty: true,
+        });
+        session.rename_file("a.tex", "strasse.tex").unwrap();
+        assert!(root.path().join("strasse.tex").exists());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_missing_reservations_follow_volume_case_rules() {
+        let root = tempfile::tempdir().unwrap();
+        let lower = root.path().join("b.tex");
+        let upper = root.path().join("B.tex");
+        fs::write(&lower, "probe").unwrap();
+        let case_insensitive = upper.exists();
+        fs::remove_file(&lower).unwrap();
+        assert_eq!(macos_paths_conflict(&lower, &upper).unwrap(), case_insensitive);
+        assert!(!macos_paths_conflict(&lower, &root.path().join("other.tex")).unwrap());
+        assert!(!macos_paths_conflict(&lower, &root.path().join("new/b.tex")).unwrap());
+        assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0);
+        for pending in [true, false] {
+            fs::write(root.path().join("main.tex"), "main").unwrap();
+            fs::write(root.path().join("a.tex"), "source").unwrap();
+            let recovery = tempfile::tempdir().unwrap();
+            let mut session = Session::with_recovery(recovery.path().to_path_buf());
+            session.open_project(root.path()).unwrap();
+            let canonical_root = session.project().unwrap().root().to_path_buf();
+            if pending {
+                session.recovery.as_mut().unwrap().pending.push(Draft { path: "b.tex".into(), original: "".into(), text: "draft".into() });
+            } else {
+                session.documents.push(Document {
+                    path: canonical_root.join("b.tex"),
+                    relative: "b.tex".into(),
+                    original: "".into(),
+                    text: "draft".into(),
+                    dirty: true,
+                });
+            }
+            let result = session.rename_file("a.tex", "B.tex");
+            assert_eq!(result.is_err(), case_insensitive);
+            if case_insensitive {
+                assert_eq!(fs::read_to_string(root.path().join("a.tex")).unwrap(), "source");
+                assert!(!upper.exists());
+            } else {
+                fs::remove_file(&upper).unwrap();
+            }
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_reservation_probe_uses_writable_destination_below_readonly_root() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().unwrap();
+        let chapters = root.path().join("chapters");
+        fs::create_dir(&chapters).unwrap();
+        fs::write(root.path().join("main.tex"), "main").unwrap();
+        fs::write(chapters.join("section.tex"), "section").unwrap();
+        let mut session = Session::new();
+        session.open_project(root.path()).unwrap();
+        let permissions = fs::metadata(root.path()).unwrap().permissions();
+        fs::set_permissions(root.path(), fs::Permissions::from_mode(0o555)).unwrap();
+        let comparison = macos_paths_conflict(&root.path().join("main.tex"), &chapters.join("renamed.tex"));
+        let rename = session.rename_file("chapters/section.tex", "chapters/renamed.tex");
+        fs::set_permissions(root.path(), permissions).unwrap();
+        assert!(!comparison.unwrap());
+        rename.unwrap();
+        assert!(chapters.join("renamed.tex").is_file());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_pending_draft_parent_alias_reserves_canonical_destination() {
+        let root = tempfile::tempdir().unwrap();
+        let recovery = tempfile::tempdir().unwrap();
+        fs::create_dir(root.path().join("real")).unwrap();
+        fs::write(root.path().join("main.tex"), "main").unwrap();
+        fs::write(root.path().join("a.tex"), "source").unwrap();
+        std::os::unix::fs::symlink(root.path().join("real"), root.path().join("old")).unwrap();
+        assert!(macos_paths_conflict(&root.path().join("old/b.tex"), &root.path().join("real/b.tex")).unwrap());
+        let mut session = Session::with_recovery(recovery.path().to_path_buf());
+        session.open_project(root.path()).unwrap();
+        session.recovery.as_mut().unwrap().pending.push(Draft { path: "old/b.tex".into(), original: "".into(), text: "draft".into() });
+        assert!(session.rename_file("a.tex", "real/b.tex").is_err());
+        assert_eq!(fs::read_to_string(root.path().join("a.tex")).unwrap(), "source");
+        assert!(!root.path().join("real/b.tex").exists());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_probe_near_path_limit_uses_only_component_relative_operations() {
+        use std::os::unix::ffi::OsStrExt;
+        let root = tempfile::tempdir().unwrap();
+        let mut anchor = root.path().canonicalize().unwrap();
+        let mut index = 0;
+        while anchor.as_os_str().as_bytes().len() < 840 {
+            anchor.push(format!("{index:04}{}", "d".repeat(45)));
+            fs::create_dir(&anchor).unwrap();
+            index += 1;
+        }
+        let destination = anchor.join("x".repeat(100));
+        fs::create_dir(&destination).unwrap();
+        let source = anchor.join("main.tex");
+        fs::write(&source, "main").unwrap();
+        let target = destination.join("renamed.tex");
+        assert!(target.as_os_str().as_bytes().len() < 1024);
+        // Replaying the suffix under the probe using absolute paths exceeded PATH_MAX.
+        assert!(!macos_paths_conflict(&source, &target).unwrap());
+        let lower = destination.join("reserved.tex");
+        fs::write(&lower, "case probe").unwrap();
+        let upper = destination.join("RESERVED.tex");
+        let insensitive = upper.exists();
+        fs::remove_file(&lower).unwrap();
+        assert_eq!(macos_paths_conflict(&lower, &upper).unwrap(), insensitive);
+        assert_eq!(fs::read_dir(&destination).unwrap().count(), 0);
+        assert_eq!(fs::read_dir(&anchor).unwrap().count(), 2);
     }
 
     #[test]

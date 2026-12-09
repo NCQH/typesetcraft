@@ -195,11 +195,17 @@ mod tests {
         assert!(output_pdf(&dir.path().join("missing")).is_none());
     }
 
+    /// The checkout's built sample; the per-user sample copy has no PDF, and CI has none either.
+    fn checkout_sample() -> Option<std::path::PathBuf> {
+        let sample = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sample/hello");
+        output_pdf(&sample).map(|_| sample)
+    }
+
     /// End to end with the sample's PDF when a build has made one: rendered, then read from the
     /// cache.
     #[test]
     fn a_thumbnail_is_rendered_once_and_then_read_from_the_cache() {
-        let Some(root) = crate::sample_dir().filter(|root| output_pdf(root).is_some()) else { return };
+        let Some(root) = checkout_sample() else { return };
         let cache = tempfile::tempdir().unwrap();
         let first = make(&root, Some(cache.path())).unwrap();
         assert_eq!(first.size[0], WIDTH as usize);
@@ -211,7 +217,7 @@ mod tests {
     /// A PDF built while the list is open gets a thumbnail without leaving the list.
     #[test]
     fn a_new_build_is_noticed_while_the_list_is_open() {
-        let Some(sample) = crate::sample_dir().filter(|root| output_pdf(root).is_some()) else { return };
+        let Some(sample) = checkout_sample() else { return };
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("main.tex"), "x").unwrap();
         let ctx = egui::Context::default();

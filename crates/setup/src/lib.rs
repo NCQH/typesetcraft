@@ -89,8 +89,7 @@ impl Component {
 pub enum Source {
     /// One archive, checked against its pinned SHA-256.
     Archive(Release),
-    /// TeX Live's own package manager, which downloads from a CTAN mirror and checks each package
-    /// against the signed package database.
+    /// TeX Live's package manager, run with mandatory download verification (fails without a verifier).
     Tlmgr { program: PathBuf, packages: Vec<String> },
 }
 
@@ -120,7 +119,11 @@ impl Plan {
         match &self.source {
             Source::Archive(release) => release.url.to_string(),
             Source::Tlmgr { program, packages } => {
-                format!("{0} option repository {CTAN}, {0} update --self, {0} install {1}", program.display(), packages.join(" "))
+                format!(
+                    "{0} --verify-downloads --require-verification --repository {CTAN} update --self, {0} --verify-downloads --require-verification --repository {CTAN} install {1}",
+                    program.display(),
+                    packages.join(" ")
+                )
             }
         }
     }
@@ -374,17 +377,21 @@ pub fn install(plan: &Plan, cancel: &AtomicBool, progress: &mut dyn FnMut(Progre
         Source::Archive(release) => install_archive(plan, release, cancel, progress),
         Source::Tlmgr { program, packages } => {
             progress(Progress { stage: Stage::Installing, done: 0, total: 0 });
-            // TinyTeX points tlmgr at its author's mirror; use TeX Live's own CTAN redirector.
-            run_tool(program, &["option".into(), "repository".into(), CTAN.into()], cancel, SetupError::Tlmgr)?;
-            // A TinyTeX release older than TeX Live's current tlmgr refuses to install anything
-            // until tlmgr updates itself.
-            run_tool(program, &["update".into(), "--self".into()], cancel, SetupError::Tlmgr)?;
+            // Require verification for both the self-update and packages, even without GPG.
+            // A missing verifier must fail closed, never silently fall back to checksums alone.
+            run_tool(program, &tlmgr_args(&["update".into(), "--self".into()]), cancel, SetupError::Tlmgr)?;
             let mut args = vec!["install".to_string()];
             args.extend(packages.iter().cloned());
-            run_tool(program, &args, cancel, SetupError::Tlmgr)?;
+            run_tool(program, &tlmgr_args(&args), cancel, SetupError::Tlmgr)?;
             check(plan, &plan.destination, cancel, progress)
         }
     }
+}
+
+fn tlmgr_args(action: &[String]) -> Vec<String> {
+    let mut args = vec!["--verify-downloads".into(), "--require-verification".into(), "--repository".into(), CTAN.into()];
+    args.extend_from_slice(action);
+    args
 }
 
 fn install_archive(plan: &Plan, release: &Release, cancel: &AtomicBool, progress: &mut dyn FnMut(Progress)) -> Result<Installed, SetupError> {

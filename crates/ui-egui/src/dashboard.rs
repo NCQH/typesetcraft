@@ -97,6 +97,7 @@ enum SortBy {
 #[derive(Default)]
 pub(crate) struct DashboardState {
     search: String,
+    template_search: String,
     section: Section,
     tag: Option<String>,
     selected: BTreeSet<String>,
@@ -301,13 +302,16 @@ impl DashboardState {
         ui.add_space(crate::theme::spacing::MD);
         let mut enter = false;
         ui.horizontal(|ui| {
+            // Templates keep their own query; a project search must not hide every template.
+            let templates = self.section == Section::Templates;
+            let query = if templates { &mut self.template_search } else { &mut self.search };
             let field = crate::components::field(
                 ui,
-                crate::i18n::t("Search projects"),
-                &mut self.search,
+                crate::i18n::t(if templates { "Search templates" } else { "Search projects" }),
+                query,
                 crate::components::FieldOptions {
                     search: true,
-                    placeholder: Some(crate::i18n::t("Search in all projects…")),
+                    placeholder: Some(crate::i18n::t(if templates { "Search templates…" } else { "Search in all projects…" })),
                     width: Some((ui.available_width() - 150.0).max(160.0)),
                     focus: std::mem::take(&mut self.focus_search),
                     ..Default::default()
@@ -335,24 +339,20 @@ impl DashboardState {
         if self.section == Section::Templates {
             ui.label(RichText::new(crate::i18n::t("START FROM A TEMPLATE")).small().strong().color(tokens.text_muted));
             ui.add_space(crate::theme::spacing::SM);
-            Grid::new("dashboard-templates").num_columns(6).spacing([12.0, 12.0]).show(ui, |ui| {
-                for (index, kind) in [
-                    TemplateKind::Article,
-                    TemplateKind::Report,
-                    TemplateKind::Letter,
-                    TemplateKind::Book,
-                    TemplateKind::Beamer,
-                    TemplateKind::TypstNote,
-                    TemplateKind::TypstReport,
-                    TemplateKind::TypstLetter,
-                ]
-                .into_iter()
-                .enumerate()
-                {
+            let templates: Vec<_> = crate::dialogs::TEMPLATES.into_iter().filter(|kind| template_matches(*kind, &self.template_search)).collect();
+            if templates.is_empty() {
+                ui.label(RichText::new(crate::i18n::t("No templates match your search.")).color(tokens.text_secondary));
+                return;
+            }
+            // The cards keep a fixed width; narrow windows get fewer columns, not clipping.
+            let (card, gap) = (crate::theme::size::TEMPLATE_CARD, crate::theme::size::TEMPLATE_GAP);
+            let columns = (((ui.available_width() + gap) / (card + gap)).floor() as usize).clamp(1, 6);
+            Grid::new("dashboard-templates").num_columns(columns).spacing([gap, gap]).show(ui, |ui| {
+                for (index, kind) in templates.into_iter().enumerate() {
                     if template_card(ui, kind) {
                         *action = Some(DashboardAction::NewFromTemplateKind(kind));
                     }
-                    if (index + 1) % 6 == 0 {
+                    if (index + 1) % columns == 0 {
                         ui.end_row();
                     }
                 }
@@ -376,13 +376,14 @@ impl DashboardState {
         let mut rows: Vec<ProjectRecord> = store.as_ref().map(|store| store.list().to_vec()).unwrap_or_default();
         let total = rows.iter().filter(|record| record_matches(record, self.section, None, "")).count();
         rows.retain(|record| record_matches(record, self.section, self.tag.as_deref(), &self.search));
+        self.selected.retain(|id| rows.iter().any(|record| &record.id == id));
         match self.sort {
             SortBy::Modified => {
                 rows.sort_by(|a, b| b.modified_at.cmp(&a.modified_at).then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase())))
             }
             SortBy::Title => rows.sort_by(|a, b| a.title.to_lowercase().cmp(&b.title.to_lowercase()).then_with(|| b.modified_at.cmp(&a.modified_at))),
         }
-        if enter_search && rows.len() == 1 {
+        if enter_search && rows.len() == 1 && can_open(&rows[0]) {
             *action = Some(DashboardAction::Open { root: rows[0].root.clone() });
         }
 
@@ -536,23 +537,26 @@ impl DashboardState {
                                     ui.add_space((row_height - 18.0 - 2.0 - 16.0) / 2.0);
                                     ui.horizontal_wrapped(|ui| {
                                         let title = ui.add_enabled(
-                                            !record.missing,
+                                            can_open(&record),
                                             egui::Label::new(
                                                 RichText::new(&record.title).strong().family(semibold.clone()).color(tokens.text_primary),
                                             )
                                             .sense(egui::Sense::click()),
                                         );
-                                        title.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, !record.missing, &record.title));
+                                        title.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, can_open(&record), &record.title));
                                         ui.ctx().accesskit_node_builder(title.id, |node| {
                                             node.set_label(crate::i18n::tf("Open {title}", &[("title", &record.title)]))
                                         });
                                         title.clone().on_hover_text(record.root.display().to_string());
                                         let enter = title.has_focus() && ui.input(|input| input.key_pressed(Key::Enter));
-                                        if title.clicked() || enter {
+                                        if can_open(&record) && (title.clicked() || enter) {
                                             row_action = Some(RowAction::Open(record.root.clone()));
                                         }
                                         for tag in &record.tags {
                                             crate::components::badge(ui, tag, crate::components::Tone::Neutral);
+                                        }
+                                        if record.archived {
+                                            crate::components::badge(ui, crate::i18n::t("Archived"), crate::components::Tone::Neutral);
                                         }
                                         if record.missing {
                                             ui.label(RichText::new(crate::i18n::t("Missing")).small().color(tokens.warning));
@@ -586,7 +590,7 @@ impl DashboardState {
                                 );
                                 let menu = crate::components::menu_for(&actions_button).show(|ui| {
                                     let mut chosen = None;
-                                    if components::menu_item(ui, crate::i18n::t("Open"), !record.missing).clicked() {
+                                    if components::menu_item(ui, crate::i18n::t("Open"), can_open(&record)).clicked() {
                                         chosen = Some(RowAction::Open(record.root.clone()));
                                         ui.close();
                                     }
@@ -636,11 +640,6 @@ impl DashboardState {
                                 egui::pos2(ui.min_rect().left(), row_top),
                                 egui::pos2(ui.min_rect().right(), ui.cursor().top()),
                             );
-                            let double_clicked = row_rect.contains(ui.input(|input| input.pointer.interact_pos()).unwrap_or_default())
-                                && ui.input(|input| input.pointer.button_double_clicked(egui::PointerButton::Primary));
-                            if double_clicked && !record.missing {
-                                row_action = Some(RowAction::Open(record.root.clone()));
-                            }
                             if row_rect.contains(ui.input(|input| input.pointer.hover_pos()).unwrap_or_default()) {
                                 hovered = Some(row_rect.y_range());
                             }
@@ -852,11 +851,16 @@ fn nav_item(ui: &mut Ui, icon: &'static str, text: &str, selected: bool) -> egui
     crate::widgets::row(ui, crate::widgets::Row::new(text).icon(icon).selected(selected)).response
 }
 
+fn can_open(record: &ProjectRecord) -> bool {
+    !record.missing && !record.trashed
+}
+
 fn record_matches(record: &ProjectRecord, section: Section, tag: Option<&str>, query: &str) -> bool {
     let in_section = match section {
-        Section::All => !record.archived && !record.trashed,
+        // All is the library minus the trash; Archive is the archived subset of it.
+        Section::All => !record.trashed,
         Section::Templates => false,
-        Section::Workspace => !record.archived && !record.trashed && !record.missing,
+        Section::Workspace => !record.archived && can_open(record),
         Section::Archive => record.archived && !record.trashed,
         Section::Trash => record.trashed,
     };
@@ -873,6 +877,20 @@ fn record_matches(record: &ProjectRecord, section: Section, tag: Option<&str>, q
         || record.title.to_lowercase().contains(&query)
         || record.root.to_string_lossy().to_lowercase().contains(&query)
         || record.tags.iter().any(|tag| tag.to_lowercase().contains(&query))
+}
+
+fn template_matches(kind: TemplateKind, search: &str) -> bool {
+    let query = search.trim().to_lowercase();
+    if query.is_empty() {
+        return true;
+    }
+    let engine = if kind.label().starts_with("Typst") { "typst" } else { "latex" };
+    kind.label().to_lowercase().contains(query.as_str())
+        || kind.description().to_lowercase().contains(query.as_str())
+        // The card shows the translated description, so that text must match too.
+        || crate::i18n::t(kind.description()).to_lowercase().contains(query.as_str())
+        // The engine word filters a whole engine; a stray letter must not.
+        || engine == query
 }
 
 fn template_card(ui: &mut Ui, kind: TemplateKind) -> bool {
@@ -963,6 +981,7 @@ mod tests {
         ProjectRecord {
             id: title.to_lowercase(),
             root: PathBuf::from("/projects").join(title),
+            main: None,
             title: title.into(),
             tags: tags.iter().map(|tag| (*tag).to_string()).collect(),
             owner: "You".into(),
@@ -976,6 +995,51 @@ mod tests {
     }
 
     #[test]
+    fn filtering_clears_hidden_selection() {
+        let ctx = crate::fonts::test_context();
+        let library = tempfile::tempdir().unwrap();
+        let a = tempfile::tempdir().unwrap();
+        let b = tempfile::tempdir().unwrap();
+        let mut store = ProjectStore::open(library.path()).unwrap();
+        let a_id = store.upsert(a.path(), Some("Alpha".into())).unwrap().id.clone();
+        let b_id = store.upsert(b.path(), Some("Beta".into())).unwrap().id.clone();
+        let mut store = Some(store);
+        let mut state = DashboardState::default();
+        state.selected.extend([a_id.clone(), b_id.clone()]);
+        state.search = "Beta".into();
+        let mut output = ctx.run_ui(
+            egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 800.0))), ..Default::default() },
+            |ui| {
+                state.show(ui, &mut store, None, false);
+            },
+        );
+        output.textures_delta.clear();
+        assert!(!state.selected.contains(&a_id));
+        assert!(state.selected.contains(&b_id));
+    }
+
+    #[test]
+    fn opening_requires_present_non_trashed_record() {
+        assert!(can_open(&record("Available", &[], false, false, false)));
+        assert!(can_open(&record("Archived", &[], true, false, false)));
+        assert!(!can_open(&record("Missing", &[], false, false, true)));
+        assert!(!can_open(&record("Trashed", &[], false, true, false)));
+        assert!(!can_open(&record("Both", &[], false, true, true)));
+    }
+
+    #[test]
+    fn template_search_matches_labels_descriptions_and_engine() {
+        assert!(template_matches(TemplateKind::TypstNote, "typst"));
+        assert!(template_matches(TemplateKind::Article, "LaTeX"));
+        assert!(template_matches(TemplateKind::Letter, "signature"));
+        assert!(template_matches(TemplateKind::Book, "  "));
+        assert!(!template_matches(TemplateKind::TypstLetter, "beamer"));
+        // A stray letter is not the engine word ("LaTeX article" itself contains an x).
+        assert!(!template_matches(TemplateKind::Article, "q"));
+        assert!(!template_matches(TemplateKind::TypstNote, "z"));
+    }
+
+    #[test]
     fn sections_tags_and_search_filter_records() {
         let paper = record("Paper", &["Thesis"], false, false, false);
         let old = record("Old", &[], true, false, false);
@@ -984,8 +1048,9 @@ mod tests {
 
         assert!(record_matches(&paper, Section::All, None, ""));
         assert!(record_matches(&paper, Section::Workspace, None, ""));
-        assert!(!record_matches(&old, Section::All, None, ""));
+        assert!(record_matches(&old, Section::All, None, ""));
         assert!(record_matches(&old, Section::Archive, None, ""));
+        assert!(!record_matches(&old, Section::Workspace, None, ""));
         assert!(!record_matches(&gone, Section::Workspace, None, ""));
         assert!(record_matches(&gone, Section::All, None, ""));
         assert!(record_matches(&bin, Section::Trash, None, ""));

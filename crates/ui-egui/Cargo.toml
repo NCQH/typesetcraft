@@ -30,6 +30,11 @@ rfd.workspace = true
 kurbo.workspace = true
 # PNG figures in Visual mode (already in the workspace for snapshots; PNG only).
 image.workspace = true
+tempfile = "3"
+same-file = "=1.0.6"
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1.6", features = ["fs"] }
 
 [build-dependencies]
 craft-i18n-build.workspace = true

@@ -71,16 +71,24 @@ impl TypesetCraftApp {
     }
 
     pub(crate) fn explain_diagnostic(&mut self, index: usize) {
+        let before = self.session.active_index();
         match self.session.execute("diagnostic.explain", &serde_json::json!({ "index": index })) {
-            Ok(value) => match serde_json::from_value::<DiagnosticHelp>(value) {
-                Ok(mut help) => {
-                    help.index = index;
-                    self.diagnostic_help = Some(help);
-                    self.diagnostic_focus = true;
-                    self.diagnostic_ai = AiState::Idle;
+            Ok(value) => {
+                // The command can open the problem's file. An explicit Go To line already chosen
+                // by the caller must keep its target.
+                if self.session.active_index() != before && self.editor_goto.is_none() {
+                    self.activate_document();
                 }
-                Err(error) => self.notify_error(i18n::tf("Could not read the explanation: {error}", &[("error", &error.to_string())])),
-            },
+                match serde_json::from_value::<DiagnosticHelp>(value) {
+                    Ok(mut help) => {
+                        help.index = index;
+                        self.diagnostic_help = Some(help);
+                        self.diagnostic_focus = true;
+                        self.diagnostic_ai = AiState::Idle;
+                    }
+                    Err(error) => self.notify_error(i18n::tf("Could not read the explanation: {error}", &[("error", &error.to_string())])),
+                }
+            }
             Err(error) => self.notify_error(error.to_string()),
         }
     }

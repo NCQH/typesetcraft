@@ -2,6 +2,17 @@
 
 use super::*;
 
+/// Whether the user resized a panel this frame by pointer or by the AccessKit handle.
+pub(crate) fn splitter_moved(ui: &Ui, salt: &str) -> bool {
+    let handle = ui.scope_id().with_salt(egui::IdSalt::new(salt)).with("__resize");
+    ui.ctx().read_response(handle).is_some_and(|response| response.dragged() || response.drag_stopped() || response.double_clicked())
+        || ui.input(|input| {
+            [egui::accesskit::Action::Increment, egui::accesskit::Action::Decrement, egui::accesskit::Action::SetValue]
+                .iter()
+                .any(|action| input.has_accesskit_action_request(handle, *action))
+        })
+}
+
 impl TypesetCraftApp {
     pub(crate) fn show_top_bar(&mut self, ui: &mut Ui) {
         // No rule under the bar: a hairline the width of the window read as a stripe across the
@@ -251,6 +262,10 @@ impl TypesetCraftApp {
                     components::menu_for(&project).show(|ui| {
                         ui.label(RichText::new(root).small().weak());
                         components::menu_separator(ui);
+                        if components::menu_item(ui, i18n::t("Main document…"), true).clicked() {
+                            self.open_main_selector();
+                            ui.close();
+                        }
                         if components::menu_item(ui, i18n::t("Project history…"), true).clicked() {
                             self.open_history();
                             ui.close();
@@ -324,11 +339,15 @@ impl TypesetCraftApp {
         let mut file_request = None;
         let mut tree_action = None;
         let tokens = theme::tokens(ui);
+        let panel_id = ui.scope_id().with("typesetcraft-left");
+        if std::mem::take(&mut self.workspace_panels_pending[0]) {
+            ui.ctx().data_mut(|data| data.remove::<egui::containers::panel::PanelState>(panel_id));
+        }
         let panel = egui::Panel::left("typesetcraft-left")
             // The gap between the cards separates them; a hairline in it would be noise.
             .show_separator_line(false)
             .resizable(true)
-            .default_size(theme::size::SIDE_PANEL)
+            .default_size(self.workspace_panels[0])
             .frame(
                 Frame::new()
                     .fill(tokens.surface)
@@ -451,6 +470,10 @@ impl TypesetCraftApp {
         }
         if let Some(action) = tree_action {
             self.apply_tree_action(ui.ctx(), action);
+        }
+        // Only a user resize is the preferred width; a narrow window clamps the drawn panel.
+        if splitter_moved(ui, "typesetcraft-left") {
+            self.workspace_panels[0] = panel.response.rect.width().clamp(80.0, 4096.0);
         }
         panel.response.rect
     }
@@ -585,15 +608,17 @@ impl TypesetCraftApp {
         components::menu_separator(ui);
         self.layout_menu(ui);
         components::menu_separator(ui);
-        if components::menu_item(ui, i18n::t("Zoom in"), true).clicked() {
+        // Same predicate as the palette and shortcuts.
+        let pdf = self.loaded_pdf.is_some();
+        if components::menu_item(ui, i18n::t("Zoom in"), pdf).clicked() {
             self.pdf.zoom_in();
             ui.close();
         }
-        if components::menu_item(ui, i18n::t("Zoom out"), true).clicked() {
+        if components::menu_item(ui, i18n::t("Zoom out"), pdf).clicked() {
             self.pdf.zoom_out();
             ui.close();
         }
-        if components::menu_item(ui, i18n::t("Fit width"), true).clicked() {
+        if components::menu_item(ui, i18n::t("Fit width"), pdf).clicked() {
             self.pdf.fit_width();
             ui.close();
         }
@@ -715,6 +740,8 @@ impl TypesetCraftApp {
         let dirty = self.session.active_document().is_some_and(|document| document.dirty);
         let any_dirty = self.session.documents().iter().any(|document| document.dirty);
         let running = self.session.status().is_running();
+        // `load_pdf` clears this on a read error, so it means a parsed PDF. Pages are not required:
+        // Export copies the file, and the pane may be hidden while it loads.
         let pdf = self.loaded_pdf.is_some();
         let key = |keys: &str| Some(components::chord(keys));
         [
@@ -747,6 +774,25 @@ impl TypesetCraftApp {
 
     pub(crate) fn frame(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
         craft_ui::shell::embed::before_ui(ui.ctx(), frame);
+        self.checkpoint_workspace(false);
+        if self.workspace_dir.is_some() && self.session.project().is_some() {
+            // One settle frame after the last input reaches the next checkpoint without waking
+            // an idle window every two seconds.
+            if ui.ctx().input(|input| !input.events.is_empty()) {
+                self.workspace_active = Some(Instant::now());
+            }
+            if self.workspace_active.is_some_and(|at| at.elapsed() < Duration::from_secs(2)) {
+                ui.ctx().request_repaint_after(Duration::from_secs(2));
+            }
+        }
+        if self.pdf.page_count() > 0
+            && let Some(page) = self.workspace_pdf_pending.take()
+        {
+            self.pdf.go_to_page(page);
+        }
+        if self.pending.is_none() && !self.quit_approved {
+            self.autosave_tick(ui.ctx());
+        }
         if self.screen == Screen::Gallery {
             self.gallery.show(ui);
             return;
@@ -760,7 +806,7 @@ impl TypesetCraftApp {
             self.show_history_screen(ui);
             return;
         }
-        if self.pending.is_none() && !self.quit_approved {
+        if self.pending.is_none() && !self.quit_approved && self.dialogs.open_dialogs().is_empty() {
             let command = ui.ctx().input(|input| input.modifiers.command);
             if command && self.session.project().is_some() && ui.ctx().input(|input| input.modifiers.shift && input.key_pressed(egui::Key::G)) {
                 self.open_project_search();
@@ -791,11 +837,15 @@ impl TypesetCraftApp {
             } else if command && ui.ctx().input(|input| input.key_pressed(egui::Key::Tab)) {
                 let backwards = ui.ctx().input(|input| input.modifiers.shift);
                 self.select_relative_tab(if backwards { -1 } else { 1 });
-            } else if command && ui.ctx().input(|input| input.key_pressed(egui::Key::Equals) || input.key_pressed(egui::Key::Plus)) {
+            // Zoom shortcuts follow the menu/palette predicate: no PDF, no zoom change.
+            } else if command
+                && self.loaded_pdf.is_some()
+                && ui.ctx().input(|input| input.key_pressed(egui::Key::Equals) || input.key_pressed(egui::Key::Plus))
+            {
                 self.pdf.zoom_in();
-            } else if command && ui.ctx().input(|input| input.key_pressed(egui::Key::Minus)) {
+            } else if command && self.loaded_pdf.is_some() && ui.ctx().input(|input| input.key_pressed(egui::Key::Minus)) {
                 self.pdf.zoom_out();
-            } else if command && ui.ctx().input(|input| input.key_pressed(egui::Key::Num0)) {
+            } else if command && self.loaded_pdf.is_some() && ui.ctx().input(|input| input.key_pressed(egui::Key::Num0)) {
                 self.pdf.fit_width();
             } else if command && self.select_numbered_tab(ui.ctx()) {
             } else if command && ui.ctx().input(|input| input.modifiers.shift && input.key_pressed(egui::Key::L)) {
@@ -847,9 +897,6 @@ impl TypesetCraftApp {
             }
         });
         self.import_dropped_files(ui.ctx());
-        if self.pending.is_none() && !self.quit_approved {
-            self.autosave_tick(ui.ctx());
-        }
         self.show_toast(ui.ctx());
         if self.pending.is_none() && !self.quit_approved {
             self.show_palette(ui.ctx());

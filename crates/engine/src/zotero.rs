@@ -1,35 +1,49 @@
 //! Import from Zotero's local API. The request stays on localhost and needs no API key.
 
-use std::process::Command;
-
 use serde_json::Value;
 
 use crate::doi::{self, Entry};
 
 const ENDPOINT: &str = "http://localhost:23119/api/users/0/items?format=json&limit=100";
-const MAX_ITEMS: usize = 100;
+const PAGE_SIZE: usize = 100;
+const MAX_ITEMS: usize = 10_000;
 
 pub fn fetch(existing: &[String]) -> Result<Vec<Entry>, String> {
-    let output = Command::new("curl")
-        // `-q` first: curl must not read the user's `~/.curlrc` (see `ai::request_http`).
-        .args(["-q", "--fail", "--silent", "--show-error", "--max-time", "10", "--user-agent", "TypesetCraft/0.1", ENDPOINT])
-        .output()
-        .map_err(|error| match error.kind() {
-            std::io::ErrorKind::NotFound => "Zotero import needs the `curl` command on PATH".into(),
-            _ => format!("could not run curl: {error}"),
-        })?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("could not connect to Zotero at localhost:23119: {}", stderr.trim()));
-    }
-    let value: Value = serde_json::from_slice(&output.stdout).map_err(|error| format!("Zotero returned invalid JSON: {error}"))?;
-    Ok(parse(&value, existing))
+    fetch_pages(existing, |start| {
+        let endpoint = format!("{ENDPOINT}&start={start}");
+        let bytes = doi::curl_json(&endpoint, "10", "Zotero")?;
+        doi::parse_bounded_json(&bytes, "Zotero")
+    })
 }
 
-/// Convert Zotero's JSON array to BibTeX entries. Exposed for deterministic parser tests.
-pub fn parse(value: &Value, existing: &[String]) -> Vec<Entry> {
+fn fetch_pages(existing: &[String], mut fetch_page: impl FnMut(usize) -> Result<Value, String>) -> Result<Vec<Entry>, String> {
+    let mut entries = Vec::new();
+    let mut keys = doi::ImportKeys::new(existing);
+    for start in (0..MAX_ITEMS).step_by(PAGE_SIZE) {
+        let page = fetch_page(start)?;
+        let items = page.as_array().ok_or_else(|| "Zotero returned an invalid page".to_string())?;
+        if items.len() > PAGE_SIZE {
+            return Err("Zotero returned more items than the requested page size".into());
+        }
+        let added = parse_with_keys(&page, &mut keys);
+        entries.extend(added);
+        if items.len() < PAGE_SIZE {
+            return Ok(entries);
+        }
+    }
+    let boundary = fetch_page(MAX_ITEMS)?;
+    let items = boundary.as_array().ok_or_else(|| "Zotero returned an invalid page".to_string())?;
+    if items.is_empty() { Ok(entries) } else { Err(format!("Zotero library exceeds the supported limit of {MAX_ITEMS} items")) }
+}
+
+/// Convert Zotero's JSON array to BibTeX entries for deterministic parser tests.
+#[cfg(test)]
+fn parse(value: &Value, existing: &[String]) -> Vec<Entry> {
+    parse_with_keys(value, &mut doi::ImportKeys::new(existing))
+}
+
+fn parse_with_keys(value: &Value, keys: &mut doi::ImportKeys) -> Vec<Entry> {
     let Some(items) = value.as_array() else { return Vec::new() };
-    let mut keys: Vec<String> = existing.to_vec();
     let mut entries = Vec::new();
     for item in items.iter().take(MAX_ITEMS) {
         let Some(data) = item.get("data") else { continue };
@@ -75,9 +89,7 @@ pub fn parse(value: &Value, existing: &[String]) -> Vec<Entry> {
         ];
         let doi = text(data, "DOI").unwrap_or_default();
         let url = text(data, "url").unwrap_or_default();
-        let mut entry = doi::make_entry(kind, &base, title, &fields, &doi, &url);
-        entry = doi::entry_with_unique_key(entry, &keys);
-        keys.push(entry.key.clone());
+        let entry = keys.assign(doi::make_entry(kind, &base, title, &fields, &doi, &url));
         entries.push(entry);
     }
     entries
@@ -107,6 +119,36 @@ fn creators(data: &Value) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn accumulates_pages_assigns_unique_keys_and_skips_non_importable_items() {
+        let mut calls = Vec::new();
+        let entries = fetch_pages(&[], |start| {
+            calls.push(start);
+            let count = if start == 0 { PAGE_SIZE - 1 } else { 2 };
+            let mut items: Vec<_> = (0..count)
+                .map(|_| {
+                    serde_json::json!({"data": {
+                        "itemType": "journalArticle", "title": "Same title", "date": "2024"
+                    }})
+                })
+                .collect();
+            if start == 0 {
+                items.push(serde_json::json!({"data": {"itemType": "note", "title": "skip"}}));
+            }
+            Ok(Value::Array(items))
+        })
+        .unwrap();
+        assert_eq!(calls, [0, 100]);
+        assert_eq!(entries.len(), 101);
+        assert_eq!(entries.iter().map(|entry| &entry.key).collect::<std::collections::HashSet<_>>().len(), 101);
+    }
+
+    #[test]
+    fn pagination_errors_at_supported_ceiling() {
+        let result = fetch_pages(&[], |_| Ok(Value::Array((0..PAGE_SIZE).map(|_| serde_json::json!({"data": {"itemType": "note"}})).collect())));
+        assert!(result.unwrap_err().contains("exceeds the supported limit"));
+    }
 
     #[test]
     fn parses_top_level_zotero_items_and_rejects_notes() {

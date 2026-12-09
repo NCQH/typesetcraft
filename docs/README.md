@@ -1,6 +1,6 @@
 # TypesetCraft documentation
 
-**Updated:** 2026-11-29. Every document here describes the code as it is today. Docs are in
+**Updated:** 2026-12-07. Every document here describes the code as it is today. Docs are in
 Vietnamese except this map, the contribution path and the naming record.
 
 | Document | Read it for |
@@ -8,7 +8,7 @@ Vietnamese except this map, the contribution path and the naming record.
 | [PRODUCT.vi.md](PRODUCT.vi.md) | What the app is, what works today, what is out of scope |
 | [ARCHITECTURE.vi.md](ARCHITECTURE.vi.md) | Crates, data flow, storage, commands, security, decisions, tech debt |
 | [DESIGN-SYSTEM.vi.md](DESIGN-SYSTEM.vi.md) | Colour layers, sizes, type, icons, widgets, layout, shortcuts, UI checklist |
-| [UI-PLAN.vi.md](UI-PLAN.vi.md) | The UI plan: status, phases P0–P8 and V (Visual editor), performance budget, guards, progress log |
+| [UI-PLAN.vi.md](UI-PLAN.vi.md) | UI plan: verified Preview 2 baseline and Preview 3 lifecycle/UX backlog (§1.1), phases P0–P8 and V, performance budget, guards |
 | [CRAFT.vi.md](CRAFT.vi.md) | Craft libraries in use, pinned revisions, candidates, cloud |
 | [AI-PLAN.vi.md](AI-PLAN.vi.md) | AI boundaries, what exists (A0–A2), what comes later |
 | [TOOLCHAIN-SETUP.vi.md](TOOLCHAIN-SETUP.vi.md) | Installing Typst, TinyTeX and biber when a machine lacks them: sources, checksums, folders, UI and CLI |

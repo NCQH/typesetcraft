@@ -48,7 +48,7 @@ Details and limits: [docs/PRODUCT.vi.md](docs/PRODUCT.vi.md).
 
 ## Run it
 
-Rust 1.95 or newer. The desktop app needs the usual Linux windowing libraries for `eframe`.
+Rust 1.98 or newer (including Windows dependencies for native filename comparison). The desktop app needs the usual Linux windowing libraries for `eframe`.
 Building needs a local TeX distribution and/or `typst` 0.8+; tests do not.
 
 ```sh
@@ -63,6 +63,34 @@ cargo run -p typesetcraft-cli -- bib sample/bibliography
 
 Only build projects you trust: approval is not a sandbox, and TeX or Typst can read and write files
 (Typst may also fetch packages).
+
+## Linux package
+
+On Debian/Ubuntu, build a native `.deb` with `./scripts/package-linux.sh`. It requires the Rust
+build dependencies above plus `dpkg-dev`, `desktop-file-utils` and `binutils`. Packages and SHA-256
+checksums are written to `target/packages/`. The package contains the desktop app, CLI, launcher
+and icon, but no TeX/Typst distribution; install missing compilers through **Help → Install
+compilers…** after opening the app.
+
+Install the generated package with `sudo apt install ./target/packages/typesetcraft_0.1.0_amd64.deb`.
+Runtime library dependencies are computed with `dpkg-shlibdeps`. A package built on Ubuntu 24.04
+is not guaranteed to run on older distributions; build on the oldest distribution you support.
+The installed app's Sample shortcut currently needs the source checkout; normal project folders
+and new projects do not.
+
+## Windows package
+
+Run `./scripts/package-windows.ps1` in PowerShell 7 on Windows with the Rust MSVC toolchain and
+Visual Studio C++ build tools installed. The portable x64 ZIP and checksum are written to
+`target/packages/`. Extract the whole ZIP, then launch `typesetcraft.exe`; the CLI is
+`typesetcraft-cli.exe`. Install Microsoft's Visual C++ 2015–2022 x64 runtime if needed.
+The preview is unsigned and may trigger SmartScreen. Windows process cancellation currently
+stops the direct child only, not the whole compiler process tree.
+
+The **Release preview** workflow builds Linux and Windows on native runners and publishes a
+GitHub prerelease only after both package jobs succeed. Push a new `vX.Y.Z-preview.N` tag or run
+it manually with a new preview tag. The ZIP includes runtime notes and licenses; TeX and Typst
+are never bundled.
 
 ## Develop
 

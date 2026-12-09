@@ -411,8 +411,6 @@ impl LineEditor {
             let room = vec2((width - 2.0 * BLOCK_PAD).min(limit.x), limit.y);
             let scale = (room.x / size.x).min(room.y / size.y).min(1.0);
             block = Some(Block::Picture { texture, size: size * scale, formula: matches!(fold.kind, crate::visual::FoldKind::Math { .. }) });
-        } else if let Some(asset) = asset {
-            self.wanted.push(asset);
         }
         if let crate::visual::FoldKind::Table { rows, spans } = &fold.kind {
             block = Some(Self::table(ctx, rows, spans, width, opts));
@@ -1319,6 +1317,21 @@ impl LineEditor {
         if changed {
             response.mark_changed();
         }
+        self.wanted.clear();
+        if self.visual {
+            // Include cached folds too: layout only runs when a galley is invalidated.
+            for (index, fold) in self.scan.folds.iter().enumerate() {
+                if self.open_fold == Some(index) || fold.lines.start > last || fold.lines.end <= first {
+                    continue;
+                }
+                let asset = match &fold.kind {
+                    crate::visual::FoldKind::Math { formula } => crate::visual_assets::Asset::Math(formula.clone()),
+                    crate::visual::FoldKind::Graphic { path } => crate::visual_assets::Asset::Graphic(path.clone()),
+                    _ => continue,
+                };
+                self.wanted.push(asset);
+            }
+        }
         Output { response, changed, cursor: focused.then_some((cursor, anchor)), caret: Some(caret), wanted: std::mem::take(&mut self.wanted) }
     }
 
@@ -1588,6 +1601,7 @@ mod tests {
         visual: bool,
         ime: Option<IMEOutput>,
         accesskit: Option<accesskit::TreeUpdate>,
+        wanted: Vec<crate::visual_assets::Asset>,
     }
 
     impl Rig {
@@ -1606,6 +1620,7 @@ mod tests {
                 copied: Vec::new(),
                 ime: None,
                 accesskit: None,
+                wanted: Vec::new(),
             };
             rig.frame(vec![]);
             rig.ctx.memory_mut(|memory| memory.request_focus(rig.id));
@@ -1631,11 +1646,14 @@ mod tests {
                 math_note: None,
             };
             let mut changed = false;
+            let mut wanted = Vec::new();
             let input = egui::RawInput { events, screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(600.0, 400.0))), ..Default::default() };
             let (editor, cache, index, text, path, id) = (&mut self.editor, &mut self.cache, &mut self.index, &mut self.text, &self.path, self.id);
             let mut output = self.ctx.run_ui(input, |ui| {
                 egui::ScrollArea::both().show(ui, |ui| {
-                    changed = editor.show(ui, id, path, text, cache, index, &options).changed;
+                    let result = editor.show(ui, id, path, text, cache, index, &options);
+                    changed = result.changed;
+                    wanted = result.wanted;
                 });
             });
             output.textures_delta.clear();
@@ -1644,6 +1662,7 @@ mod tests {
                     self.copied.push(copied.clone());
                 }
             }
+            self.wanted = wanted;
             self.ime = output.platform_output.ime.clone();
             self.accesskit = output.platform_output.accesskit_update.take();
             changed
@@ -1921,6 +1940,22 @@ mod tests {
         // PageUp comes back above the fold.
         rig.key(Key::PageUp, NONE);
         assert_eq!(rig.cursor().0, 0);
+    }
+
+    #[test]
+    fn visual_asset_requests_survive_cached_layout_and_stop_when_fold_opens() {
+        let source = "Before\n\\begin{equation}\nx\n\\end{equation}\nAfter";
+        let mut rig = Rig::new(source);
+        rig.visual = true;
+        rig.place(0);
+        rig.frame(vec![]);
+        assert_eq!(rig.wanted.len(), 1);
+        let wanted = rig.wanted.clone();
+        rig.frame(vec![]);
+        assert_eq!(rig.wanted, wanted);
+        rig.place(source.find("x\n").unwrap());
+        rig.frame(vec![]);
+        assert!(rig.wanted.is_empty());
     }
 
     #[test]

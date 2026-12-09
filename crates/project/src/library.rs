@@ -28,6 +28,9 @@ pub struct ProjectRecord {
     pub id: String,
     /// Canonical project root.
     pub root: PathBuf,
+    /// Last explicitly opened document, relative to root. Never persists build trust.
+    #[serde(default)]
+    pub main: Option<PathBuf>,
     /// Display title.
     pub title: String,
     /// Free-form tags.
@@ -145,6 +148,7 @@ impl ProjectStore {
         self.records.push(ProjectRecord {
             id,
             root,
+            main: None,
             title,
             tags: Vec::new(),
             owner: default_owner(),
@@ -157,6 +161,22 @@ impl ProjectStore {
         });
         let index = self.records.len() - 1;
         Ok(&self.records[index])
+    }
+
+    pub fn set_main(&mut self, id: &str, main: PathBuf) -> io::Result<()> {
+        if main.as_os_str().is_empty() || main.components().any(|part| !matches!(part, std::path::Component::Normal(_))) {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "main must be project-relative"));
+        }
+        let record =
+            self.records.iter_mut().find(|record| record.id == id).ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "project not found"))?;
+        record.main = Some(main);
+        Ok(())
+    }
+
+    pub fn clear_main(&mut self, id: &str) -> io::Result<()> {
+        let index = self.index_of(id)?;
+        self.records[index].main = None;
+        Ok(())
     }
 
     pub fn rename_title(&mut self, id: &str, title: impl Into<String>) -> io::Result<()> {

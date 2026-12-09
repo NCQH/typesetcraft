@@ -77,6 +77,44 @@ fn typst_import_error_keeps_the_last_good_pdf_and_rebuilds_after_a_fix() {
     assert_ne!(fs::read(&pdf).unwrap(), original_pdf);
 }
 
+#[test]
+fn create_file_refuses_scan_limit_without_mutating_disk_or_session() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("main.tex"), "\\documentclass{article}\\begin{document}\\end{document}").unwrap();
+    for index in 0..3999 {
+        fs::write(dir.path().join(format!("file-{index}.txt")), "").unwrap();
+    }
+    let mut session = Session::new();
+    session.open_project(dir.path()).unwrap();
+    assert_eq!(session.project().unwrap().files().len(), 4000);
+    let revision = session.revision();
+    assert!(session.create_file("extra.txt", "").is_err());
+    assert!(!dir.path().join("extra.txt").exists());
+    assert_eq!(session.project().unwrap().files().len(), 4000);
+    assert_eq!(session.revision(), revision);
+    assert!(session.execute("project.open_file", &serde_json::json!({ "path": "extra.txt" })).is_err());
+}
+
+#[test]
+fn external_scan_overflow_rejects_rename_and_delete_before_mutation() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("main.tex"), "Main").unwrap();
+    fs::write(dir.path().join("section.tex"), "Keep").unwrap();
+    let mut session = Session::new();
+    session.open_project(dir.path()).unwrap();
+    session.open_file(dir.path().join("section.tex")).unwrap();
+    let revision = session.revision();
+    let deep = dir.path().join("d/".repeat(13));
+    fs::create_dir_all(&deep).unwrap();
+    fs::write(deep.join("overflow.txt"), "").unwrap();
+    assert!(session.rename_file("section.tex", "renamed.tex").is_err());
+    assert!(session.delete_file("section.tex").is_err());
+    assert_eq!(fs::read_to_string(dir.path().join("section.tex")).unwrap(), "Keep");
+    assert!(!dir.path().join("renamed.tex").exists());
+    assert_eq!(session.documents().len(), 2);
+    assert_eq!(session.revision(), revision);
+}
+
 fn build_and_wait(session: &mut Session) {
     if let Err(error) = session.start_build(true) {
         panic!("could not start build: {error}");

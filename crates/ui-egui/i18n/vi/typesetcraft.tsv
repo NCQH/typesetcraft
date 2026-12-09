@@ -1,4 +1,44 @@
 @id	language.name	Tiếng Việt
+	Could not save workspace: {error}	Không thể lưu không gian làm việc: {error}
+	Skipped {count} saved tab(s) that could not be opened	Đã bỏ qua {count} tab đã lưu không thể mở
+	No templates match your search.	Không có mẫu nào khớp tìm kiếm.
+	Archived	Đã lưu trữ
+	Search templates	Tìm mẫu
+	Search templates…	Tìm mẫu…
+	Search source files	Tìm tệp nguồn
+	Filter by path…	Lọc theo đường dẫn…
+	No source files match your search.	Không có tệp nguồn nào khớp tìm kiếm.
+	Template preview	Xem trước mẫu
+	The saved workspace could not be read; the old file was kept.	Không đọc được không gian làm việc đã lưu; tệp cũ vẫn được giữ.
+	could not identify the new project folder	không nhận dạng được thư mục dự án mới
+	The main candidates changed; open the project again.	Danh sách tài liệu chính đã thay đổi; hãy mở lại dự án.
+	invalid workspace snapshot	ảnh chụp không gian làm việc không hợp lệ
+	workspace snapshot is too large	ảnh chụp không gian làm việc quá lớn
+	Main document…	Tài liệu chính…
+	Main document	Tài liệu chính
+	Current main: {main}	Tài liệu chính hiện tại: {main}
+	Selection source: {source}	Nguồn lựa chọn: {source}
+	Reset to project default	Đặt lại theo mặc định dự án
+	Explicit or remembered override	Lựa chọn trực tiếp hoặc đã ghi nhớ
+	Project configuration	Cấu hình dự án
+	Automatic detection	Phát hiện tự động
+	Parent folder	Thư mục cha
+	Choose folder…	Chọn thư mục…
+	Template	Mẫu
+	Choose main document	Chọn tài liệu chính
+	A new subfolder will be created. Compilers can be installed later; no build runs automatically.	Sẽ tạo thư mục con mới. Có thể cài trình biên dịch sau; không tự động biên dịch.
+	More than one source can be the main document. Choose one; existing unsaved work is kept until the switch is confirmed.	Có nhiều tệp có thể làm tài liệu chính. Chọn một tệp; nội dung chưa lưu được giữ đến khi xác nhận chuyển dự án.
+	Enter a project name without path separators or reserved characters.	Nhập tên dự án không chứa dấu phân cách đường dẫn hoặc ký tự dành riêng.
+	Choose an existing parent folder.	Chọn thư mục cha hiện có.
+	The project folder already exists. Choose another name or open the existing project.	Thư mục dự án đã tồn tại. Chọn tên khác hoặc mở dự án hiện có.
+	File operation completed with a warning: {error}	Thao tác tệp đã hoàn tất với cảnh báo: {error}
+	Imported {file}, with errors or warnings: {error}	Đã nhập {file}, với lỗi hoặc cảnh báo: {error}
+	Created {path}, but could not open it: {error}. The file was preserved.	Đã tạo {path} nhưng không thể mở: {error}. Tệp được giữ nguyên.
+	Invalid recovery snapshot preserved at {path}. Opened files from disk.	Bản khôi phục không hợp lệ được giữ tại {path}. Đã mở tệp từ ổ đĩa.
+	Visual preview failed	Không thể tạo bản xem trước trực quan
+	Retry visual previews	Thử lại bản xem trước trực quan
+	Visual preview exceeds the texture memory budget	Bản xem trước trực quan vượt giới hạn bộ nhớ texture
+	Visual preview worker stopped	Tiến trình tạo bản xem trước trực quan đã dừng
 	New from template	Mẫu mới
 	Insert symbol	Chèn ký hiệu
 	Cancel	Huỷ

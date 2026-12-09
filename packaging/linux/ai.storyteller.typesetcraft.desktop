@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=TypesetCraft
+Comment=Local-first LaTeX and Typst editor
+Comment[vi]=Soạn thảo LaTeX và Typst trên máy
+Exec=typesetcraft %f
+Icon=ai.storyteller.typesetcraft
+Terminal=false
+Categories=Office;
+StartupNotify=true
+StartupWMClass=ai.storyteller.typesetcraft
+MimeType=text/x-tex;

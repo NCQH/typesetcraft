@@ -1,0 +1,91 @@
+name: Release preview
+
+on:
+  push:
+    tags: ['v*-preview.*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'New preview tag, e.g. v0.1.0-preview.1'
+        required: true
+        default: v0.1.0-preview.1
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  CARGO_INCREMENTAL: '0'
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022, macos-15]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.98.0
+      - uses: Swatinem/rust-cache@v2
+      - name: Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libgtk-3-dev libxkbcommon-dev libwayland-dev libx11-dev libxi-dev libgl1-mesa-dev dpkg-dev desktop-file-utils
+      - name: Check native regressions
+        run: cargo test --locked -p typesetcraft-engine -p typesetcraft-project -p typesetcraft-bib
+      - name: Package macOS
+        if: runner.os == 'macOS'
+        run: sh ./scripts/package-macos.sh
+      - name: Package Linux
+        if: runner.os == 'Linux'
+        run: ./scripts/package-linux.sh
+      - name: Package Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/package-windows.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-${{ runner.os }}
+          path: |
+            target/packages/*.deb
+            target/packages/*.zip
+            target/packages/*.sha256
+          if-no-files-found: error
+
+  publish:
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: package-*
+          merge-multiple: true
+          path: packages
+      - name: Publish preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+          REPO: ${{ github.repository }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-preview\.[0-9]+$ ]] || { echo 'Invalid preview tag'; exit 1; }
+          cat > notes.md <<'EOF'
+          Independent personal prototype, not an official Craft app.
+
+          - Linux amd64: Ubuntu/Pop!_OS 24.04 (glibc 2.39) or newer; install the .deb with apt.
+          - macOS: native runner architecture ZIP containing an ad-hoc signed .app and CLI, not Developer ID signed or notarized. Gatekeeper may block launch; approve only if you trust this download. Not a universal binary.
+          - Windows x64: extract the ZIP and run typesetcraft.exe. May require the Microsoft Visual C++ 2015–2022 x64 runtime. Unsigned build; SmartScreen may warn.
+          - Includes the compiler setup UI and CLI. TeX/Typst are not bundled; supported downloads require confirmation. Automatic Typst/TinyTeX downloads are not implemented on Windows yet: install compilers separately and add them to PATH.
+          - Windows cancellation currently stops only the direct child. The Sample shortcut requires the source checkout.
+          - Release binaries are built on native runners and the Windows CLI is smoke-tested; desktop GUI installation has not been manually verified on a clean machine.
+
+          SHA-256 files accompany every package. Preview checkpoint: known limitations remain; GUI installation has not been manually verified on all supported platforms.
+          EOF
+          gh release create "$TAG" packages/* --repo "$REPO" --target "$COMMIT" --prerelease --title "TypesetCraft $TAG" --notes-file notes.md

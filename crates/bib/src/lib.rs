@@ -9,6 +9,7 @@
 use std::{
     collections::HashMap,
     fs,
+    io::Read,
     path::{Path, PathBuf},
 };
 
@@ -102,34 +103,59 @@ pub struct BibFile {
     pub errors: Vec<BibIssue>,
 }
 
+pub fn read_regular_file(path: &Path, limit: usize) -> std::io::Result<Vec<u8>> {
+    #[cfg(unix)]
+    let file = {
+        use rustix::fs::{Mode, OFlags, open};
+        fs::File::from(open(path, OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC, Mode::empty())?)
+    };
+    #[cfg(not(unix))]
+    let file = fs::File::open(path)?;
+    let meta = file.metadata()?;
+    if !meta.is_file() {
+        return Err(std::io::Error::other("bibliography must be a regular file"));
+    }
+    if meta.len() > limit as u64 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("bibliography exceeds read limit of {limit} bytes (32 MiB per file)"),
+        ));
+    }
+    let mut bytes = Vec::new();
+    file.take(limit as u64 + 1).read_to_end(&mut bytes)?;
+    if bytes.len() > limit {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, format!("bibliography exceeds read limit of {limit} bytes")));
+    }
+    Ok(bytes)
+}
+
 impl BibFile {
     pub fn load(path: impl AsRef<Path>) -> Self {
-        let path = path.as_ref().to_path_buf();
-        let bytes = match fs::read(&path) {
-            Ok(bytes) if bytes.len() <= MAX_BIB_BYTES => bytes,
-            Ok(_) => {
-                return Self {
-                    path: path.clone(),
-                    errors: vec![BibIssue {
-                        severity: IssueSeverity::Error,
-                        file: path,
-                        line: 0,
-                        message: format!("bibliography is larger than {MAX_BIB_BYTES} bytes"),
-                    }],
-                    ..Self::default()
-                };
-            }
+        Self::load_limited(path.as_ref(), MAX_BIB_BYTES).0
+    }
+
+    fn load_limited(path: &Path, limit: usize) -> (Self, usize) {
+        let path = path.to_path_buf();
+        let bytes = match read_regular_file(&path, limit) {
+            Ok(bytes) => bytes,
             Err(error) => {
-                return Self {
-                    path: path.clone(),
-                    errors: vec![BibIssue {
-                        severity: IssueSeverity::Error,
-                        file: path,
-                        line: 0,
-                        message: format!("could not read the bibliography: {error}"),
-                    }],
-                    ..Self::default()
-                };
+                return (
+                    Self {
+                        path: path.clone(),
+                        errors: vec![BibIssue {
+                            severity: IssueSeverity::Error,
+                            file: path,
+                            line: 0,
+                            message: if limit < MAX_BIB_BYTES && error.kind() == std::io::ErrorKind::InvalidData {
+                                "total bibliography input exceeds 64 MiB".into()
+                            } else {
+                                format!("could not read the bibliography: {error}")
+                            },
+                        }],
+                        ..Self::default()
+                    },
+                    0,
+                );
             }
         };
         let text = String::from_utf8_lossy(&bytes);
@@ -139,7 +165,7 @@ impl BibFile {
             .iter()
             .map(|issue| BibIssue { severity: IssueSeverity::Error, file: path.clone(), line: issue.line, message: issue.message.clone() })
             .collect();
-        Self { path, entries: parsed.entries, strings: parsed.strings, errors }
+        (Self { path, entries: parsed.entries, strings: parsed.strings, errors }, bytes.len())
     }
 }
 
@@ -154,8 +180,10 @@ impl Bibliography {
     pub fn load(paths: impl IntoIterator<Item = PathBuf>) -> Self {
         let mut bibliography = Self::default();
         let mut seen_keys: HashMap<String, PathBuf> = HashMap::new();
+        let mut remaining = 64 * 1024 * 1024;
         for path in paths {
-            let file = BibFile::load(&path);
+            let (file, read) = BibFile::load_limited(&path, MAX_BIB_BYTES.min(remaining));
+            remaining -= read;
             bibliography.issues.extend(file.errors.iter().cloned());
             for entry in &file.entries {
                 if let Some(previous) = seen_keys.get(&entry.key) {
@@ -609,6 +637,60 @@ impl Parser<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn load_budget_charges_actual_handle_read_and_rejects_over_remaining_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("source.bib");
+        let text = "@misc{ok, title = {Valid}}\n";
+        fs::write(&path, "").unwrap();
+        let stale_size = fs::metadata(&path).unwrap().len();
+        fs::write(&path, text).unwrap();
+        let (loaded, charged) = BibFile::load_limited(&path, text.len());
+        assert_eq!(stale_size, 0);
+        assert_eq!(charged, text.len());
+        assert_eq!(loaded.entries.len(), 1);
+        let (rejected, charged) = BibFile::load_limited(&path, text.len() - 1);
+        assert_eq!(charged, 0);
+        assert!(rejected.entries.is_empty());
+        assert_eq!(rejected.errors.len(), 1);
+        assert!(rejected.errors[0].message.contains("total bibliography input exceeds 64 MiB"));
+        assert!(!rejected.errors[0].message.contains("32 MiB"));
+    }
+
+    #[test]
+    fn rejected_oversized_file_does_not_suppress_later_bibliography() {
+        let dir = tempfile::tempdir().unwrap();
+        let huge = dir.path().join("huge.bib");
+        fs::File::create(&huge).unwrap().set_len(65 * 1024 * 1024).unwrap();
+        let valid = dir.path().join("valid.bib");
+        fs::write(&valid, "@misc{kept, title = {Valid}}\n").unwrap();
+        let bibliography = Bibliography::load([huge, valid]);
+        assert_eq!(bibliography.entry_count(), 1);
+        assert_eq!(bibliography.files.last().unwrap().entries[0].key, "kept");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn fifo_bibliography_returns_without_waiting_for_writer() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("waiting.bib");
+        assert!(std::process::Command::new("mkfifo").arg(&path).status().unwrap().success());
+        let bib = BibFile::load(&path);
+        assert!(bib.entries.is_empty());
+        assert_eq!(bib.errors.len(), 1);
+    }
+
+    #[test]
+    fn oversized_bibliography_is_rejected_before_allocation() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("large.bib");
+        fs::File::create(&path).unwrap().set_len(MAX_BIB_BYTES as u64 + 1).unwrap();
+        let file = BibFile::load(&path);
+        assert!(file.entries.is_empty());
+        assert_eq!(file.errors.len(), 1);
+        assert!(file.errors[0].message.contains("32 MiB"));
+    }
 
     const SAMPLE: &str = r#"% A comment before the entries
 @string{jan = "January"}

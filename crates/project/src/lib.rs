@@ -41,6 +41,8 @@ pub enum ProjectError {
     AmbiguousMain(String),
     #[error("{path} is too large to open ({size} bytes)")]
     TooLarge { path: String, size: u64 },
+    #[error("project scan exceeded its limit (12 directory levels or 4000 source files): {0}")]
+    ScanLimit(String),
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -109,6 +111,10 @@ pub struct ProjectConfig {
 }
 
 impl ProjectConfig {
+    pub fn load(root: &Path) -> Result<Self, ProjectError> {
+        load_config(root)
+    }
+
     pub fn engine(&self) -> Option<Engine> {
         self.engine.as_deref().and_then(Engine::parse)
     }
@@ -158,6 +164,49 @@ pub struct Project {
     files: Vec<ProjectFile>,
     config: ProjectConfig,
     warnings: Vec<String>,
+}
+
+/// Return source files that can be offered when automatic main selection is ambiguous.
+/// Uses the same project scan and TeX document heuristics as `Project::open`.
+pub fn main_candidates(root: impl AsRef<Path>) -> Result<Vec<ProjectFile>, ProjectError> {
+    let root = root.as_ref();
+    let canonical_root = root.canonicalize().map_err(|source| io_error(root, source))?;
+    if !canonical_root.is_dir() {
+        return Err(io_error(&canonical_root, io::Error::new(io::ErrorKind::NotADirectory, "not a directory")));
+    }
+    let root = canonical_root;
+    let files = scan_files(&root)?;
+    let mut warnings = Vec::new();
+    match choose_main(&root, &files, &mut warnings) {
+        Ok(_) => Ok(Vec::new()),
+        Err(ProjectError::AmbiguousMain(_)) => {
+            let sources: Vec<_> = files.into_iter().filter(|f| matches!(f.kind, FileKind::Tex | FileKind::Typst)).collect();
+            // A long TeX book lists only files that could be the preamble. A mixed TeX/Typst
+            // project, or an unreadable source, keeps every candidate so none can be hidden.
+            if !sources.iter().all(|f| f.kind == FileKind::Tex) {
+                return Ok(sources);
+            }
+            let mut documents = Vec::new();
+            for file in &sources {
+                let Ok(bytes) = read_bounded(&file.path, MAX_SCAN_BYTES) else { return Ok(sources) };
+                if String::from_utf8_lossy(&bytes).contains("\\documentclass") {
+                    documents.push(file.clone());
+                }
+            }
+            Ok(if documents.is_empty() { sources } else { documents })
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// Scan `root` now and return its source files, for pickers that must see files added outside the app.
+pub fn source_files(root: impl AsRef<Path>) -> Result<Vec<ProjectFile>, ProjectError> {
+    let root = root.as_ref();
+    let canonical_root = root.canonicalize().map_err(|source| io_error(root, source))?;
+    if !canonical_root.is_dir() {
+        return Err(io_error(&canonical_root, io::Error::new(io::ErrorKind::NotADirectory, "not a directory")));
+    }
+    Ok(scan_files(&canonical_root)?.into_iter().filter(|f| matches!(f.kind, FileKind::Tex | FileKind::Typst)).collect())
 }
 
 impl Project {
@@ -227,6 +276,24 @@ impl Project {
 
     pub fn read_text(&self, path: &Path) -> Result<String, ProjectError> {
         read_text_bounded(path, MAX_FILE_BYTES)
+    }
+
+    /// Update known committed paths even when a concurrent change prevents a full rescan.
+    pub fn apply_file_mutation(&mut self, old: Option<&Path>, new: Option<&Path>) {
+        let was_main = old.is_some_and(|old| self.main == old);
+        self.files.retain(|file| Some(file.path.as_path()) != old && Some(file.path.as_path()) != new);
+        if let Some(new) = new {
+            self.files.push(ProjectFile { path: new.to_path_buf(), relative: self.relative(new), kind: FileKind::from_path(new) });
+            self.files.sort_by_key(|file| file.relative.to_lowercase());
+            if was_main {
+                self.main = new.to_path_buf();
+            }
+        }
+    }
+
+    pub fn reload_config(&mut self) -> Result<(), ProjectError> {
+        self.config = load_config(&self.root)?;
+        Ok(())
     }
 
     /// Refresh the file list from disk, keeping the chosen main document when it still exists.
@@ -374,31 +441,24 @@ fn scan_files(root: &Path) -> Result<Vec<ProjectFile>, ProjectError> {
 }
 
 fn walk(root: &Path, dir: &Path, depth: usize, files: &mut Vec<ProjectFile>, seen_dirs: &mut HashSet<PathBuf>) -> Result<(), ProjectError> {
-    if depth > 12 || files.len() > 4000 {
-        return Ok(());
+    if depth > 12 {
+        return Err(ProjectError::ScanLimit(dir.display().to_string()));
     }
-    let canonical = match dir.canonicalize() {
-        Ok(path) => path,
-        Err(_) => return Ok(()),
-    };
+    let canonical = dir.canonicalize().map_err(|error| io_error(dir, error))?;
     if !seen_dirs.insert(canonical) {
         return Ok(());
     }
 
-    let entries = match fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(_) => return Ok(()),
-    };
-    for entry in entries.flatten() {
+    let entries = fs::read_dir(dir).map_err(|error| io_error(dir, error))?;
+    for entry in entries {
+        let entry = entry.map_err(|error| io_error(dir, error))?;
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name.starts_with('.') {
+        // Hidden local state may contain credentials; only known build source config is included.
+        if name.starts_with('.') && name != ".latexmkrc" {
             continue;
         }
-        let file_type = match entry.file_type() {
-            Ok(kind) => kind,
-            Err(_) => continue,
-        };
+        let file_type = entry.file_type().map_err(|error| io_error(&path, error))?;
         if file_type.is_dir() {
             if is_ignored_dir(&name) {
                 continue;
@@ -407,6 +467,9 @@ fn walk(root: &Path, dir: &Path, depth: usize, files: &mut Vec<ProjectFile>, see
         } else if file_type.is_file() {
             if is_build_artifact(&name) {
                 continue;
+            }
+            if files.len() >= 4000 {
+                return Err(ProjectError::ScanLimit(root.display().to_string()));
             }
             let kind = FileKind::from_path(&path);
             let relative = path.strip_prefix(root).map(|p| p.to_string_lossy().replace('\\', "/")).unwrap_or_else(|_| name.clone());
@@ -417,7 +480,9 @@ fn walk(root: &Path, dir: &Path, depth: usize, files: &mut Vec<ProjectFile>, see
 }
 
 fn is_ignored_dir(name: &str) -> bool {
-    matches!(name.to_ascii_lowercase().as_str(), "target" | "node_modules" | "vendor" | "_minted" | "auto" | "cache" | ".git" | ".svn" | ".hg")
+    // Keep dependency/build trees out; vendor/auto/cache may be document sources.
+    matches!(name.to_ascii_lowercase().as_str(), "target" | "node_modules" | "_minted" | ".git" | ".svn" | ".hg")
+        || name.starts_with(".typesetcraft-build-")
 }
 
 /// Build artefacts are hidden from the project tree by default.
@@ -504,6 +569,58 @@ mod tests {
     }
 
     #[test]
+    fn includes_hidden_config_and_sources_in_ordinary_directories() {
+        let dir = tempfile::tempdir().unwrap();
+        for path in ["main.tex", ".latexmkrc", ".config/macros.tex", "vendor/macros.tex", "cache/data.csv", "auto/chapter.tex", "target/notes.tex"] {
+            write(&dir.path().join(path), "source");
+        }
+        write(&dir.path().join(".git/config"), "private metadata");
+        write(&dir.path().join(".typesetcraft-build-123/main.tex"), "scratch");
+        let files = scan_files(dir.path()).unwrap();
+        assert_eq!(files.len(), 5);
+        assert!(files.iter().any(|file| file.relative == ".latexmkrc"));
+        assert!(files.iter().any(|file| file.relative == "vendor/macros.tex"));
+    }
+
+    #[test]
+    fn credentials_are_excluded_and_dependency_trees_do_not_block_open() {
+        let dir = tempfile::tempdir().unwrap();
+        write(&dir.path().join("main.tex"), "source");
+        for path in [".env", ".env.local", ".aws/credentials", ".config/token"] {
+            write(&dir.path().join(path), "secret");
+        }
+        for folder in ["node_modules", "target", "_minted"] {
+            write(&dir.path().join(folder).join("deep/".repeat(14)).join("data.txt"), "generated");
+        }
+        let project = Project::open_with_main(dir.path(), Some(Path::new("main.tex"))).unwrap();
+        assert_eq!(project.files().len(), 1);
+        assert_eq!(project.files()[0].relative, "main.tex");
+    }
+
+    #[test]
+    fn scan_limit_is_an_error_not_a_partial_file_list() {
+        let dir = tempfile::tempdir().unwrap();
+        let deep = dir.path().join("d/".repeat(13));
+        write(&deep.join("chapter.tex"), "source");
+        assert!(matches!(scan_files(dir.path()), Err(ProjectError::ScanLimit(_))));
+        let mut files = vec![ProjectFile { path: PathBuf::new(), relative: String::new(), kind: FileKind::from_path(Path::new("a.tex")) }; 4000];
+        write(&dir.path().join("main.tex"), "source");
+        assert!(matches!(walk(dir.path(), dir.path(), 0, &mut files, &mut HashSet::new()), Err(ProjectError::ScanLimit(_))));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn scan_never_follows_file_or_directory_symlinks() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("project");
+        fs::create_dir(&root).unwrap();
+        write(&dir.path().join("outside.tex"), "secret");
+        std::os::unix::fs::symlink(dir.path().join("outside.tex"), root.join("linked.tex")).unwrap();
+        std::os::unix::fs::symlink(dir.path(), root.join("linked-dir")).unwrap();
+        assert!(scan_files(&root).unwrap().is_empty());
+    }
+
+    #[test]
     fn hides_build_artifacts() {
         let dir = tempfile::tempdir().unwrap();
         write(&dir.path().join("main.tex"), "\\documentclass{article}\n\\begin{document}Hi\\end{document}\n");
@@ -514,6 +631,18 @@ mod tests {
         assert!(names.contains(&"main.tex"));
         assert!(!names.contains(&"main.aux"));
         assert!(!names.contains(&"main.synctex.gz"));
+    }
+
+    #[test]
+    fn ambiguous_candidates_prefer_documents_with_a_preamble() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for name in ["a.tex", "b.tex"] {
+            write(&root.join(name), "\\documentclass{article}\\begin{document}x\\end{document}");
+        }
+        write(&root.join("chapter.tex"), "Only a chapter");
+        let names: Vec<_> = main_candidates(root).unwrap().into_iter().map(|file| file.relative).collect();
+        assert_eq!(names, ["a.tex", "b.tex"]);
     }
 
     #[test]

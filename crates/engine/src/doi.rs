@@ -3,7 +3,84 @@
 //! Fetching is explicit: the UI shows the exact Crossref URL and only calls `fetch` after a
 //! button press. No API key, account or project file is sent.
 
-use std::process::Command;
+use std::{
+    collections::{HashMap, HashSet},
+    io::Read,
+    process::{Command, Stdio},
+};
+
+const MAX_RESPONSE: u64 = 4 * 1024 * 1024;
+
+pub(crate) fn parse_bounded_json(bytes: &[u8], service: &str) -> Result<Value, String> {
+    if bytes.len() as u64 > MAX_RESPONSE {
+        return Err(format!("{service} response exceeds the 4 MiB size limit"));
+    }
+    serde_json::from_slice(bytes).map_err(|error| format!("{service} returned invalid JSON: {error}"))
+}
+
+fn read_limited(reader: impl Read, limit: u64) -> std::io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    reader.take(limit + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > limit {
+        return Err(std::io::Error::other("response size limit exceeded"));
+    }
+    Ok(bytes)
+}
+
+fn bounded_output(command: &mut Command, limit: u64) -> Result<Vec<u8>, String> {
+    let mut child = command.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|error| error.to_string())?;
+    let Some(stdout) = child.stdout.take() else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err("missing response pipe".into());
+    };
+    let Some(stderr) = child.stderr.take() else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err("missing error pipe".into());
+    };
+    std::thread::scope(|scope| {
+        // Both readers stop and close their pipe at the bound, so neither can deadlock the other.
+        let errors = scope.spawn(|| read_limited(stderr, 4096));
+        let response = read_limited(stdout, limit);
+        if response.is_err() {
+            let _ = child.kill();
+        }
+        let status = child.wait();
+        if status.is_err() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        let detail = errors.join().map_err(|_| "error reader stopped".to_string())?;
+        let bytes = response.map_err(|error| error.to_string())?;
+        let detail = detail.map_err(|error| error.to_string())?;
+        if !status.map_err(|error| error.to_string())?.success() {
+            return Err(String::from_utf8_lossy(&detail).trim().to_string());
+        }
+        Ok(bytes)
+    })
+}
+
+pub(crate) fn curl_json(endpoint: &str, timeout: &str, service: &str) -> Result<Vec<u8>, String> {
+    let mut command = Command::new("curl");
+    command
+        .args([
+            "-q",
+            "--fail",
+            "--silent",
+            "--show-error",
+            "--max-time",
+            timeout,
+            "--max-filesize",
+            &MAX_RESPONSE.to_string(),
+            "--user-agent",
+            "TypesetCraft/0.1",
+            "--url",
+            endpoint,
+        ])
+        .stdin(Stdio::null());
+    bounded_output(&mut command, MAX_RESPONSE).map_err(|error| format!("{service} request failed: {error}"))
+}
 
 use serde::Serialize;
 use serde_json::Value;
@@ -56,19 +133,8 @@ pub fn url(doi: &str) -> String {
 pub fn fetch(doi: &str) -> Result<Entry, String> {
     let doi = normalize(doi)?;
     let endpoint = url(&doi);
-    let output = Command::new("curl")
-        // `-q` first: curl must not read the user's `~/.curlrc` (see `ai::request_http`).
-        .args(["-q", "--fail", "--silent", "--show-error", "--max-time", "20", "--user-agent", "TypesetCraft/0.1", &endpoint])
-        .output()
-        .map_err(|error| match error.kind() {
-            std::io::ErrorKind::NotFound => "DOI import needs the `curl` command on PATH".into(),
-            _ => format!("could not run curl: {error}"),
-        })?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("Crossref request failed: {}", stderr.trim()));
-    }
-    let value: Value = serde_json::from_slice(&output.stdout).map_err(|error| format!("Crossref returned invalid JSON: {error}"))?;
+    let bytes = curl_json(&endpoint, "20", "Crossref")?;
+    let value = parse_bounded_json(&bytes, "Crossref")?;
     let message = value.get("message").ok_or_else(|| "Crossref response has no message".to_string())?;
     to_entry(message, &doi)
 }
@@ -115,30 +181,48 @@ pub fn make_entry(kind: &str, key: &str, title: &str, fields: &[(&str, Option<St
             entry.push_str(&format!("  {name} = {{{value}}},\n"));
         }
     }
-    if !doi.is_empty() {
-        entry.push_str(&format!("  doi = {{{}}},\n", bib_value(doi)));
-    }
-    if !url.is_empty() {
-        entry.push_str(&format!("  url = {{{}}},\n", bib_value(url)));
+    for (name, value) in [("doi", doi), ("url", url)] {
+        if !value.is_empty() {
+            // URI fields are verbatim, not TeX text; encode BibTeX delimiters and controls.
+            let value = value.replace('\\', "%5C").replace('{', "%7B").replace('}', "%7D").replace('\r', "%0D").replace('\n', "%0A");
+            entry.push_str(&format!("  {name} = {{{value}}},\n"));
+        }
     }
     entry.push_str("}\n");
     Entry { doi: doi.to_string(), url: url.to_string(), key: key.to_string(), title: title.to_string(), entry }
 }
 
-pub fn entry_with_unique_key(mut entry: Entry, existing: &[String]) -> Entry {
-    if !existing.iter().any(|key| key == &entry.key) {
-        return entry;
+pub fn entry_with_unique_key(entry: Entry, existing: &[String]) -> Entry {
+    ImportKeys::new(existing).assign(entry)
+}
+
+pub(crate) struct ImportKeys {
+    used: HashSet<String>,
+    next: HashMap<String, usize>,
+}
+
+impl ImportKeys {
+    pub(crate) fn new(existing: &[String]) -> Self {
+        Self { used: existing.iter().cloned().collect(), next: HashMap::new() }
     }
-    let base = entry.key.clone();
-    for suffix in 'a'..='z' {
-        let candidate = format!("{base}{suffix}");
-        if !existing.iter().any(|key| key == &candidate) {
-            entry.entry = entry.entry.replacen(&format!("{{{base},"), &format!("{{{candidate},"), 1);
-            entry.key = candidate;
+
+    pub(crate) fn assign(&mut self, mut entry: Entry) -> Entry {
+        if self.used.insert(entry.key.clone()) {
             return entry;
         }
+        let base = entry.key.clone();
+        let index = self.next.entry(base.clone()).or_default();
+        loop {
+            let suffix = if *index < 26 { char::from(b'a' + *index as u8).to_string() } else { (*index + 1).to_string() };
+            *index += 1;
+            let candidate = format!("{base}{suffix}");
+            if self.used.insert(candidate.clone()) {
+                entry.entry = entry.entry.replacen(&format!("{{{base},"), &format!("{{{candidate},"), 1);
+                entry.key = candidate;
+                return entry;
+            }
+        }
     }
-    entry
 }
 
 fn authors(message: &Value) -> Option<String> {
@@ -178,7 +262,27 @@ pub(crate) fn key_part(text: &str) -> String {
 }
 
 fn bib_value(text: &str) -> String {
-    text.replace('\\', "\\textbackslash{}").replace('{', "\\{").replace('}', "\\}").replace('\n', " ").trim().to_string()
+    let mut escaped = String::with_capacity(text.len());
+    for ch in text.chars() {
+        escaped.push_str(match ch {
+            '\\' => "\\textbackslash{}",
+            '{' => "\\textbraceleft{}",
+            '}' => "\\textbraceright{}",
+            '#' => "\\#",
+            '$' => "\\$",
+            '%' => "\\%",
+            '&' => "\\&",
+            '_' => "\\_",
+            '^' => "\\textasciicircum{}",
+            '~' => "\\textasciitilde{}",
+            '\n' | '\r' => " ",
+            _ => {
+                escaped.push(ch);
+                continue;
+            }
+        });
+    }
+    escaped.trim().to_string()
 }
 
 #[cfg(test)]
@@ -186,11 +290,88 @@ mod tests {
     use super::*;
 
     #[test]
+    fn response_reads_are_bounded_before_json_parsing() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        file.as_file().set_len(MAX_RESPONSE + 1).unwrap();
+        assert!(read_limited(std::fs::File::open(file.path()).unwrap(), MAX_RESPONSE).is_err());
+        assert!(parse_bounded_json(&vec![b' '; MAX_RESPONSE as usize + 1], "test").unwrap_err().contains("size limit"));
+        std::fs::write(file.path(), b"{}").unwrap();
+        assert!(parse_bounded_json(&read_limited(std::fs::File::open(file.path()).unwrap(), MAX_RESPONSE).unwrap(), "test").is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn subprocess_output_is_bounded_without_curl_version_or_content_length() {
+        let mut command = Command::new("sh");
+        command.args(["-c", "while :; do printf '0123456789abcdef'; done"]);
+        assert!(bounded_output(&mut command, 1024).unwrap_err().contains("size limit"));
+        let mut command = Command::new("sh");
+        command.args(["-c", "printf '{}'; printf 'failure' >&2; exit 1"]);
+        assert_eq!(bounded_output(&mut command, 1024).unwrap_err(), "failure");
+        let mut command = Command::new("sh");
+        command.args(["-c", "printf '{}'"]);
+        assert_eq!(bounded_output(&mut command, 2).unwrap(), b"{}");
+    }
+
+    #[test]
+    fn colliding_key_allocation_retains_progress_for_ten_thousand_records() {
+        let entry = make_entry("article", "same", "Title", &[], "", "");
+        let mut keys = ImportKeys::new(&["same".into(), "samea".into()]);
+        for _ in 0..10_000 {
+            keys.assign(entry.clone());
+        }
+        assert_eq!(keys.used.len(), 10_002);
+        assert_eq!(keys.next["same"], 10_001);
+    }
+
+    #[test]
     fn normalizes_doi_prefixes_and_builds_the_crossref_url() {
         assert_eq!(normalize("https://doi.org/10.1000/xyz").unwrap(), "10.1000/xyz");
         assert_eq!(normalize("doi:10.1000/xyz").unwrap(), "10.1000/xyz");
         assert!(normalize("not a doi").is_err());
         assert_eq!(url("10.1000/a b"), "https://api.crossref.org/works/10.1000/a%20b");
+    }
+
+    #[test]
+    fn escapes_tex_text_once_without_changing_doi_or_url_fields() {
+        let fields = vec![("title", Some(r#"A #50% & {new} _ "" ^ ~ \"#.to_string()))];
+        let entry = make_entry("article", "key", "title", &fields, "10.1000/a_b", "https://example.test/a_b?x=1&y=2");
+        assert!(
+            entry.entry.contains(
+                r#"title = {A \#50\% \& \textbraceleft{}new\textbraceright{} \_ "" \textasciicircum{} \textasciitilde{} \textbackslash{}},"#
+            )
+        );
+        assert!(entry.entry.contains("doi = {10.1000/a_b}"));
+        assert!(entry.entry.contains("url = {https://example.test/a_b?x=1&y=2}"));
+    }
+
+    #[test]
+    fn unmatched_literal_braces_preserve_entry_and_following_fields() {
+        for title in ["Understanding {", "Understanding }", "}{"] {
+            let entry = make_entry("article", "key", title, &[("title", Some(title.into())), ("year", Some("2026".into()))], "", "");
+            let parsed = typesetcraft_bib::parse(&entry.entry);
+            assert_eq!(parsed.entries.len(), 1, "{}", entry.entry);
+            assert_eq!(parsed.entries[0].field("title"), Some(bib_value(title).as_str()));
+            assert_eq!(parsed.entries[0].field("year"), Some("2026"));
+            let mut depth = 0_i32;
+            for ch in entry.entry.chars() {
+                if ch == '{' {
+                    depth += 1;
+                }
+                if ch == '}' {
+                    depth -= 1;
+                }
+                assert!(depth >= 0);
+            }
+            assert_eq!(depth, 0);
+        }
+    }
+
+    #[test]
+    fn uri_fields_cannot_close_the_bibtex_value() {
+        let entry = make_entry("article", "key", "title", &[], "10.1000/a}b", "https://example.test/{x}\\\n");
+        assert!(entry.entry.contains("doi = {10.1000/a%7Db}"));
+        assert!(entry.entry.contains("url = {https://example.test/%7Bx%7D%5C%0A}"));
     }
 
     #[test]

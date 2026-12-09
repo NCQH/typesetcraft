@@ -31,18 +31,44 @@ impl TypesetCraftApp {
             return;
         }
         let mut imported = Vec::new();
+        let mut warnings = Vec::new();
         for source in dropped {
             match self.session.execute("project.file.import", &serde_json::json!({ "source": source })) {
-                Ok(value) => imported.push(value["relative"].as_str().unwrap_or_default().to_string()),
+                Ok(value) => {
+                    imported.push(value["relative"].as_str().unwrap_or_default().to_string());
+                    if let Some(warning) = value["warning"].as_str() {
+                        warnings.push(warning.to_owned());
+                    }
+                }
                 Err(error) => {
-                    self.notify_error(error.to_string());
+                    warnings.push(error.to_string());
                     break;
                 }
             }
         }
+        self.finish_import_batch(&imported, &warnings);
+    }
+
+    pub(crate) fn finish_import_batch(&mut self, imported: &[String], warnings: &[String]) {
         if !imported.is_empty() {
             self.tree = self.session.project().map(FileTree::build);
             self.notify(i18n::tf("Imported {file}", &[("file", &imported.join(", "))]));
+        }
+        if !warnings.is_empty() {
+            if imported.is_empty() {
+                self.notify_error(warnings.join("\n"));
+            } else {
+                self.notify_error(i18n::tf(
+                    "Imported {file}, with errors or warnings: {error}",
+                    &[("file", &imported.join(", ")), ("error", &warnings.join("\n"))],
+                ));
+            }
+        }
+    }
+
+    pub(crate) fn show_file_mutation_warning(&mut self, value: &serde_json::Value) {
+        if let Some(error) = value["warning"].as_str() {
+            self.notify_error(i18n::tf("File operation completed with a warning: {error}", &[("error", error)]));
         }
     }
 
@@ -74,6 +100,7 @@ impl TypesetCraftApp {
                     Ok(value) => {
                         self.tree = self.session.project().map(FileTree::build);
                         self.notify(i18n::tf("Imported {file}", &[("file", value["relative"].as_str().unwrap_or_default())]));
+                        self.show_file_mutation_warning(&value);
                     }
                     Err(error) => self.notify_error(error.to_string()),
                 }
