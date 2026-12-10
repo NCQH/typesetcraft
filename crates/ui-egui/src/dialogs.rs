@@ -501,7 +501,7 @@ impl AppDialog {
                 let (save_danger, continue_danger) = match confirmation {
                     Confirmation::Release(_) | Confirmation::RestoreHistory(_) => (false, true),
                     Confirmation::RecoverDrafts => (true, false),
-                    Confirmation::BuildDirty | Confirmation::BuildTrust { .. } => (false, false),
+                    Confirmation::BuildDirty | Confirmation::BuildTrust { .. } | Confirmation::ExportStalePdf => (false, false),
                 };
                 ui.horizontal(|ui| {
                     let cancel = crate::components::secondary_button(

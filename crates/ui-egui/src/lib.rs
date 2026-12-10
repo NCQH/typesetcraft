@@ -529,6 +529,17 @@ enum Release {
     Quit,
 }
 
+/// Whether the previewed PDF still matches the sources that produced it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum PdfFreshness {
+    #[default]
+    Unknown,
+    UpToDate,
+    Outdated,
+    /// Found on disk without provenance from this session.
+    Unverified,
+}
+
 #[derive(Clone)]
 enum Confirmation {
     Release(Release),
@@ -536,6 +547,7 @@ enum Confirmation {
     RestoreHistory(String),
     BuildDirty,
     BuildTrust { save: bool },
+    ExportStalePdf,
 }
 
 struct Pending {
@@ -603,6 +615,11 @@ pub struct TypesetCraftApp {
     setup: Option<setup_view::SetupState>,
     dialogs: craft_ui::dialog::DialogHost,
     loaded_pdf: Option<PathBuf>,
+    pdf_freshness: PdfFreshness,
+    pdf_session_built: bool,
+    pdf_fingerprint: Option<String>,
+    pdf_freshness_revision: u64,
+    pdf_freshness_checked: Option<Instant>,
     bib_search: String,
     cite_open: bool,
     cite_query: String,
@@ -794,6 +811,11 @@ impl TypesetCraftApp {
             setup: None,
             dialogs: craft_ui::dialog::DialogHost::new(),
             loaded_pdf: None,
+            pdf_freshness: PdfFreshness::Unknown,
+            pdf_session_built: false,
+            pdf_fingerprint: None,
+            pdf_freshness_revision: 0,
+            pdf_freshness_checked: None,
             bib_search: String::new(),
             cite_open: false,
             cite_query: String::new(),
