@@ -718,36 +718,46 @@ impl TypesetCraftApp {
             .unwrap_or_default();
         let entries = self.palette_entries();
         let Some(pick) = self.palette.show(ctx, &entries, &files) else { return };
-        use palette::Command as C;
         match pick {
             palette::Pick::File(path) => self.open_file_at(&path, 1),
-            palette::Pick::Command(command) => match command {
-                C::Compile => self.build(ctx),
-                C::CancelBuild => self.cancel_build(),
-                C::Save => self.save(ctx, false),
-                C::SaveAll => self.save(ctx, true),
-                C::Find => self.search.open(false),
-                C::FindReplace => self.search.open(true),
-                C::FindInProject => self.open_project_search(),
-                C::ShowPdf => self.right_tab = RightTab::Preview,
-                C::ShowLog => self.right_tab = RightTab::Log,
-                C::OpenProject => self.show_project_dialog(ctx),
-                C::NewFromTemplate => {
-                    self.template_open = true;
-                    self.template_focus = true;
-                }
-                C::Settings => self.open_settings(ctx, dialogs::SettingsTab::Editor),
-                C::History => self.open_history(),
-                C::WordCount => self.open_word_count(),
-                C::CheckSpelling => self.check_spelling(),
-                C::DownloadSource => self.download_source(),
-                C::ExportPdf => self.export_pdf(ctx),
-                C::ZoomIn => self.pdf.zoom_in(),
-                C::ZoomOut => self.pdf.zoom_out(),
-                C::FitWidth => self.pdf.fit_width(),
-                C::Dashboard => self.request_release(ctx, Release::Dashboard),
-            },
+            palette::Pick::Command(command) => self.run_command(ctx, command),
         }
+    }
+
+    /// The one handler for a palette command, shared with menus and shortcuts.
+    pub(crate) fn run_command(&mut self, ctx: &egui::Context, command: palette::Command) {
+        use palette::Command as C;
+        match command {
+            C::Compile => self.build(ctx),
+            C::CancelBuild => self.cancel_build(),
+            C::Save => self.save(ctx, false),
+            C::SaveAll => self.save(ctx, true),
+            C::Find => self.search.open(false),
+            C::FindReplace => self.search.open(true),
+            C::FindInProject => self.open_project_search(),
+            C::ShowPdf => self.right_tab = RightTab::Preview,
+            C::ShowLog => self.right_tab = RightTab::Log,
+            C::OpenProject => self.show_project_dialog(ctx),
+            C::NewFromTemplate => {
+                self.template_open = true;
+                self.template_focus = true;
+            }
+            C::Settings => self.open_settings(ctx, dialogs::SettingsTab::Editor),
+            C::History => self.open_history(),
+            C::WordCount => self.open_word_count(),
+            C::CheckSpelling => self.check_spelling(),
+            C::DownloadSource => self.download_source(),
+            C::ExportPdf => self.export_pdf(ctx),
+            C::ZoomIn => self.pdf.zoom_in(),
+            C::ZoomOut => self.pdf.zoom_out(),
+            C::FitWidth => self.pdf.fit_width(),
+            C::Dashboard => self.request_release(ctx, Release::Dashboard),
+        }
+    }
+
+    /// Whether the shared catalog lets `command` run now.
+    pub(crate) fn command_enabled(&self, command: palette::Command) -> bool {
+        self.palette_entries().iter().any(|entry| entry.command == command && entry.enabled)
     }
 
     /// The command palette's rows: every command with the shortcut its menu item shows and
@@ -845,16 +855,25 @@ impl TypesetCraftApp {
         }
         if self.pending.is_none() && !self.quit_approved && self.dialogs.open_dialogs().is_empty() {
             let command = ui.ctx().input(|input| input.modifiers.command);
-            if command && self.session.project().is_some() && ui.ctx().input(|input| input.modifiers.shift && input.key_pressed(egui::Key::G)) {
-                self.open_project_search();
-            } else if command && self.session.active_document().is_some() && ui.ctx().input(|input| input.key_pressed(egui::Key::F)) {
-                self.search.open(ui.ctx().input(|input| input.modifiers.shift));
+            if command && ui.ctx().input(|input| input.modifiers.shift && input.key_pressed(egui::Key::G)) {
+                if self.command_enabled(palette::Command::FindInProject) {
+                    self.run_command(ui.ctx(), palette::Command::FindInProject);
+                }
+            } else if command && ui.ctx().input(|input| input.key_pressed(egui::Key::F)) {
+                let replace = ui.ctx().input(|input| input.modifiers.shift);
+                let target = if replace { palette::Command::FindReplace } else { palette::Command::Find };
+                if self.command_enabled(target) {
+                    self.run_command(ui.ctx(), target);
+                }
             } else if command && ui.ctx().input(|input| input.key_pressed(egui::Key::S)) {
-                self.save(ui.ctx(), ui.ctx().input(|input| input.modifiers.shift));
+                let all = ui.ctx().input(|input| input.modifiers.shift);
+                self.run_command(ui.ctx(), if all { palette::Command::SaveAll } else { palette::Command::Save });
             // As Overleaf: Ctrl/⌘ Enter compiles, Ctrl/⌘ B and I make the selection bold and
             // italic. The keys are consumed so the editor below does not see them too.
             } else if command && ui.ctx().input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::Enter)) {
-                self.build(ui.ctx());
+                if self.command_enabled(palette::Command::Compile) {
+                    self.run_command(ui.ctx(), palette::Command::Compile);
+                }
             } else if command
                 && self.session.active_document().is_some()
                 && ui.ctx().input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::B))
@@ -866,7 +885,7 @@ impl TypesetCraftApp {
             {
                 self.apply_format(format::FormatAction::Italic);
             } else if command && ui.ctx().input(|input| input.key_pressed(egui::Key::O)) {
-                self.show_project_dialog(ui.ctx());
+                self.run_command(ui.ctx(), palette::Command::OpenProject);
             // Ctrl+W and Ctrl+K are consumed: egui's text editor would otherwise also delete the
             // previous word or the rest of the line in the same frame.
             } else if command && ui.ctx().input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::W)) {
@@ -875,20 +894,27 @@ impl TypesetCraftApp {
                 let backwards = ui.ctx().input(|input| input.modifiers.shift);
                 self.select_relative_tab(if backwards { -1 } else { 1 });
             // Zoom shortcuts follow the menu/palette predicate: no PDF, no zoom change.
-            } else if command
-                && self.loaded_pdf.is_some()
-                && ui.ctx().input(|input| input.key_pressed(egui::Key::Equals) || input.key_pressed(egui::Key::Plus))
-            {
-                self.pdf.zoom_in();
-            } else if command && self.loaded_pdf.is_some() && ui.ctx().input(|input| input.key_pressed(egui::Key::Minus)) {
-                self.pdf.zoom_out();
-            } else if command && self.loaded_pdf.is_some() && ui.ctx().input(|input| input.key_pressed(egui::Key::Num0)) {
-                self.pdf.fit_width();
+            } else if command && ui.ctx().input(|input| input.key_pressed(egui::Key::Equals) || input.key_pressed(egui::Key::Plus)) {
+                if self.command_enabled(palette::Command::ZoomIn) {
+                    self.run_command(ui.ctx(), palette::Command::ZoomIn);
+                }
+            } else if command && ui.ctx().input(|input| input.key_pressed(egui::Key::Minus)) {
+                if self.command_enabled(palette::Command::ZoomOut) {
+                    self.run_command(ui.ctx(), palette::Command::ZoomOut);
+                }
+            } else if command && ui.ctx().input(|input| input.key_pressed(egui::Key::Num0)) {
+                if self.command_enabled(palette::Command::FitWidth) {
+                    self.run_command(ui.ctx(), palette::Command::FitWidth);
+                }
             } else if command && self.select_numbered_tab(ui.ctx()) {
             } else if command && ui.ctx().input(|input| input.modifiers.shift && input.key_pressed(egui::Key::L)) {
-                self.right_tab = RightTab::Log;
+                if self.command_enabled(palette::Command::ShowLog) {
+                    self.run_command(ui.ctx(), palette::Command::ShowLog);
+                }
             } else if command && ui.ctx().input(|input| input.modifiers.shift && input.key_pressed(egui::Key::P)) {
-                self.right_tab = RightTab::Preview;
+                if self.command_enabled(palette::Command::ShowPdf) {
+                    self.run_command(ui.ctx(), palette::Command::ShowPdf);
+                }
             } else if command && ui.ctx().input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::K)) {
                 self.palette.open();
             } else if ui.ctx().input(|input| input.key_pressed(egui::Key::F12)) {

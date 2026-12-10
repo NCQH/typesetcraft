@@ -305,6 +305,12 @@ trước polish:
    multi-monitor trên package thật.
 7. **P2 — F06 command registry.** Một bảng lệnh cho palette/menu/shortcut/toolbar với enable
    predicate và handler; shortcut Dashboard/Editor nhất quán, không xuyên dialog.
+   **Increment local (2026-12-10):** palette catalog hiện là nguồn chung cho enabled predicate
+   và handler; shortcut Save/Save all/Find/Find+replace/Find in project/Compile/Open project/
+   Zoom/Show PDF/Show log gọi `run_command` và chỉ chạy khi `command_enabled`, nên không còn
+   path shortcut bỏ qua predicate (ví dụ zoom khi chưa có PDF). Chưa thống nhất toolbar/menu
+   entries với catalog, chưa typed ID/JSON adapter, chưa có test bàn phím end-to-end cho mọi
+   mục; dialog vẫn chặn shortcut qua `open_dialogs().is_empty()`.
 8. **P2 — F07 bounded PDF load.** Regular-file/identity check, bounded hoặc worker load, hủy và
    stale-result guard; đo CPU/RAM trước khi đặt budget.
 9. **P2 — F03 scan performance.** Đo 100/1.000/4.000 file và I/O chậm; chỉ tối ưu sau khi có số.

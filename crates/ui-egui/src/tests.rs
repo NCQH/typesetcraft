@@ -277,6 +277,16 @@ fn rejected_build_keeps_existing_build_fingerprint() {
 }
 
 #[test]
+fn shortcuts_share_the_palette_command_catalog() {
+    let app = TypesetCraftApp::empty();
+    assert!(app.command_enabled(palette::Command::OpenProject));
+    assert!(!app.command_enabled(palette::Command::Save));
+    assert!(!app.command_enabled(palette::Command::ZoomIn));
+    assert!(!app.command_enabled(palette::Command::Compile));
+    assert!(!app.command_enabled(palette::Command::ShowPdf));
+}
+
+#[test]
 fn background_poll_reloads_clean_files_and_announces_dirty_conflicts_once() {
     let root = tempfile::tempdir().unwrap();
     let main = root.path().join("main.tex");
