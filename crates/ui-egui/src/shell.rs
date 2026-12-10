@@ -776,11 +776,15 @@ impl TypesetCraftApp {
         craft_ui::shell::embed::before_ui(ui.ctx(), frame);
         self.checkpoint_workspace(false);
         if self.session.revision() != self.pdf_freshness_revision
-            || self.pdf_freshness_checked.is_none_or(|at| at.elapsed() >= Duration::from_secs(1))
+            || self.pdf_freshness_checked.is_none_or(|at| at.elapsed() >= Duration::from_secs(5))
         {
             self.pdf_freshness_revision = self.session.revision();
             self.pdf_freshness_checked = Some(Instant::now());
             self.refresh_pdf_freshness();
+        }
+        if self.pdf_session_built && self.loaded_pdf.is_some() {
+            // External edits must update the banner without waiting for the next mouse move.
+            ui.ctx().request_repaint_after(Duration::from_secs(5));
         }
         if self.workspace_dir.is_some() && self.session.project().is_some() {
             // One settle frame after the last input reaches the next checkpoint without waking

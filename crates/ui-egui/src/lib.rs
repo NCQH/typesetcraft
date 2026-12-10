@@ -618,6 +618,8 @@ pub struct TypesetCraftApp {
     pdf_freshness: PdfFreshness,
     pdf_session_built: bool,
     pdf_fingerprint: Option<String>,
+    /// Sources as they were when the running build started; success compares against this.
+    pdf_build_fingerprint: Option<String>,
     pdf_freshness_revision: u64,
     pdf_freshness_checked: Option<Instant>,
     bib_search: String,
@@ -814,6 +816,7 @@ impl TypesetCraftApp {
             pdf_freshness: PdfFreshness::Unknown,
             pdf_session_built: false,
             pdf_fingerprint: None,
+            pdf_build_fingerprint: None,
             pdf_freshness_revision: 0,
             pdf_freshness_checked: None,
             bib_search: String::new(),
@@ -1358,6 +1361,7 @@ impl TypesetCraftApp {
                 }
                 self.pdf.clear();
                 self.loaded_pdf = None;
+                self.pdf_build_fingerprint = None;
                 self.load_pdf();
                 if let Some(project) = self.session.project() {
                     let warnings = project.warnings().len();
@@ -1679,6 +1683,8 @@ impl TypesetCraftApp {
     }
 
     fn run_build(&mut self) {
+        // Capture before the compiler starts: a save during the build must leave the PDF Outdated.
+        self.pdf_build_fingerprint = self.session.project().map(pdf_pane::pdf_fingerprint);
         match self.session.execute("build.run", &serde_json::json!({ "trusted": self.build_trusted })) {
             Ok(_) => self.notify(self.session.status().label()),
             Err(error) => {
@@ -1746,8 +1752,14 @@ impl TypesetCraftApp {
                     self.load_pdf();
                     self.notify(i18n::t("Compiled"));
                 }
-                BuildStatus::Failed => self.notify_error(i18n::t("Compiling failed; see Problems")),
-                BuildStatus::Cancelled => self.notify(i18n::t("Compiling stopped")),
+                BuildStatus::Failed => {
+                    self.pdf_build_fingerprint = None;
+                    self.notify_error(i18n::t("Compiling failed; see Problems"));
+                }
+                BuildStatus::Cancelled => {
+                    self.pdf_build_fingerprint = None;
+                    self.notify(i18n::t("Compiling stopped"));
+                }
                 _ => {}
             }
         }

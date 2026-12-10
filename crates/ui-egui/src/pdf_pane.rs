@@ -2,15 +2,35 @@
 
 use super::*;
 
-/// Size and mtime of the main source and the project config; changes mean the PDF is old.
+/// Digest of every file a build can read plus the project config. Small text is hashed by
+/// content; large or binary files use size and mtime.
 pub(crate) fn pdf_fingerprint(project: &Project) -> String {
+    let output = project.main().with_extension("pdf");
+    let mut files: Vec<_> = project.files().iter().filter(|file| file.path != output && file.kind != FileKind::Other).collect();
+    files.sort_by(|a, b| a.path.cmp(&b.path));
+    let main = project.main();
     let mut values = Vec::new();
-    for path in [project.main().to_path_buf(), project.root().join("typesetcraft.toml")] {
-        let Ok(meta) = std::fs::metadata(&path) else { continue };
-        let modified = meta.modified().ok().and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |age| age.as_nanos());
-        values.push(format!("{}:{}:{modified}", path.display(), meta.len()));
+    for file in files {
+        values.push(digest(&file.path, file.path == main));
     }
+    values.push(digest(&project.root().join("typesetcraft.toml"), true));
     values.join("|")
+}
+
+fn digest(path: &Path, content: bool) -> String {
+    let Ok(meta) = std::fs::metadata(path) else { return format!("{}:missing", path.display()) };
+    let modified = meta.modified().ok().and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |age| age.as_nanos());
+    if content
+        && meta.len() <= 2 * 1024 * 1024
+        && let Ok(bytes) = std::fs::read(path)
+    {
+        let mut hash = 0xcbf29ce484222325_u64;
+        for byte in bytes {
+            hash = (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3);
+        }
+        return format!("{}:{hash:016x}", path.display());
+    }
+    format!("{}:{}:{modified}", path.display(), meta.len())
 }
 
 impl TypesetCraftApp {
@@ -132,19 +152,23 @@ impl TypesetCraftApp {
         }
         match self.pdf_freshness {
             PdfFreshness::Outdated => {
-                ui.label(RichText::new(i18n::t("The sources changed after this PDF was built. Compile again.")).color(theme::warning(ui)));
+                let response =
+                    ui.label(RichText::new(i18n::t("The sources changed after this PDF was built. Compile again.")).color(theme::warning(ui)));
+                ui.ctx().accesskit_node_builder(response.id, |node| node.set_live(egui::accesskit::Live::Polite));
             }
             PdfFreshness::Unverified => {
-                ui.label(
+                let response = ui.label(
                     RichText::new(i18n::t("This PDF was found on disk; compile to verify it matches the sources."))
                         .small()
                         .color(theme::tokens(ui).text_secondary),
                 );
+                ui.ctx().accesskit_node_builder(response.id, |node| node.set_live(egui::accesskit::Live::Polite));
             }
             PdfFreshness::UpToDate | PdfFreshness::Unknown => {}
         }
         self.pdf.body(ui, !self.is_typst());
         if let Some((page, x, y)) = self.pdf.take_click() {
+            self.refresh_pdf_freshness();
             if self.pdf_freshness != PdfFreshness::UpToDate {
                 self.notify_error(i18n::t("SyncTeX is unavailable for a PDF that is not current"));
             } else if let Some(point) = self.session.sync_inverse(page, x, y) {
@@ -317,7 +341,8 @@ impl TypesetCraftApp {
             return;
         };
         let session_built = self.session.last_good_pdf().is_some();
-        let fingerprint = self.session.project().map(pdf_fingerprint);
+        // A build's success compares against the sources captured when it started.
+        let fingerprint = self.pdf_build_fingerprint.take().or_else(|| self.session.project().map(pdf_fingerprint));
         match std::fs::read(&path) {
             Ok(bytes) => {
                 self.pdf.load(bytes);
@@ -353,6 +378,8 @@ impl TypesetCraftApp {
     }
 
     pub(crate) fn export_pdf(&mut self, ctx: &egui::Context) {
+        // The cached value can be up to a second old; decide on current metadata.
+        self.refresh_pdf_freshness();
         if self.pdf_freshness != PdfFreshness::UpToDate {
             // An older PDF may still be exported deliberately, but not silently.
             self.confirm(ctx, Confirmation::ExportStalePdf);

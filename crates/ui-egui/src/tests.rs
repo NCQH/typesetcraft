@@ -1788,6 +1788,21 @@ fn a_session_pdf_becomes_outdated_when_its_source_changes() {
     std::fs::write(root.path().join("main.tex"), "changed source").unwrap();
     app.refresh_pdf_freshness();
     assert_eq!(app.pdf_freshness, PdfFreshness::Outdated);
+
+    // Any included source counts, and a same-length edit still changes the digest.
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("main.tex"), "\\input{section}").unwrap();
+    std::fs::write(root.path().join("section.tex"), "AAAA").unwrap();
+    let mut app = TypesetCraftApp::empty();
+    app.open_project(root.path().into(), None, false);
+    app.loaded_pdf = Some(root.path().join("main.pdf"));
+    app.pdf_session_built = true;
+    app.pdf_fingerprint = app.session.project().map(crate::pdf_pane::pdf_fingerprint);
+    app.refresh_pdf_freshness();
+    assert_eq!(app.pdf_freshness, PdfFreshness::UpToDate);
+    std::fs::write(root.path().join("section.tex"), "BBBB").unwrap();
+    app.refresh_pdf_freshness();
+    assert_eq!(app.pdf_freshness, PdfFreshness::Outdated);
 }
 
 #[test]

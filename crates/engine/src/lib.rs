@@ -1344,6 +1344,9 @@ impl Session {
         if let Some(project) = self.project.as_mut() {
             project.refresh_files()?;
         }
+        // The files on disk no longer match the PDF or SyncTeX index from this session.
+        self.last_good_pdf = None;
+        self.synctex = None;
         self.refresh_labels();
         self.refresh_bibliography();
         self.revision = self.revision.wrapping_add(1);
