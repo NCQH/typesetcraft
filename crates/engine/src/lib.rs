@@ -1045,11 +1045,12 @@ impl Session {
         }
         let kind = FileKind::from_path(&doc.path);
         if let Some(reference) = completion::reference(&doc.text, cursor, kind) {
+            let bibliography = self.live_bibliography();
             let mut values = match reference.kind {
-                completion::ReferenceKind::Citation => self.bibliography.citation_keys().into_iter().map(str::to_string).collect::<Vec<_>>(),
+                completion::ReferenceKind::Citation => bibliography.citation_keys().into_iter().map(str::to_string).collect::<Vec<_>>(),
                 completion::ReferenceKind::Label => self.label_choices(),
                 completion::ReferenceKind::TypstAt => {
-                    let mut values: Vec<String> = self.bibliography.citation_keys().into_iter().map(str::to_string).collect();
+                    let mut values: Vec<String> = bibliography.citation_keys().into_iter().map(str::to_string).collect();
                     values.extend(self.label_choices());
                     values
                 }
@@ -1513,11 +1514,38 @@ impl Session {
             .as_ref()
             .map(|project| project.files().iter().filter(|file| file.kind == FileKind::Bib).map(|file| file.path.clone()).collect())
             .unwrap_or_default();
-        self.bibliography = Bibliography::load(paths);
+        // Open `.bib` buffers (including unsaved and restored drafts) win over disk.
+        let buffers: std::collections::HashMap<PathBuf, String> = self
+            .documents
+            .iter()
+            .filter(|document| document.path.extension().and_then(|extension| extension.to_str()) == Some("bib"))
+            .map(|document| (document.path.clone(), document.text.clone()))
+            .collect();
+        self.bibliography = Bibliography::load_with_buffers(paths, &buffers);
     }
 
     pub fn bibliography(&self) -> &Bibliography {
         &self.bibliography
+    }
+
+    /// The cached bibliography, or a fresh one when an open `.bib` buffer has unsaved edits.
+    fn live_bibliography(&self) -> std::borrow::Cow<'_, Bibliography> {
+        let dirty: Vec<(PathBuf, String)> = self
+            .documents
+            .iter()
+            .filter(|document| document.dirty && document.path.extension().and_then(|extension| extension.to_str()) == Some("bib"))
+            .map(|document| (document.path.clone(), document.text.clone()))
+            .collect();
+        if dirty.is_empty() {
+            return std::borrow::Cow::Borrowed(&self.bibliography);
+        }
+        let paths: Vec<PathBuf> = self
+            .project
+            .as_ref()
+            .map(|project| project.files().iter().filter(|file| file.kind == FileKind::Bib).map(|file| file.path.clone()).collect())
+            .unwrap_or_default();
+        let buffers: std::collections::HashMap<PathBuf, String> = dirty.into_iter().collect();
+        std::borrow::Cow::Owned(Bibliography::load_with_buffers(paths, &buffers))
     }
 
     pub fn toolchain(&mut self) -> &Toolchain {
@@ -3278,6 +3306,24 @@ mod tests {
         );
         let openai = session.execute("ai.configure", &json!({ "provider": "openai", "model": "", "baseUrl": "" })).unwrap();
         assert_eq!(openai["model"], "gpt-5.2");
+    }
+
+    #[test]
+    fn unsaved_bibliography_buffer_feeds_citation_completion() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("main.tex"), "\\documentclass{article}\n\\begin{document}\n\\cite{new}\n\\end{document}\n").unwrap();
+        let bib = root.path().join("references.bib");
+        fs::write(&bib, "@article{old,\n  title = {Old}\n}\n").unwrap();
+        let mut session = Session::new();
+        session.open_project(root.path()).unwrap();
+        session.open_file(&bib).unwrap();
+        session.execute("file.insert", &json!({"text":"@article{newkey,\n  title = {New}\n}\n"})).unwrap();
+        assert!(session.active_document().unwrap().dirty);
+        assert!(!fs::read_to_string(&bib).unwrap().contains("newkey"));
+        session.open_file(root.path().join("main.tex")).unwrap();
+        let text = session.active_document().unwrap().text.clone();
+        let cursor = text.find("\\cite{new").unwrap() + "\\cite{new".chars().count();
+        assert!(session.completions(cursor).iter().any(|value| value == "newkey"));
     }
 
     #[test]

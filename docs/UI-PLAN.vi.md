@@ -335,6 +335,10 @@ trước polish:
     unit test cho policy. Bulk Remove và hành vi trên tab bị ẩn vẫn mở.
 11. **P2 — Workspace identity + bibliography buffer.** Token nhận dạng project trong snapshot để
     không khôi phục nhầm project tạo lại cùng path; `\cite` thấy entry trong `.bib` đang mở.
+    **Bibliography buffer (2026-12-10):** `Bibliography::load_with_buffers` (bib crate) nhận
+    text buffer cho path đang mở; engine refresh/complete dùng buffer dirty thay disk, nên entry
+    chưa lưu (kể cả draft phục hồi) hiện trong citation completion; có regression. Workspace
+    identity token chưa làm.
 12. **P2 — Linux packaging CI.** Build/extract `.deb`, `typesetcraft-cli --version`,
     `desktop-file-validate`; nâng action Node 24 (checkout/upload-artifact/cache).
 13. **P3 — WIZ/DASH/TPL/ARCH/ED-02.** Inline wizard validation, Recent/Favorites, template nhiều

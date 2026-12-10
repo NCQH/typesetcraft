@@ -130,6 +130,18 @@ pub fn read_regular_file(path: &Path, limit: usize) -> std::io::Result<Vec<u8>> 
 }
 
 impl BibFile {
+    /// Parse an open (possibly unsaved) `.bib` buffer instead of reading it from disk.
+    pub fn parse_text(path: impl Into<PathBuf>, text: &str) -> Self {
+        let path = path.into();
+        let parsed = parse(text);
+        let errors = parsed
+            .errors
+            .iter()
+            .map(|issue| BibIssue { severity: IssueSeverity::Error, file: path.clone(), line: issue.line, message: issue.message.clone() })
+            .collect();
+        Self { path, entries: parsed.entries, strings: parsed.strings, errors }
+    }
+
     pub fn load(path: impl AsRef<Path>) -> Self {
         Self::load_limited(path.as_ref(), MAX_BIB_BYTES).0
     }
@@ -176,31 +188,44 @@ pub struct Bibliography {
 }
 
 impl Bibliography {
-    /// Load every `.bib` path. Paths are kept in the order given.
+    /// Load every `.bib` path from disk. Paths are kept in the order given.
     pub fn load(paths: impl IntoIterator<Item = PathBuf>) -> Self {
+        Self::load_with_buffers(paths, &HashMap::new())
+    }
+
+    /// Load every `.bib` path, using `buffers` text for open unsaved files instead of disk.
+    pub fn load_with_buffers(paths: impl IntoIterator<Item = PathBuf>, buffers: &HashMap<PathBuf, String>) -> Self {
         let mut bibliography = Self::default();
         let mut seen_keys: HashMap<String, PathBuf> = HashMap::new();
         let mut remaining = 64 * 1024 * 1024;
         for path in paths {
-            let (file, read) = BibFile::load_limited(&path, MAX_BIB_BYTES.min(remaining));
+            let (file, read) = match buffers.get(&path) {
+                Some(text) => (BibFile::parse_text(path.clone(), text), 0),
+                None => BibFile::load_limited(&path, MAX_BIB_BYTES.min(remaining)),
+            };
             remaining -= read;
-            bibliography.issues.extend(file.errors.iter().cloned());
-            for entry in &file.entries {
-                if let Some(previous) = seen_keys.get(&entry.key) {
-                    bibliography.issues.push(BibIssue {
-                        severity: IssueSeverity::Warning,
-                        file: path.clone(),
-                        line: entry.start_line,
-                        message: format!("duplicate citation key `{}` (also in {})", entry.key, previous.display()),
-                    });
-                } else {
-                    seen_keys.insert(entry.key.clone(), path.clone());
-                }
-                bibliography.issues.extend(validate(entry, &path));
-            }
-            bibliography.files.push(file);
+            bibliography.absorb(file, &mut seen_keys);
         }
         bibliography
+    }
+
+    fn absorb(&mut self, file: BibFile, seen_keys: &mut HashMap<String, PathBuf>) {
+        let path = file.path.clone();
+        self.issues.extend(file.errors.iter().cloned());
+        for entry in &file.entries {
+            if let Some(previous) = seen_keys.get(&entry.key) {
+                self.issues.push(BibIssue {
+                    severity: IssueSeverity::Warning,
+                    file: path.clone(),
+                    line: entry.start_line,
+                    message: format!("duplicate citation key `{}` (also in {})", entry.key, previous.display()),
+                });
+            } else {
+                seen_keys.insert(entry.key.clone(), path.clone());
+            }
+            self.issues.extend(validate(entry, &path));
+        }
+        self.files.push(file);
     }
 
     pub fn is_empty(&self) -> bool {
