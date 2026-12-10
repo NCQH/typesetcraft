@@ -1529,7 +1529,8 @@ impl Session {
     }
 
     /// The cached bibliography, or a fresh one when an open `.bib` buffer has unsaved edits.
-    fn live_bibliography(&self) -> std::borrow::Cow<'_, Bibliography> {
+    /// Cached bibliography, or disk plus open `.bib` buffers when one has unsaved edits.
+    pub fn live_bibliography(&self) -> std::borrow::Cow<'_, Bibliography> {
         let dirty: Vec<(PathBuf, String)> = self
             .documents
             .iter()
@@ -3324,6 +3325,7 @@ mod tests {
         let text = session.active_document().unwrap().text.clone();
         let cursor = text.find("\\cite{new").unwrap() + "\\cite{new".chars().count();
         assert!(session.completions(cursor).iter().any(|value| value == "newkey"));
+        assert!(session.live_bibliography().entries().any(|(_, entry)| entry.key == "newkey"));
     }
 
     #[test]

@@ -46,9 +46,8 @@ impl TypesetCraftApp {
             return;
         }
         let query = self.cite_query.clone();
-        let rows: Vec<(String, String, String)> = self
-            .session
-            .bibliography()
+        let bibliography = self.session.live_bibliography();
+        let rows: Vec<(String, String, String)> = bibliography
             .entries()
             .map(|(_, entry)| (entry.key.clone(), entry.title().unwrap_or("Untitled").to_string(), entry.year().unwrap_or("").to_string()))
             .collect();
@@ -62,12 +61,12 @@ impl TypesetCraftApp {
             Open(PathBuf, u32),
         }
         let mut action = None;
+        let bibliography = self.session.live_bibliography();
         let issues: Vec<(IssueSeverity, String, PathBuf, u32)> =
-            self.session.bibliography().issues.iter().map(|issue| (issue.severity, issue.message.clone(), issue.file.clone(), issue.line)).collect();
+            bibliography.issues.iter().map(|issue| (issue.severity, issue.message.clone(), issue.file.clone(), issue.line)).collect();
         let rows: Vec<(String, String, String, String, PathBuf, u32)> = {
             let query = self.bib_search.to_lowercase();
-            self.session
-                .bibliography()
+            bibliography
                 .entries()
                 .filter(|(_, entry)| {
                     query.is_empty()
@@ -193,7 +192,8 @@ impl TypesetCraftApp {
     }
 
     pub(crate) fn open_bib_editor(&mut self, key: &str) {
-        let Some((_, entry)) = self.session.bibliography().find(key) else { return };
+        let bibliography = self.session.live_bibliography();
+        let Some((_, entry)) = bibliography.find(key) else { return };
         self.bib_edit = Some(BibEditState {
             key: entry.key.clone(),
             entry_type: entry.entry_type.clone(),

@@ -344,6 +344,9 @@ trước polish:
     text buffer cho path đang mở; engine refresh/complete dùng buffer dirty thay disk, nên entry
     chưa lưu (kể cả draft phục hồi) hiện trong citation completion; có regression. Workspace
     identity token chưa làm.
+    **Panel dùng buffer (2026-12-11):** `Session::live_bibliography()` công khai và panel
+    Bibliography/citation window đọc nó thay cache, nên sửa `.bib` chưa lưu hiện ngay trong
+    panel; entry editor/source jump vẫn dựa trên key đó. Có regression ở engine.
     **Workspace identity (2026-12-10):** snapshot v2 mang `identity` = hash(canonical root +
     creation time); project tạo lại cùng path không khôi phục layout/caret của bản cũ. Có
     regression (bỏ qua khi filesystem không có creation time). Snapshot v1 bị coi là invalid
