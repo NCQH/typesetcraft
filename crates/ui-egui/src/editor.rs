@@ -129,6 +129,42 @@ impl TypesetCraftApp {
         }
     }
 
+    /// Move stored comment anchors after a transaction that changed these files.
+    pub(crate) fn relocate_comment_anchors(&mut self, paths: &[PathBuf]) {
+        let (Some(root), Some(directory)) = (self.session.project().map(|project| project.root().to_path_buf()), crate::recovery_directory()) else {
+            return;
+        };
+        let file = crate::comments_store::path(&directory, &root);
+        let mut comments = crate::comments_store::load(&file);
+        if comments.is_empty() {
+            return;
+        }
+        let mut changed = false;
+        for comment in &mut comments {
+            let Some(target) =
+                paths.iter().find(|path| path.strip_prefix(&root).ok().is_some_and(|relative| relative.to_string_lossy() == comment.file))
+            else {
+                continue;
+            };
+            let text = self
+                .session
+                .documents()
+                .iter()
+                .find(|document| &document.path == target)
+                .map(|document| document.text.clone())
+                .or_else(|| self.session.project().and_then(|project| project.read_text(target).ok()));
+            let Some(text) = text else { continue };
+            let moved = crate::comments_store::relocate(comment, &text);
+            if moved != *comment {
+                *comment = moved;
+                changed = true;
+            }
+        }
+        if changed {
+            let _ = crate::comments_store::save(&file, &comments);
+        }
+    }
+
     /// Local review comments with quote anchors and visible stale state.
     pub(crate) fn open_comments(&mut self) {
         let (Some(root), Some(directory)) = (self.session.project().map(|project| project.root().to_path_buf()), crate::recovery_directory()) else {

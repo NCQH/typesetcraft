@@ -771,6 +771,10 @@ quote; khi quote không còn khớp thì hiện “moved” thay vì áp nhầm;
 reopen/delete, không gửi mạng. Chưa comment dời theo transaction marks, chưa jump tới anchor,
 chưa export/import review qua Git.
 
+**TC16 anchor relocation (2026-12-11):** sau rename/replace/heading/table-cell transaction,
+app relocate comment anchor tới lần xuất hiện quote gần nhất (giữ range cũ nếu mất quote để
+hiện “moved”); có test store. Vẫn chưa theo dõi mọi lần gõ tay/marks trong editor.
+
 **TC19 preflight v1 (2026-12-11):** File → Check for submission… chạy
 `project.preflight` trong engine: quét buffer mở/nguồn dự án, bỏ dòng comment, tìm `\cite*`
 thiếu key trong bibliography live, `\ref/\eqref/\autoref/\pageref/\cref` thiếu label, và

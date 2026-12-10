@@ -246,9 +246,10 @@ impl TypesetCraftApp {
                                 && let Some(files) = value["files"].as_array()
                             {
                                 let paths: Vec<PathBuf> = files.iter().filter_map(|file| Some(root.join(file["file"].as_str()?))).collect();
-                                for path in paths {
-                                    self.reset_editor_after_disk_change(ctx, path);
+                                for path in &paths {
+                                    self.reset_editor_after_disk_change(ctx, path.clone());
                                 }
+                                self.relocate_comment_anchors(&paths);
                             }
                             self.notify(i18n::tf("Renamed in {count} place(s)", &[("count", &value["total"].to_string())]));
                         }
@@ -264,9 +265,10 @@ impl TypesetCraftApp {
                                 && let Some(files) = value["files"].as_array()
                             {
                                 let paths: Vec<PathBuf> = files.iter().filter_map(|file| Some(root.join(file["file"].as_str()?))).collect();
-                                for path in paths {
-                                    self.reset_editor_after_disk_change(ctx, path);
+                                for path in &paths {
+                                    self.reset_editor_after_disk_change(ctx, path.clone());
                                 }
+                                self.relocate_comment_anchors(&paths);
                             }
                             self.notify(i18n::tf("Replaced {count} occurrence(s)", &[("count", &value["total"].to_string())]));
                         }
@@ -704,7 +706,8 @@ impl TypesetCraftApp {
                 {
                     Ok(_) => {
                         if let Some(path) = self.session.active_document().map(|document| document.path.clone()) {
-                            self.reset_editor_after_disk_change(ctx, path);
+                            self.reset_editor_after_disk_change(ctx, path.clone());
+                            self.relocate_comment_anchors(&[path]);
                         }
                         self.notify(i18n::t("Updated table cell"));
                     }
@@ -718,7 +721,8 @@ impl TypesetCraftApp {
                 {
                     Ok(_) => {
                         if let Some(path) = self.session.active_document().map(|document| document.path.clone()) {
-                            self.reset_editor_after_disk_change(ctx, path);
+                            self.reset_editor_after_disk_change(ctx, path.clone());
+                            self.relocate_comment_anchors(&[path]);
                         }
                         self.notify(i18n::t("Renamed heading"));
                     }

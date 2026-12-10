@@ -54,6 +54,29 @@ pub(crate) fn save(path: &Path, comments: &[Comment]) -> io::Result<()> {
     Ok(())
 }
 
+/// Keep an anchor usable after an edit: if the quote moved, point it at the nearest
+/// occurrence; if the quote is gone, keep the old range so the comment shows as moved.
+pub(crate) fn relocate(comment: &Comment, text: &str) -> Comment {
+    if anchored(comment, text) {
+        return comment.clone();
+    }
+    let mut best: Option<(usize, usize)> = None;
+    for (byte, _) in text.match_indices(comment.quote.as_str()) {
+        let start = text[..byte].chars().count();
+        let distance = start.abs_diff(comment.start);
+        if best.is_none_or(|(_, previous)| distance < previous) {
+            best = Some((start, distance));
+        }
+    }
+    match best {
+        Some((start, _)) => {
+            let end = start + comment.quote.chars().count();
+            Comment { start, end, ..comment.clone() }
+        }
+        None => comment.clone(),
+    }
+}
+
 /// Whether the comment's quote still sits at its char range in `text`.
 pub(crate) fn anchored(comment: &Comment, text: &str) -> bool {
     let start = text.char_indices().nth(comment.start).map_or(text.len(), |(byte, _)| byte);
@@ -78,5 +101,9 @@ mod tests {
         assert!(anchored(&comment(), "This line"));
         assert!(!anchored(&comment(), "That line"));
         assert!(!anchored(&comment(), ""));
+        let moved = relocate(&comment(), "xx This line");
+        assert_eq!((moved.start, moved.end), (4, 7));
+        assert!(anchored(&moved, "xx This line"));
+        assert_eq!(relocate(&comment(), "no quote"), comment());
     }
 }
