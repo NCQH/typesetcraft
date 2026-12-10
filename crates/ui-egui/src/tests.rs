@@ -269,6 +269,84 @@ fn dashboard_same_project_selection_resumes_dirty_session_without_guard() {
 }
 
 #[test]
+fn back_to_editor_refreshes_scan_and_reopens_main_when_tabs_are_empty() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("main.tex"), "source").unwrap();
+    let mut app = TypesetCraftApp::empty();
+    assert!(app.open_project(root.path().to_path_buf(), None, false));
+    let ctx = host_context();
+    ctx.enable_accesskit();
+    app.request_release(&ctx, Release::CloseTab(0));
+    assert!(app.session.documents().is_empty());
+    std::fs::write(root.path().join("section.tex"), "new section").unwrap();
+    app.enter_dashboard();
+    let mut step = |events| {
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 800.0))),
+                events,
+                ..Default::default()
+            },
+            |ui| app.show_dashboard_screen(ui),
+        );
+        output.textures_delta.clear();
+        output.platform_output.accesskit_update.unwrap()
+    };
+    step(vec![]);
+    let tree = step(vec![]);
+    let target = tree
+        .nodes
+        .iter()
+        .find_map(|(id, node)| (node.role() == egui::accesskit::Role::Button && node.label() == Some("Back to editor")).then_some(*id))
+        .unwrap();
+    step(vec![egui::Event::AccessKitActionRequest(egui::accesskit::ActionRequest {
+        action: egui::accesskit::Action::Click,
+        target_node: target,
+        target_tree: egui::accesskit::TreeId::ROOT,
+        data: None,
+    })]);
+    assert_eq!(app.screen, Screen::Editor);
+    assert!(app.pending.is_none());
+    assert_eq!(app.session.active_document().unwrap().path, root.path().join("main.tex"));
+    assert!(app.session.project().unwrap().files().iter().any(|file| file.relative == "section.tex"));
+}
+
+#[test]
+fn returning_to_editor_preserves_buffers_when_config_changes_or_main_disappears() {
+    let root = tempfile::tempdir().unwrap();
+    let main = root.path().join("main.tex");
+    std::fs::write(&main, "source").unwrap();
+    std::fs::write(root.path().join("alternate.tex"), "alternate").unwrap();
+    let mut app = TypesetCraftApp::empty();
+    assert!(app.open_project(root.path().to_path_buf(), Some("main.tex".into()), false));
+    app.open_file(root.path().join("alternate.tex"));
+    app.session.execute("file.insert", &serde_json::json!({"text":"dirty"})).unwrap();
+    app.build_trusted = true;
+    app.cursor = (2, 4);
+    let text = app.session.active_document().unwrap().text.clone();
+    let revision = app.session.revision();
+    for config in ["invalid = [", "main = \"alternate.tex\"\n"] {
+        std::fs::write(root.path().join("typesetcraft.toml"), config).unwrap();
+        app.screen = Screen::Dashboard;
+        app.return_to_editor();
+        assert_eq!(app.screen, Screen::Editor);
+        assert!(app.pending.is_none());
+        assert_eq!(app.session.documents().len(), 2);
+        assert_eq!(app.session.project().unwrap().main(), main);
+        assert_eq!(app.session.active_document().unwrap().text, text);
+        assert!(app.session.active_document().unwrap().dirty);
+        assert_eq!(app.session.revision(), revision);
+        assert!(app.build_trusted);
+        assert_eq!(app.cursor, (2, 4));
+    }
+    std::fs::remove_file(main).unwrap();
+    app.screen = Screen::Dashboard;
+    app.return_to_editor();
+    assert_eq!(app.screen, Screen::Editor);
+    assert_eq!(app.session.active_document().unwrap().text, text);
+}
+
+#[test]
 fn dashboard_autosave_respects_setting_and_does_not_grant_build_trust() {
     let root = tempfile::tempdir().unwrap();
     let main = root.path().join("main.tex");

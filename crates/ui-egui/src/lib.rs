@@ -1219,6 +1219,18 @@ impl TypesetCraftApp {
         }
     }
 
+    fn return_to_editor(&mut self) {
+        let Some(main) = self.session.project().map(|project| project.main().to_path_buf()) else { return };
+        self.refresh_project_scan();
+        if self.session.documents().is_empty() {
+            match self.session.open_file(&main) {
+                Ok(_) => self.activate_document(),
+                Err(error) => self.notify_error(error.to_string()),
+            }
+        }
+        self.screen = Screen::Editor;
+    }
+
     fn resume_project(&mut self, root: &Path, main: Option<&Path>) -> bool {
         let Some(active) = self.session.project() else { return false };
         let Ok(root) = root.canonicalize() else { return false };
@@ -1554,7 +1566,7 @@ impl TypesetCraftApp {
                 dashboard::DashboardAction::NewFromTemplateKind(template) => self.show_new_project_dialog(ui.ctx(), template),
                 dashboard::DashboardAction::ImportProject => self.show_project_dialog(ui.ctx()),
                 dashboard::DashboardAction::OpenSample => self.show_sample(ui.ctx()),
-                dashboard::DashboardAction::Resume => self.screen = Screen::Editor,
+                dashboard::DashboardAction::Resume => self.return_to_editor(),
                 dashboard::DashboardAction::About => self.about_open = true,
                 dashboard::DashboardAction::Shortcuts => self.shortcuts_open = true,
                 dashboard::DashboardAction::InstallCompilers => self.open_setup(None),

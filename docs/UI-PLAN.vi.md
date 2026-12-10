@@ -264,6 +264,13 @@ trước polish:
    không có compiler; GUI/manual QA chưa chạy. F02/ED-01/Rope/retex chưa được triển khai ở bước này.
 4. **P1 — F02 Resume vs Back to editor.** Một `OpenProject`/`ReturnToEditor` có semantics rõ,
    refresh scan và empty-tab policy thống nhất; giữ buffer khi Cancel hoặc Save lỗi.
+   **Implementation local (2026-12-10):** Back to editor dùng `return_to_editor`, refresh scan
+   và mở lại main tab nếu đã đóng hết tab; refresh/config/main-file lỗi không chặn truy cập
+   buffer và không reopen/reset session theo main mới. Explicit Open giữ flow chọn main/close
+   guard riêng. Regression kiểm UI action, external file addition, invalid/changed config,
+   missing main, dirty text/revision/cursor/trust; review sửa hai lifecycle regressions và
+   review lại không finding. Workspace tests/clippy/fmt/UI snapshots bắt buộc đều đạt;
+   native manual QA còn mở.
 5. **P1 — ED-01 external changes.** Phát hiện file đổi ngoài editor, không silent overwrite;
    reload/merge policy và recovery tương tác đúng.
 6. **P1 — QA-03 IME/accessibility.** fcitx5/IBus Telex, Orca/NVDA/VoiceOver, HiDPI và
