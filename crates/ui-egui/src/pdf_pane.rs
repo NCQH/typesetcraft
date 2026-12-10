@@ -12,7 +12,9 @@ pub(crate) fn pdf_fingerprint(project: &Project) -> String {
         })
     };
     // Every scanned input, including `.latexmkrc`/data files of kind Other, except the outputs.
-    let mut files: Vec<_> = project.files().iter().filter(|file| !is_artifact(&file.path)).collect();
+    // A fresh scan sees sources added outside the app; the cached list would miss them.
+    let scanned = typesetcraft_project::scan_root(project.root()).unwrap_or_else(|_| project.files().to_vec());
+    let mut files: Vec<_> = scanned.iter().filter(|file| !is_artifact(&file.path)).collect();
     files.sort_by(|a, b| a.path.cmp(&b.path));
     let mut values = Vec::new();
     for file in files {

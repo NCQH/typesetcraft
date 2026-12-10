@@ -321,6 +321,11 @@ trước polish:
    đĩa), Export cảnh báo đúng; SyncTeX hai chiều kiểm freshness tại thời điểm bấm thay vì dùng
    state cache. Có regression cho cả hai. Việc phát hiện file nguồn mới thêm ngoài app trong
    fingerprint vẫn mở.
+   **Fingerprint fresh scan (2026-12-11):** `pdf_fingerprint` scan lại root (`scan_root`) thay
+   vì dùng danh sách cached, nên file thêm ngoài app làm PDF `Outdated`/Export cảnh báo; fallback
+   cached khi scan lỗi/ScanLimit. Có regression. Chi phí: một scan mỗi lần tính fingerprint
+   (debounce 1 s sau edit, check 5 s, build/export), ~0,8 ms/100 file và ~30 ms/3.900 file đo
+   ở F03 — UI thread; chưa chuyển worker và chưa đo p95.
 9. **P2 — F03 scan performance.** Đo 100/1.000/4.000 file và I/O chậm; chỉ tối ưu sau khi có số.
    **Đo local (2026-12-10, release, 1 lần, tempdir local):** `Project::open` 100 file
    ~0,82 ms, 1.000 file ~7,9 ms, 3.900 file ~30,5 ms; `refresh_files` tương ứng ~0,13 / 1,2 /

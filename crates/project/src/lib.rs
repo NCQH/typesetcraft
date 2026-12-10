@@ -432,6 +432,12 @@ fn read_bounded(path: &Path, limit: u64) -> Result<Vec<u8>, ProjectError> {
     Ok(bytes)
 }
 
+/// Scan `root` now, including data/config files, for callers that must see files added outside
+/// the app without reopening the project.
+pub fn scan_root(root: impl AsRef<Path>) -> Result<Vec<ProjectFile>, ProjectError> {
+    scan_files(root.as_ref())
+}
+
 fn scan_files(root: &Path) -> Result<Vec<ProjectFile>, ProjectError> {
     let mut files = Vec::new();
     let mut seen_dirs = HashSet::new();

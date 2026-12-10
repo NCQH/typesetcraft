@@ -1735,6 +1735,17 @@ fn tab_restore_consumes_saved_viewport_with_caret_in_one_frame() {
 }
 
 #[test]
+fn pdf_fingerprint_sees_sources_added_outside_the_app() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("main.tex"), "\\documentclass{article}").unwrap();
+    let project = typesetcraft_project::Project::open(root.path()).unwrap();
+    let before = crate::pdf_pane::pdf_fingerprint(&project);
+    std::fs::write(root.path().join("extra.tex"), "\\section{Added later}").unwrap();
+    let after = crate::pdf_pane::pdf_fingerprint(&project);
+    assert_ne!(before, after);
+}
+
+#[test]
 fn unsaved_edits_mark_the_built_pdf_outdated_and_block_sync() {
     let root = tempfile::tempdir().unwrap();
     std::fs::write(root.path().join("main.tex"), "source").unwrap();
