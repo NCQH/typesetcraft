@@ -795,7 +795,7 @@ toàn bộ acceptance hay native QA.
 | TC01 | Increment: shortcut dùng chung `run_command`/predicate với palette (F06). Chưa typed ID/JSON adapter, toolbar/menu chưa chung catalog |
 | TC02 | Increment: engine Save chặn overwrite; UI ED-01 detect/compare/conflict/clean reload. Three-way merge v2 chưa làm |
 | TC03 | Transaction lite: revision + before/after + undo một bước (rename dùng). Chưa Rope, marks, origin tags, UTF-16, migration editor |
-| TC04 | Chưa thêm provider/dependency; workspace completion/definition hiện có vẫn là fallback. Cần license/architecture quyết định cho retex-lsp/Tinymist |
+| TC04 | Cross-file completion/definition hiện có + semantic hover/definition command revision-tagged; chưa UI hover, chưa provider adapter ngoài |
 | TC05 | Chặn: cần POC external worker + toàn bộ dependency/NOTICE review; chưa thêm `retex` vào workspace |
 | TC06 | Heading/table-cell structured edits theo byte range + transaction, randomized range/fuzz test; chưa roundtrip Visual, math/graphic structured edit |
 | TC07 | Insert-only Table designer + sửa cell bảng có sẵn theo byte range (v1); chưa thêm/xoá hàng/cột, alignment/booktabs editor |

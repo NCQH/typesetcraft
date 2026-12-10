@@ -2192,6 +2192,39 @@ impl Session {
                 self.apply_transaction(vec![BufferEdit { path, before, after }])?;
                 Ok(json!({ "text": text.trim() }))
             }
+            "semantic.hover" | "semantic.definition" => {
+                let offset = params
+                    .get("offset")
+                    .and_then(Value::as_u64)
+                    .and_then(|value| usize::try_from(value).ok())
+                    .ok_or(EngineError::BadParams { cmd: id.into(), message: "missing caret offset".into() })?;
+                let document = self.active_document().ok_or(EngineError::NoProject)?;
+                let Some(target) = nav::target(&document.text, offset, FileKind::from_path(&document.path)) else {
+                    return Ok(json!({ "revision": self.revision, "result": Value::Null }));
+                };
+                let result = match target.kind {
+                    nav::TargetKind::Citation => self
+                        .live_bibliography()
+                        .find(&target.key)
+                        .map(|(file, entry)| {
+                            json!({
+                                "kind": "citation",
+                                "key": target.key,
+                                "title": entry.title(),
+                                "author": entry.author(),
+                                "year": entry.year(),
+                                "file": file.path,
+                                "line": entry.start_line,
+                            })
+                        })
+                        .unwrap_or(Value::Null),
+                    nav::TargetKind::Label => {
+                        json!({ "kind": "reference", "key": target.key, "defined": self.label_choices().contains(&target.key) })
+                    }
+                    _ => Value::Null,
+                };
+                Ok(json!({ "revision": self.revision, "result": result }))
+            }
             "headings.list" => {
                 let document = self.active_document().ok_or(EngineError::NoProject)?;
                 let entries: Vec<Value> = headings::scan(&document.text)
@@ -3052,6 +3085,8 @@ pub fn commands() -> &'static [(&'static str, &'static str)] {
         ("project.import_zip", "Import Project from ZIP"),
         ("tables.cells", "List Table Cells"),
         ("tables.set_cell", "Set Table Cell"),
+        ("semantic.hover", "Semantic Hover"),
+        ("semantic.definition", "Semantic Definition"),
         ("headings.list", "List Section Headings"),
         ("headings.rename", "Rename Section Heading"),
         ("project.replace_preview", "Preview Replace in Open Files"),
@@ -3874,6 +3909,31 @@ mod tests {
         assert!(session.execute("bib.rename.apply", &json!({"from":"old","to":"newkey"})).is_ok());
         session.execute("file.insert", &json!({"text":"later "})).unwrap();
         assert!(session.execute("edit.undo_transaction", &json!({})).is_err());
+    }
+
+    #[test]
+    fn semantic_hover_reads_live_citation_and_label_indexes() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("main.tex"), "\\cite{known} \\ref{fig:x} \\ref{fig:missing} text\n").unwrap();
+        std::fs::write(root.path().join("refs.bib"), "@article{known,\n  title = {Known paper},\n  author = {Doe, J.},\n  year = {2024}\n}\n")
+            .unwrap();
+        std::fs::write(root.path().join("other.tex"), "\\label{fig:x}\n").unwrap();
+        let mut session = Session::new();
+        session.open_project(root.path()).unwrap();
+        let text = session.active_document().unwrap().text.clone();
+        let cite = text.find("known").unwrap();
+        let hover = session.execute("semantic.hover", &json!({"offset": cite})).unwrap();
+        assert_eq!(hover["revision"], session.revision());
+        assert_eq!(hover["result"]["title"], "Known paper");
+        assert_eq!(hover["result"]["author"], "Doe, J.");
+        assert_eq!(hover["result"]["year"], "2024");
+        let label = text.find("fig:x").unwrap();
+        let reference = session.execute("semantic.definition", &json!({"offset": label})).unwrap();
+        assert_eq!(reference["result"]["defined"], true);
+        let missing = text.find("fig:missing").unwrap();
+        let reference = session.execute("semantic.hover", &json!({"offset": missing})).unwrap();
+        assert_eq!(reference["result"]["defined"], false);
+        assert!(session.execute("semantic.hover", &json!({"offset": text.len()})).unwrap()["result"].is_null());
     }
 
     #[test]
