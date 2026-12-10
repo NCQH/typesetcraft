@@ -722,8 +722,9 @@ trong `.bib` hay DOI/duplicate tooling.
 **TC06 structured heading v1 (2026-12-11):** View → Headings… liệt kê heading LaTeX với byte
 range chính xác của title (optional short title/nested braces/comment đều xử lý); rename chỉ
 thay range đó qua transaction, giữ nguyên mọi byte khác, chặn range stale/brace lệch/newline;
-có test engine + UI, disk chỉ đổi khi Save. Chưa table/math/graphic structured edit, chưa
-fuzz/property test, chưa roundtrip Visual.
+có test engine + UI, disk chỉ đổi khi Save. Thêm regression 60 lượt rename giả lập kiểm mọi
+range sau mỗi edit. Chưa table/math/graphic structured edit, chưa fuzz/random document đầy đủ,
+chưa roundtrip Visual.
 
 **TC12 snippets v1 (2026-12-11):** Insert → Snippets… quản lý snippet local trong
 `snippets.json` ở thư mục recovery (bounded 256 KiB/200 mục, ghi atomic), chèn tại cursor với

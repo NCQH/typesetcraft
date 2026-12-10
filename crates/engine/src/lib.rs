@@ -3646,6 +3646,35 @@ mod tests {
     }
 
     #[test]
+    fn structured_edits_keep_scanned_ranges_valid_across_many_titles() {
+        let root = tempfile::tempdir().unwrap();
+        let mut source = String::from("\\documentclass{article}\n");
+        for index in 0..20 {
+            source.push_str(&format!("\\section{{Start {index}}}\nText {index}\n"));
+        }
+        std::fs::write(root.path().join("main.tex"), &source).unwrap();
+        let mut session = Session::new();
+        session.open_project(root.path()).unwrap();
+        let mut seed = 0x9e3779b97f4a7c15_u64;
+        for round in 0..60 {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            let headings = session.execute("headings.list", &json!({})).unwrap()["headings"].as_array().unwrap().clone();
+            let heading = &headings[(seed as usize) % headings.len()];
+            let title = format!("Round {round} \\textbf{{{}}}", seed % 97);
+            let (start, end) = (heading["start"].as_u64().unwrap(), heading["end"].as_u64().unwrap());
+            let original = heading["title"].as_str().unwrap().to_owned();
+            session.execute("headings.rename", &json!({"start":start, "end":end, "original":original, "title":title})).unwrap();
+            let text = session.active_document().unwrap().text.clone();
+            // Every heading still points at its own title after the edit shifted later bytes.
+            for entry in session.execute("headings.list", &json!({})).unwrap()["headings"].as_array().unwrap() {
+                let (start, end) = (entry["start"].as_u64().unwrap() as usize, entry["end"].as_u64().unwrap() as usize);
+                assert_eq!(text.get(start..end), Some(entry["title"].as_str().unwrap()), "round {round}");
+            }
+        }
+        assert_eq!(session.active_document().unwrap().text.matches("\\section{").count(), 20);
+    }
+
+    #[test]
     fn table_cell_edit_changes_only_that_cell() {
         let root = tempfile::tempdir().unwrap();
         let source = "\\begin{tabular}{ll}\n\\toprule\nName & A \\& B \\\\\n$x & y$ & 50\\% \\\\\n\\bottomrule\n\\end{tabular}\n";
