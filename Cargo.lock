@@ -5311,6 +5311,7 @@ dependencies = [
  "typesetcraft-build",
  "typesetcraft-engine",
  "typesetcraft-log",
+ "typesetcraft-mcp",
  "typesetcraft-project",
  "typesetcraft-setup",
 ]
@@ -5342,6 +5343,15 @@ version = "0.1.0"
 dependencies = [
  "regex",
  "serde",
+]
+
+[[package]]
+name = "typesetcraft-mcp"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "tempfile",
+ "typesetcraft-project",
 ]
 
 [[package]]
