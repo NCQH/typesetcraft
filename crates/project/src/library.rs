@@ -36,6 +36,9 @@ pub struct ProjectRecord {
     /// Free-form tags.
     #[serde(default)]
     pub tags: Vec<String>,
+    /// Pinned to the dashboard's Favorites section; metadata only.
+    #[serde(default)]
+    pub favorite: bool,
     /// Owner label; `"You"` for projects added here.
     #[serde(default = "default_owner")]
     pub owner: String,
@@ -151,6 +154,7 @@ impl ProjectStore {
             main: None,
             title,
             tags: Vec::new(),
+            favorite: false,
             owner: default_owner(),
             created_at: now,
             modified_at,
@@ -241,6 +245,12 @@ impl ProjectStore {
     pub fn set_trashed(&mut self, id: &str, trashed: bool) -> io::Result<()> {
         let index = self.index_of(id)?;
         self.records[index].trashed = trashed;
+        Ok(())
+    }
+
+    pub fn set_favorite(&mut self, id: &str, favorite: bool) -> io::Result<()> {
+        let index = self.index_of(id)?;
+        self.records[index].favorite = favorite;
         Ok(())
     }
 
@@ -595,6 +605,20 @@ mod tests {
     }
 
     #[cfg(unix)]
+    #[test]
+    fn favorite_flag_roundtrips_without_touching_project_files() {
+        let base = tempfile::tempdir().unwrap();
+        let root = project_dir(base.path(), "paper");
+        let mut store = ProjectStore::open(base.path().join("library")).unwrap();
+        let id = store.upsert(&root, None).unwrap().id.clone();
+        store.set_favorite(&id, true).unwrap();
+        store.save().unwrap();
+        drop(store);
+        let reopened = ProjectStore::open(base.path().join("library")).unwrap();
+        assert!(reopened.get(&id).unwrap().favorite);
+        assert!(!reopened.get(&id).unwrap().archived && !reopened.get(&id).unwrap().trashed);
+    }
+
     #[test]
     fn library_permissions_are_private() {
         let base = tempfile::tempdir().unwrap();

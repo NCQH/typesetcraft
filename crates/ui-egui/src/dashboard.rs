@@ -32,6 +32,7 @@ pub(crate) enum DashboardAction {
 enum Section {
     #[default]
     All,
+    Favorites,
     Templates,
     Workspace,
     Archive,
@@ -42,6 +43,7 @@ impl Section {
     fn label(self) -> &'static str {
         match self {
             Self::All => "All projects",
+            Self::Favorites => "Favorites",
             Self::Templates => "Templates",
             Self::Workspace => "Workspace",
             Self::Archive => "Archive",
@@ -52,6 +54,7 @@ impl Section {
     fn icon(self) -> &'static str {
         match self {
             Self::All => crate::icons::FILE,
+            Self::Favorites => crate::icons::FAVORITE,
             Self::Templates => crate::icons::TEMPLATE,
             Self::Workspace => crate::icons::FOLDER_OPEN,
             Self::Archive => crate::icons::ARCHIVE,
@@ -59,7 +62,7 @@ impl Section {
         }
     }
 
-    const ALL: [Self; 5] = [Self::All, Self::Templates, Self::Workspace, Self::Archive, Self::Trash];
+    const ALL: [Self; 6] = [Self::All, Self::Favorites, Self::Templates, Self::Workspace, Self::Archive, Self::Trash];
 }
 
 struct Status {
@@ -84,6 +87,7 @@ enum RowAction {
     Open(PathBuf),
     Rename(String, String),
     AddTag(String),
+    Favorite(String, bool),
     Archive(String, bool),
     Trash(String, bool),
     Remove(String, String),
@@ -430,6 +434,7 @@ impl DashboardState {
             let (icon, title, body) = match self.section {
                 _ if filtered => (crate::icons::SEARCH, "No projects match", "Try another search or tag."),
                 Section::Archive => (crate::icons::ARCHIVE, "No archived projects", "Projects you archive appear here."),
+                Section::Favorites => (crate::icons::FAVORITE, "No favorite projects", "Projects you bookmark appear here."),
                 Section::Trash => (crate::icons::TRASH, "Trash is empty", "Projects you move to the trash appear here."),
                 _ if has_records => (crate::icons::FOLDER, "No projects match", "Create a project, import a folder, or open the sample."),
                 _ => (crate::icons::FOLDER, "No projects yet", "Create a project, import a folder, or open the sample."),
@@ -622,6 +627,11 @@ impl DashboardState {
                                         chosen = Some(RowAction::AddTag(record.id.clone()));
                                         ui.close();
                                     }
+                                    let favorite = if record.favorite { "Remove from favorites" } else { "Add to favorites" };
+                                    if components::menu_item(ui, crate::i18n::t(favorite), true).clicked() {
+                                        chosen = Some(RowAction::Favorite(record.id.clone(), !record.favorite));
+                                        ui.close();
+                                    }
                                     if record.archived {
                                         if components::menu_item(ui, crate::i18n::t("Unarchive"), true).clicked() {
                                             chosen = Some(RowAction::Archive(record.id.clone(), false));
@@ -696,6 +706,10 @@ impl DashboardState {
                 }
                 RowAction::AddTag(id) => {
                     self.edit = Some(Edit { id, kind: EditKind::AddTag, text: String::new(), focus: true });
+                }
+                RowAction::Favorite(id, favorite) => {
+                    let saved = crate::i18n::t(if favorite { "Project added to Favorites." } else { "Project removed from Favorites." });
+                    self.mutate(store, saved, |store| store.set_favorite(&id, favorite));
                 }
                 RowAction::Archive(id, archived) => {
                     let saved = crate::i18n::t(if archived {
@@ -936,6 +950,7 @@ fn record_matches(record: &ProjectRecord, section: Section, tag: Option<&str>, q
     let in_section = match section {
         // All is the library minus the trash; Archive is the archived subset of it.
         Section::All => !record.trashed,
+        Section::Favorites => record.favorite && !record.trashed,
         Section::Templates => false,
         Section::Workspace => !record.archived && can_open(record),
         Section::Archive => record.archived && !record.trashed,
@@ -1061,6 +1076,7 @@ mod tests {
             main: None,
             title: title.into(),
             tags: tags.iter().map(|tag| (*tag).to_string()).collect(),
+            favorite: false,
             owner: "You".into(),
             created_at: 0,
             modified_at: 0,
@@ -1069,6 +1085,19 @@ mod tests {
             trashed,
             missing,
         }
+    }
+
+    #[test]
+    fn favorites_follow_the_registry_flag_and_hide_trash() {
+        let mut paper = record("Paper", &[], false, false, false);
+        let other = record("Other", &[], false, false, false);
+        assert!(!record_matches(&paper, Section::Favorites, None, ""));
+        paper.favorite = true;
+        assert!(record_matches(&paper, Section::Favorites, None, ""));
+        assert!(!record_matches(&other, Section::Favorites, None, ""));
+        let mut binned = record("Bin", &[], false, true, false);
+        binned.favorite = true;
+        assert!(!record_matches(&binned, Section::Favorites, None, ""));
     }
 
     #[test]

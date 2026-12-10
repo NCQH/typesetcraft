@@ -61,6 +61,8 @@ pub const LIST_NUMBERED: &str = "ms_format_list_numbered";
 pub const TABLE: &str = "ms_table_chart";
 pub const FONT_SYMBOL: &str = "ms_special_character";
 pub const CROSS_REFERENCE: &str = "ms_bookmark";
+/// Dashboard Favorites: the same bookmark glyph, named for its meaning here.
+pub const FAVORITE: &str = "ms_bookmark";
 
 // Status.
 pub const CHECK: &str = "ms_check";

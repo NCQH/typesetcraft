@@ -358,7 +358,11 @@ trước polish:
     để dồn vào dữ liệu/QA trước; không phải review xếp P3.
     **WIZ-01 (2026-12-10):** New Project dialog validate read-only ngay khi nhập tên, hiện lỗi
     inline (live region) và disable Create đến khi target hợp lệ; lỗi submit cũ vẫn hiện nếu
-    chưa có lỗi inline. Có test AccessKit disabled. DASH-01/TPL/ARCH/ED-02 chưa làm.
+    chưa có lỗi inline. Có test AccessKit disabled.
+    **DASH-01 Favorites (2026-12-10):** record có cờ `favorite` (serde default, chỉ metadata,
+    `set_favorite`); dashboard thêm section Favorites (icon bookmark), menu row Add/Remove,
+    filter ẩn trash; có test roundtrip registry và filter. Recent đã có qua sort Modified;
+    chưa thêm bảng Recent riêng. TPL/ARCH/ED-02 chưa làm.
 
 Bảng xác minh F01–F07 (đã đọc code, không chỉ đọc review):
 

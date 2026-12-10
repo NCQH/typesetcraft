@@ -323,6 +323,13 @@
 	{count} project warning(s); see the project panel	{count} cảnh báo dự án; xem bảng Dự án
 	YOUR TAGS	THẺ CỦA BẠN
 	Back to editor	Quay lại trình soạn thảo
+	Favorites	Mục yêu thích
+	Add to favorites	Thêm vào mục yêu thích
+	Remove from favorites	Bỏ khỏi mục yêu thích
+	Project added to Favorites.	Đã thêm dự án vào mục yêu thích.
+	Project removed from Favorites.	Đã bỏ dự án khỏi mục yêu thích.
+	No favorite projects	Chưa có dự án yêu thích
+	Projects you bookmark appear here.	Các dự án bạn đánh dấu sẽ xuất hiện ở đây.
 	Close the open project before moving it to Trash.	Hãy đóng dự án đang mở trước khi chuyển vào thùng rác.
 	Compare file with disk	So sánh tệp với ổ đĩa
 	Read-only snapshot. Nothing is saved or applied.	Bản chụp chỉ đọc. Không lưu hoặc áp dụng thay đổi nào.
