@@ -351,16 +351,23 @@ impl TypesetCraftApp {
             return;
         };
         let session_built = self.session.last_good_pdf().is_some();
-        // A build's success compares against the sources captured when it started.
-        let fingerprint = self.pdf_build_fingerprint.take().or_else(|| self.session.project().map(pdf_fingerprint));
+        let current = self.session.project().map(pdf_fingerprint);
+        // Only a session build consumes the build-start fingerprint; a history restore must not.
+        let fingerprint = if session_built { self.pdf_build_fingerprint.take() } else { None };
         match std::fs::read(&path) {
             Ok(bytes) => {
                 self.pdf.load(bytes);
                 self.loaded_pdf = Some(path);
                 self.pdf_session_built = session_built;
-                self.pdf_fingerprint = fingerprint;
+                self.pdf_fingerprint = fingerprint.clone();
                 // A PDF adopted from disk has no provenance: never claim it is current.
-                self.pdf_freshness = if session_built { PdfFreshness::UpToDate } else { PdfFreshness::Unverified };
+                self.pdf_freshness = if !session_built {
+                    PdfFreshness::Unverified
+                } else if fingerprint.is_some() && fingerprint == current {
+                    PdfFreshness::UpToDate
+                } else {
+                    PdfFreshness::Outdated
+                };
                 self.pdf_freshness_revision = self.session.revision();
             }
             Err(error) => {
