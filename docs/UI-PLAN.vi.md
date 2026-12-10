@@ -322,6 +322,11 @@ trước polish:
    state cache. Có regression cho cả hai. Việc phát hiện file nguồn mới thêm ngoài app trong
    fingerprint vẫn mở.
 9. **P2 — F03 scan performance.** Đo 100/1.000/4.000 file và I/O chậm; chỉ tối ưu sau khi có số.
+   **Đo local (2026-12-10, release, 1 lần, tempdir local):** `Project::open` 100 file
+   ~0,82 ms, 1.000 file ~7,9 ms, 3.900 file ~30,5 ms; `refresh_files` tương ứng ~0,13 / 1,2 /
+   5,2 ms. **4.000 file bị từ chối** (`ScanLimit`, hard cap tại `files.len() >= 4000`) chứ không
+   chậm — project lớn hơn cap không mở được, đây là quyết định sản phẩm cần chốt trước khi tối
+   ưu tốc độ. Chưa đo p95/IO chậm/FS ngoài tmpfs; chưa thay đổi code path scan.
 10. **P2 — F05 bulk actions.** Archive/Unarchive/Trash/Restore/Remove theo section và trạng thái
     record; mixed selection có chính sách; đổi filter không tác động item ẩn.
     **Increment local (2026-12-10):** nút bulk theo section — Archive/Unarchive/Trash ở

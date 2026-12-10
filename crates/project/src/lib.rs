@@ -541,6 +541,27 @@ mod tests {
         fs::write(path, text).unwrap();
     }
 
+    /// Prints scan and refresh time below the 4,000-file hard cap.
+    /// `cargo test --release -p typesetcraft-project scan_timing -- --ignored --nocapture`
+    #[test]
+    #[ignore = "timing report, not a check"]
+    fn scan_timing() {
+        for count in [100, 1_000, 3_900] {
+            let dir = tempfile::tempdir().unwrap();
+            for index in 0..count {
+                write(&dir.path().join(format!("sections/chapter-{index}.tex")), "% filler\n");
+            }
+            write(&dir.path().join("main.tex"), "\\documentclass{article}\n");
+            let start = std::time::Instant::now();
+            let mut project = Project::open(dir.path()).unwrap();
+            let open = start.elapsed();
+            let start = std::time::Instant::now();
+            project.refresh_files().unwrap();
+            let refresh = start.elapsed();
+            println!("{count:>5} files: open {open:?}, refresh {refresh:?}");
+        }
+    }
+
     #[test]
     fn detects_a_single_full_document() {
         let dir = tempfile::tempdir().unwrap();
