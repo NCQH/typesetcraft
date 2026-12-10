@@ -371,6 +371,7 @@ pub(crate) enum AppDialogResult {
     SetTableCell { start: usize, end: usize, original: String, text: String },
     Snippets(Vec<crate::snippets_store::Snippet>, Option<String>),
     Comments(Vec<crate::comments_store::Comment>),
+    CommentJump(String, usize),
     Setup(crate::setup_view::SetupAction),
 }
 
@@ -413,6 +414,7 @@ impl AppDialogResult {
             AppDialogResult::SetTableCell { .. } => "table-cells",
             AppDialogResult::Snippets(..) => "snippets",
             AppDialogResult::Comments(_) => "comments",
+            AppDialogResult::CommentJump(..) => "comments",
             AppDialogResult::Cite(_) => CITE,
             AppDialogResult::BibImport(_) => BIB_IMPORT,
             AppDialogResult::ZoteroFetch | AppDialogResult::Zotero(_) => ZOTERO,
@@ -1738,6 +1740,11 @@ impl AppDialog {
                             list.remove(index);
                             stale.remove(index);
                             *selected = None;
+                        }
+                        if crate::components::button(ui, t("Go to comment"), crate::components::Kind::Ghost).clicked()
+                            && let Some(comment) = list.get(index)
+                        {
+                            result = Some(AppDialogResult::CommentJump(comment.file.clone(), comment.start));
                         }
                     });
                 }

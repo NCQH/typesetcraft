@@ -670,6 +670,14 @@ impl TypesetCraftApp {
             craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::ReplaceProject(query, replacement)) => {
                 self.preview_replace_in_project(ctx, &query, &replacement)
             }
+            craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::CommentJump(file, start)) => {
+                if let Some(root) = self.session.project().map(|project| project.root().to_path_buf()) {
+                    let path = root.join(&file);
+                    let text = self.session.project().and_then(|project| project.read_text(&path).ok()).unwrap_or_default();
+                    let line = text.chars().take(start).filter(|ch| *ch == '\n').count() as u32 + 1;
+                    self.open_file_at(&path, line);
+                }
+            }
             craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::Comments(list)) => {
                 if let (Some(root), Some(directory)) =
                     (self.session.project().map(|project| project.root().to_path_buf()), crate::recovery_directory())
