@@ -1022,7 +1022,8 @@ impl TypesetCraftApp {
         drafts.sort_by(|a, b| a.path.cmp(&b.path));
         drafts.truncate(64);
         let snapshot = workspace::Snapshot {
-            version: 1,
+            version: 2,
+            identity: workspace::identity_of(project.root()),
             root: project.root().to_path_buf(),
             main: PathBuf::from(project.main_relative()),
             tabs: self
