@@ -88,6 +88,41 @@ impl EquationDesigner {
     }
 }
 
+#[derive(Clone, Default)]
+pub(crate) struct FigureDesigner {
+    pub path: String,
+    pub caption: String,
+    pub label: String,
+    /// 0 full width, 1 half width, 2 natural size.
+    pub width: u8,
+}
+
+impl FigureDesigner {
+    /// The image path when it is a plain project-relative one; absolute paths and `..` are refused.
+    pub fn relative_path(&self) -> Option<&str> {
+        let path = self.path.trim();
+        (!path.is_empty() && std::path::Path::new(path).components().all(|part| matches!(part, std::path::Component::Normal(_)))).then_some(path)
+    }
+
+    pub fn source(&self) -> String {
+        let option = match self.width {
+            0 => "[width=\\linewidth]",
+            1 => "[width=0.5\\linewidth]",
+            _ => "",
+        };
+        // \detokenize keeps names with underscores or spaces readable to graphicx.
+        let mut out = format!("\\begin{{figure}}[htbp]\n  \\centering\n  \\includegraphics{option}{{\\detokenize{{{}}}}}\n", self.path.trim());
+        if !self.caption.trim().is_empty() {
+            out.push_str(&format!("  \\caption{{{}}}\n", escape(self.caption.trim())));
+        }
+        if !self.label.trim().is_empty() {
+            out.push_str(&format!("  \\label{{{}}}\n", self.label.trim()));
+        }
+        out.push_str("\\end{figure}\n");
+        out
+    }
+}
+
 /// Escape text typed into a designer cell so it cannot change the structure it is inserted in.
 fn escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -125,6 +160,24 @@ mod tests {
         assert!(source.contains("50\\%"));
         let clipped = TableDesigner { rows: 20, cols: 20, ..Default::default() };
         assert!(clipped.source().contains("\\begin{tabular}{llllllll}"));
+    }
+
+    #[test]
+    fn figure_source_uses_relative_detokenized_paths() {
+        let mut designer = FigureDesigner { path: "figs/plot_1.png".into(), caption: "A & B".into(), label: "fig:x".into(), width: 0 };
+        let source = designer.source();
+        assert!(source.contains("\\includegraphics[width=\\linewidth]{\\detokenize{figs/plot_1.png}}"), "{source}");
+        assert!(source.contains("\\caption{A \\& B}") && source.contains("\\label{fig:x}"));
+        designer.width = 2;
+        assert!(!designer.source().contains("width="), "natural size omits the option");
+        designer.width = 1;
+        assert!(designer.source().contains("width=0.5\\linewidth"));
+        for outside in ["../outside.png", "/abs.png", "figs/../up.png"] {
+            designer.path = outside.into();
+            assert!(designer.relative_path().is_none(), "{outside}");
+        }
+        designer.path = "figs/two words.png".into();
+        assert_eq!(designer.relative_path(), Some("figs/two words.png"));
     }
 
     #[test]

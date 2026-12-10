@@ -66,6 +66,10 @@ pub(crate) enum AppDialog {
     EquationDesigner {
         state: crate::designers::EquationDesigner,
     },
+    FigureDesigner {
+        state: crate::designers::FigureDesigner,
+        root: std::path::PathBuf,
+    },
     Template {
         focus: bool,
     },
@@ -176,6 +180,7 @@ impl AppDialog {
             AppDialog::FileComparison { .. } => "file-comparison",
             AppDialog::TableDesigner { .. } => "table-designer",
             AppDialog::EquationDesigner { .. } => "equation-designer",
+            AppDialog::FigureDesigner { .. } => "figure-designer",
             AppDialog::Template { .. } => TEMPLATE,
             AppDialog::Symbol { .. } => SYMBOL,
             AppDialog::Confirmation { .. } => CONFIRMATION,
@@ -205,6 +210,7 @@ impl AppDialog {
             AppDialog::FileComparison { .. } => t("Compare file with disk").to_owned(),
             AppDialog::TableDesigner { .. } => t("Table designer").to_owned(),
             AppDialog::EquationDesigner { .. } => t("Equation designer").to_owned(),
+            AppDialog::FigureDesigner { .. } => t("Figure designer").to_owned(),
             AppDialog::Template { .. } => t("New from template").to_owned(),
             AppDialog::Symbol { .. } => t("Insert symbol").to_owned(),
             AppDialog::Confirmation { title, .. } => title.clone(),
@@ -263,6 +269,7 @@ pub(crate) enum AppDialogResult {
     Conflict(String, ConflictAction),
     TableSnippet(String),
     EquationSnippet(String),
+    FigureSnippet(String, String),
     Setup(crate::setup_view::SetupAction),
 }
 
@@ -296,6 +303,7 @@ impl AppDialogResult {
             AppDialogResult::Conflict(..) => "file-comparison",
             AppDialogResult::TableSnippet(_) => "table-designer",
             AppDialogResult::EquationSnippet(_) => "equation-designer",
+            AppDialogResult::FigureSnippet(..) => "figure-designer",
             AppDialogResult::Cite(_) => CITE,
             AppDialogResult::BibImport(_) => BIB_IMPORT,
             AppDialogResult::ZoteroFetch | AppDialogResult::Zotero(_) => ZOTERO,
@@ -1272,6 +1280,48 @@ impl AppDialog {
                 }
                 if insert.clicked() {
                     result = Some(AppDialogResult::EquationSnippet(state.source()));
+                }
+            }
+            AppDialog::FigureDesigner { state, root } => {
+                ui.label(t("Image"));
+                crate::components::field(
+                    ui,
+                    t("Image"),
+                    &mut state.path,
+                    crate::components::FieldOptions { mono: true, fill: true, ..Default::default() },
+                );
+                if crate::components::button(ui, t("Choose image…"), crate::components::Kind::Secondary).clicked()
+                    && let Some(file) = rfd::FileDialog::new().add_filter("Images", &["png", "jpg", "jpeg", "pdf", "svg", "eps"]).pick_file()
+                {
+                    state.path = file
+                        .strip_prefix(root)
+                        .map(|relative| relative.to_string_lossy().into_owned())
+                        .unwrap_or_else(|_| file.display().to_string());
+                }
+                ui.label(t("Caption"));
+                crate::components::field(ui, t("Caption"), &mut state.caption, crate::components::FieldOptions::default());
+                ui.label(t("Label"));
+                crate::components::field(ui, t("Label"), &mut state.label, crate::components::FieldOptions { mono: true, ..Default::default() });
+                let entries = [
+                    craft_ui::contract::Entry::new(0_u32, t("Full width").to_owned()),
+                    craft_ui::contract::Entry::new(1_u32, t("Half width").to_owned()),
+                    craft_ui::contract::Entry::new(2_u32, t("Natural size").to_owned()),
+                ];
+                let mut width = u32::from(state.width);
+                crate::components::select(ui, t("Width"), &mut width, &entries);
+                state.width = width.min(2) as u8;
+                let path_ok = state.relative_path().is_some();
+                if !state.path.trim().is_empty() && !path_ok {
+                    let response = ui.label(egui::RichText::new(t("Choose an image inside the project folder.")).color(crate::theme::error(ui)));
+                    ui.ctx().accesskit_node_builder(response.id, |node| node.set_live(egui::accesskit::Live::Polite));
+                }
+                ui.label(t("Only a new figure is inserted; existing source is not edited."));
+                let (cancel, insert) = crate::components::dialog_footer(ui, t("Cancel"), t("Insert"), crate::components::Confirm::Primary, path_ok);
+                if cancel.clicked() {
+                    cancelled = true;
+                }
+                if insert.clicked() && path_ok {
+                    result = Some(AppDialogResult::FigureSnippet(state.path.trim().to_owned(), state.source()));
                 }
             }
             AppDialog::WordCount { stats } => {

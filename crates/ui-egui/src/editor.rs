@@ -98,6 +98,22 @@ impl TypesetCraftApp {
         self.external_notified.retain(|path| still_changed.contains(path));
     }
 
+    /// Insert a figure designer result only when its image is a real file inside the project.
+    pub(crate) fn insert_figure_snippet(&mut self, path: &str, source: &str) {
+        let Some(root) = self.session.project().map(|project| project.root().to_path_buf()) else {
+            self.notify_error(i18n::t("Open a project before inserting a figure"));
+            return;
+        };
+        let image = root.join(path);
+        let ok = image.canonicalize().ok().is_some_and(|image| image.starts_with(&root) && image.is_file());
+        if !ok {
+            self.notify_error(i18n::tf("Image not found in the project: {path}", &[("path", path)]));
+            return;
+        }
+        self.insert_text_at_cursor(source);
+    }
+
+    /// Reload the active file from disk when it is clean.
     pub(crate) fn reload_clean_file(&mut self, ctx: &egui::Context) {
         let Some(path) = self.session.active_document().map(|document| document.path.clone()) else { return };
         match self.session.execute("file.reload_clean", &serde_json::json!({})) {

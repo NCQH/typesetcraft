@@ -228,6 +228,16 @@ impl TypesetCraftApp {
                     }
                     if !self.is_typst() {
                         components::menu_separator(ui);
+                        if components::menu_item(ui, i18n::t("Figure designer…"), true).clicked() {
+                            match self.session.project().map(|project| project.root().to_path_buf()) {
+                                Some(root) => {
+                                    self.dialogs
+                                        .open(dialogs::AppDialog::FigureDesigner { state: crate::designers::FigureDesigner::default(), root });
+                                }
+                                None => self.notify_error(i18n::t("Open a project before inserting a figure")),
+                            }
+                            ui.close();
+                        }
                         if components::menu_item(ui, i18n::t("Table designer…"), true).clicked() {
                             self.dialogs.open(dialogs::AppDialog::TableDesigner { state: crate::designers::TableDesigner::default() });
                             ui.close();

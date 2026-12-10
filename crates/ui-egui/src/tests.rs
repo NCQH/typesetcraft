@@ -126,6 +126,24 @@ fn new_project_conflicts_and_invalid_config_leave_files_untouched() {
 }
 
 #[test]
+fn figure_insertion_requires_an_existing_image_inside_the_project() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("main.tex"), "source\n").unwrap();
+    std::fs::create_dir(root.path().join("figs")).unwrap();
+    let mut app = TypesetCraftApp::empty();
+    assert!(app.open_project(root.path().to_path_buf(), None, false));
+    let before = app.session.active_document().unwrap().text.clone();
+    app.insert_figure_snippet("figs/missing.png", "INSERTED");
+    assert!(app.toast.as_ref().is_some_and(|toast| toast.error));
+    assert_eq!(app.session.active_document().unwrap().text, before);
+    app.insert_figure_snippet("../outside.png", "INSERTED");
+    assert_eq!(app.session.active_document().unwrap().text, before);
+    std::fs::write(root.path().join("figs/pic.png"), b"png").unwrap();
+    app.insert_figure_snippet("figs/pic.png", "INSERTED");
+    assert!(app.session.active_document().unwrap().text.contains("INSERTED"));
+}
+
+#[test]
 fn multi_file_template_writes_its_sections_inside_the_new_project() {
     let ctx = host_context();
     let dir = tempfile::tempdir().unwrap();

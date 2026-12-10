@@ -377,6 +377,12 @@ trước polish:
     mới** tại cursor qua `file.insert`; không sửa bảng/công thức có sẵn, không auto-apply.
     Có unit test source/escape/limit; Typst vẫn dùng snippet; chưa có live preview trong dialog
     và chưa edit cell của bảng đang có (cần TC06 roundtrip).
+    **TC09 Figure designer (2026-12-11):** Insert → Figure designer… (LaTeX): chọn ảnh qua
+    file picker và lưu path project-relative, caption/label, width full/half/natural;
+    `\includegraphics{\detokenize{…}}` để tên có `_`/space vẫn đọc được. Path tuyệt đối/`..`
+    bị chặn trong dialog; app kiểm ảnh tồn tại và nằm trong root (canonicalize) trước khi chèn.
+    Có unit test + app regression; compile smoke bằng latexmk với ảnh PDF thật. Chưa hỗ trợ
+    placement tuỳ biến ngoài `[htbp]`, chưa chỉnh figure có sẵn.
     **TPL multi-file v1 (2026-12-11):** template Report/Book có thêm `sections/*`/`chapters/*`,
     main `\input` chúng; dialog hiện danh sách file (`Template files: …`); tạo project ghi main
     + từng file phụ qua staged `persist_noclobber` trong thư mục mới, chặn path không

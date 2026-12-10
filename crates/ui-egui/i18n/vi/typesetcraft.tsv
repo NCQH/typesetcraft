@@ -328,6 +328,17 @@
 	Template files: {files}	Tệp trong mẫu: {files}
 	Original TypesetCraft template · MIT OR Apache-2.0	Mẫu gốc của TypesetCraft · MIT OR Apache-2.0
 	Equation designer	Trình thiết kế công thức
+	Figure designer	Trình thiết kế hình
+	Image	Hình ảnh
+	Choose image…	Chọn hình…
+	Width	Độ rộng
+	Full width	Toàn chiều rộng
+	Half width	Nửa chiều rộng
+	Natural size	Kích thước gốc
+	Choose an image inside the project folder.	Hãy chọn hình nằm trong thư mục dự án.
+	Only a new figure is inserted; existing source is not edited.	Chỉ chèn hình mới; mã nguồn hiện có không bị sửa.
+	Image not found in the project: {path}	Không tìm thấy hình trong dự án: {path}
+	Open a project before inserting a figure	Hãy mở dự án trước khi chèn hình
 	Rows	Hàng
 	Columns	Cột
 	Add row	Thêm hàng
