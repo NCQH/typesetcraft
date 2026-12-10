@@ -109,6 +109,14 @@ pub(crate) enum AppDialog {
         selected: Option<usize>,
         focus: bool,
     },
+    Comments {
+        list: Vec<crate::comments_store::Comment>,
+        stale: Vec<bool>,
+        selected: Option<usize>,
+        text: String,
+        anchor: Option<(String, usize, usize, String)>,
+        focus: bool,
+    },
     Template {
         focus: bool,
     },
@@ -227,6 +235,7 @@ impl AppDialog {
             AppDialog::Headings { .. } => "headings",
             AppDialog::TableCells { .. } => "table-cells",
             AppDialog::Snippets { .. } => "snippets",
+            AppDialog::Comments { .. } => "comments",
             AppDialog::Template { .. } => TEMPLATE,
             AppDialog::Symbol { .. } => SYMBOL,
             AppDialog::Confirmation { .. } => CONFIRMATION,
@@ -264,6 +273,7 @@ impl AppDialog {
             AppDialog::Headings { .. } => t("Section headings").to_owned(),
             AppDialog::TableCells { .. } => t("Table cells").to_owned(),
             AppDialog::Snippets { .. } => t("Snippets").to_owned(),
+            AppDialog::Comments { .. } => t("Comments").to_owned(),
             AppDialog::Template { .. } => t("New from template").to_owned(),
             AppDialog::Symbol { .. } => t("Insert symbol").to_owned(),
             AppDialog::Confirmation { title, .. } => title.clone(),
@@ -360,6 +370,7 @@ pub(crate) enum AppDialogResult {
     RenameHeading { start: usize, end: usize, original: String, title: String },
     SetTableCell { start: usize, end: usize, original: String, text: String },
     Snippets(Vec<crate::snippets_store::Snippet>, Option<String>),
+    Comments(Vec<crate::comments_store::Comment>),
     Setup(crate::setup_view::SetupAction),
 }
 
@@ -401,6 +412,7 @@ impl AppDialogResult {
             AppDialogResult::RenameHeading { .. } => "headings",
             AppDialogResult::SetTableCell { .. } => "table-cells",
             AppDialogResult::Snippets(..) => "snippets",
+            AppDialogResult::Comments(_) => "comments",
             AppDialogResult::Cite(_) => CITE,
             AppDialogResult::BibImport(_) => BIB_IMPORT,
             AppDialogResult::ZoteroFetch | AppDialogResult::Zotero(_) => ZOTERO,
@@ -1694,6 +1706,62 @@ impl AppDialog {
                     && let Some(snippet) = selected.and_then(|index| list.get(index))
                 {
                     result = Some(AppDialogResult::Snippets(list.clone(), Some(snippet.body.clone())));
+                }
+            }
+            AppDialog::Comments { list, stale, selected, text, anchor, focus } => {
+                egui::ScrollArea::vertical().id_salt("comment-list").max_height(200.0).show(ui, |ui| {
+                    for (index, comment) in list.iter().enumerate() {
+                        let mut label = comment.text.clone();
+                        if comment.resolved {
+                            label.push_str(&format!(" ({})", t("resolved")));
+                        }
+                        if stale.get(index).copied().unwrap_or(false) {
+                            label.push_str(&format!(" ({})", t("moved")));
+                        }
+                        let chosen = *selected == Some(index);
+                        let row = crate::widgets::row(ui, crate::widgets::Row::new(&label).selected(chosen));
+                        let row = row.response.on_hover_text(format!("{} · {}", comment.file, comment.quote));
+                        if row.clicked() {
+                            *selected = Some(index);
+                        }
+                    }
+                });
+                if let Some(index) = *selected
+                    && index < list.len()
+                {
+                    ui.horizontal(|ui| {
+                        let toggle = if list[index].resolved { "Reopen" } else { "Resolve" };
+                        if crate::components::button(ui, t(toggle), crate::components::Kind::Secondary).clicked() {
+                            list[index].resolved = !list[index].resolved;
+                        }
+                        if crate::components::button(ui, t("Delete comment"), crate::components::Kind::Ghost).clicked() {
+                            list.remove(index);
+                            stale.remove(index);
+                            *selected = None;
+                        }
+                    });
+                }
+                if let Some((file, start, end, quote)) = anchor.clone() {
+                    ui.label(tf("Comment on “{quote}” in {file}", &[("quote", &quote), ("file", &file)]));
+                    ui.label(t("New comment"));
+                    crate::components::field(
+                        ui,
+                        t("New comment"),
+                        text,
+                        crate::components::FieldOptions { focus: std::mem::take(focus), fill: true, ..Default::default() },
+                    );
+                    let ready = !text.trim().is_empty();
+                    if crate::components::button(ui, t("Add comment"), crate::components::Kind::Primary).clicked() && ready {
+                        list.push(crate::comments_store::Comment { file, start, end, quote, text: text.trim().to_owned(), resolved: false });
+                        stale.push(false);
+                        text.clear();
+                        *anchor = None;
+                    }
+                } else {
+                    ui.label(egui::RichText::new(t("Select text in the editor to add a comment.")).small().weak());
+                }
+                if crate::components::button(ui, t("Close"), crate::components::Kind::Secondary).clicked() {
+                    result = Some(AppDialogResult::Comments(list.clone()));
                 }
             }
             AppDialog::WordCount { stats } => {

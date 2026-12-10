@@ -113,6 +113,41 @@ impl TypesetCraftApp {
         self.insert_text_at_cursor(source);
     }
 
+    /// Local review comments with quote anchors and visible stale state.
+    pub(crate) fn open_comments(&mut self) {
+        let (Some(root), Some(directory)) = (self.session.project().map(|project| project.root().to_path_buf()), crate::recovery_directory()) else {
+            self.notify_error(i18n::t("Open a project before adding comments"));
+            return;
+        };
+        let path = crate::comments_store::path(&directory, &root);
+        let list = crate::comments_store::load(&path);
+        let anchor = self.selection.as_ref().and_then(|(path, start, end)| {
+            let document = self.session.active_document()?;
+            if document.path != *path || end <= start {
+                return None;
+            }
+            let chars: Vec<char> = document.text.chars().collect();
+            if *end > chars.len() {
+                return None;
+            }
+            Some((document.relative.clone(), *start, *end, chars[*start..*end].iter().collect()))
+        });
+        let stale: Vec<bool> = list
+            .iter()
+            .map(|comment| {
+                let text = self
+                    .session
+                    .documents()
+                    .iter()
+                    .find(|document| document.relative == comment.file)
+                    .map(|document| document.text.clone())
+                    .or_else(|| self.session.project().and_then(|project| project.read_text(&root.join(&comment.file)).ok()));
+                text.is_none_or(|text| !crate::comments_store::anchored(comment, &text))
+            })
+            .collect();
+        self.dialogs.open(dialogs::AppDialog::Comments { list, stale, selected: None, text: String::new(), anchor, focus: true });
+    }
+
     /// User snippets stored next to the recovery drafts.
     pub(crate) fn open_snippets(&mut self) {
         let Some(path) = crate::recovery_directory().map(|directory| directory.join("snippets.json")) else {

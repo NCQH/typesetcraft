@@ -752,6 +752,12 @@ trong prose (bỏ comment, `$…$`, tên lệnh); issue hiện trong dialog Chec
 line link, không gửi mạng, không auto-apply. Có test scanner + preflight. Chưa grammar/spell
 đầy đủ, chưa per-rule ignore hay provider ngoài.
 
+**TC16 comments v1 (2026-12-11):** View → Comments… lưu bình luận local theo project
+(`comments-<hash>.json` trong thư mục recovery, bounded, ghi atomic), anchor theo char range +
+quote; khi quote không còn khớp thì hiện “moved” thay vì áp nhầm; thêm từ selection, resolve/
+reopen/delete, không gửi mạng. Chưa comment dời theo transaction marks, chưa jump tới anchor,
+chưa export/import review qua Git.
+
 **TC19 preflight v1 (2026-12-11):** File → Check for submission… chạy
 `project.preflight` trong engine: quét buffer mở/nguồn dự án, bỏ dòng comment, tìm `\cite*`
 thiếu key trong bibliography live, `\ref/\eqref/\autoref/\pageref/\cref` thiếu label, và
@@ -781,7 +787,7 @@ toàn bộ acceptance hay native QA.
 | TC13 | Multi-file Report/Book + provenance/license; rendered preview, gallery metadata, ZIP import chưa làm (ZIP cần quyết định dependency) |
 | TC14 | Presenter fullscreen + page keys, thumbnail overview có sẵn; chưa notes/overlay mapping/source↔slide |
 | TC15 | Local Git status/init/commit qua `git` CLI, opt-in, chặn repo cha; chưa diff/branch/history/ignore/remote |
-| TC16 | Chưa làm: review comments/anchors cần transaction marks, việc lớn |
+| TC16 | Comment local + quote anchor/stale marker, resolve/delete, lưu JSON; chưa anchor dời theo edit, chưa jump |
 | TC17 | Chưa làm: `crates/mcp` chưa tồn tại; cần schema/permission boundary |
 | TC18 | Writing check local (từ lặp trong prose) trong preflight; spell local hiện có; chưa grammar/provider ngoài |
 | TC19 | Preflight conservative (cite/ref/image) + stale-PDF row; chưa overfull/font/PDF-UA/X/validator thật |

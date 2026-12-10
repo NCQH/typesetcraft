@@ -670,6 +670,16 @@ impl TypesetCraftApp {
             craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::ReplaceProject(query, replacement)) => {
                 self.preview_replace_in_project(ctx, &query, &replacement)
             }
+            craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::Comments(list)) => {
+                if let (Some(root), Some(directory)) =
+                    (self.session.project().map(|project| project.root().to_path_buf()), crate::recovery_directory())
+                {
+                    match crate::comments_store::save(&crate::comments_store::path(&directory, &root), &list) {
+                        Ok(()) => self.notify(i18n::t("Comments saved")),
+                        Err(error) => self.notify_error(i18n::tf("Could not save comments: {error}", &[("error", &error.to_string())])),
+                    }
+                }
+            }
             craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::Snippets(list, insert)) => {
                 if let Some(path) = crate::recovery_directory().map(|directory| directory.join("snippets.json"))
                     && let Err(error) = crate::snippets_store::save(&path, &list)

@@ -8,6 +8,7 @@
 mod ai_flow;
 mod app_dialogs;
 mod bibliography;
+mod comments_store;
 mod completion;
 mod components;
 mod dashboard;

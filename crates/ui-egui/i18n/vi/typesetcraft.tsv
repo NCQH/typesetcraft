@@ -694,3 +694,17 @@
 	Could not save snippets: {error}	Không lưu được đoạn mẫu: {error}
 	The user settings folder is unavailable	Không tìm thấy thư mục cài đặt người dùng
 	Use backslash n in the text for a new line.	Dùng dấu gạch chéo ngược và n trong nội dung để xuống dòng.
+	Comments…	Bình luận…
+	Comments	Bình luận
+	resolved	đã xử lý
+	moved	đã dời
+	Reopen	Mở lại
+	Resolve	Đánh dấu xử lý
+	Delete comment	Xóa bình luận
+	New comment	Bình luận mới
+	Add comment	Thêm bình luận
+	Comment on “{quote}” in {file}	Bình luận cho “{quote}” trong {file}
+	Select text in the editor to add a comment.	Chọn văn bản trong trình soạn thảo để thêm bình luận.
+	Open a project before adding comments	Hãy mở dự án trước khi thêm bình luận
+	Comments saved	Đã lưu bình luận
+	Could not save comments: {error}	Không lưu được bình luận: {error}
