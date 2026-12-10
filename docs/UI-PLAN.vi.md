@@ -1,7 +1,7 @@
 # Kế hoạch UI TypesetCraft
 
-**Cập nhật:** 2026-12-08. **Phạm vi:** giao diện, hiệu năng giao diện và workflow project
-(Preview 3, §1.1). Phần lifecycle có thể cần thay đổi nhỏ ở engine/registry cùng regression test;
+**Cập nhật:** 2026-12-10. **Phạm vi:** giao diện, hiệu năng giao diện và workflow project
+(Preview 3, §1.1; Preview 4 backlog, §1.2). Phần lifecycle có thể cần thay đổi nhỏ ở engine/registry cùng regression test;
 không đổi kiến trúc compiler, không bundle TeX/Typst, không tự mở rộng sang cloud/AI.
 
 **Mục tiêu:** một phong cách **hiện đại, thống nhất** trên mọi màn hình — nhìn một góc bất kỳ cũng
@@ -47,7 +47,8 @@ Diễn biến chi tiết từng phase, số đo và lỗi đã gặp ở §10.
   commit: `scripts/ui-check.sh` chạy fmt, clippy, workspace tests và snapshot Linux với
   `REQUIRE_SNAPSHOTS=1`. Release native chạy test **engine/project/bib** và package/CLI smoke;
   không suy diễn thành đã chạy UI snapshot hoặc thử GUI thủ công trên Windows/macOS.
-- `main` vẫn ở `c6cee12`; `packaging/linux-deb` 4 ahead / 1 behind. Commit chỉ phía main là
+- `main` tại baseline lập kế hoạch 07/12 ở `c6cee12`; baseline review hiện tại của §1.2 là
+  `e300e5f`. `packaging/linux-deb` khi đó 4 ahead / 1 behind. Commit chỉ phía main là
   merge PR #6; cần đối chiếu diff, không tự kết luận có một tính năng bị thiếu từ số commit.
   `origin/ci/cache-and-dedupe` có thay đổi riêng ở workflow CI (cache, chống chạy trùng,
   concurrency, giảm debug info), chưa nằm trong release branch.
@@ -119,8 +120,9 @@ merge, commit, push hay phát hành.
      khác là `PdfSource::OnDisk { modified, source_fingerprint }`.
    - Snapshot workspace lưu nguồn và fingerprint (đường dẫn + size/mtime của main); khi restore,
      PDF chỉ hiện kèm nhãn “last built”/“stale” và không tự bật Export/SyncTeX bằng nguồn cũ.
-   - SyncTeX inverse và Export PDF chỉ bật cho `SessionBuilt`, hoặc cho `OnDisk` khi fingerprint
-     khớp và người dùng xác nhận; nếu lệch, chỉ xem read-only với banner stale.
+   - SyncTeX inverse chỉ bật khi `SessionBuilt` hoặc `OnDisk` có fingerprint khớp. Export PDF
+     vẫn cho phép xuất bản cũ nhưng stale/unverified phải cảnh báo và cần xác nhận rõ; lệch
+     fingerprint thì pane chỉ xem read-only với banner stale.
    - Không đổi guard trong engine; đây là feature UI + metadata, không phải bỏ kiểm tra.
 
 ### Tiến độ triển khai local (2026-12-07)
@@ -233,6 +235,61 @@ merge, commit, push hay phát hành.
 Chưa triển khai Table/Equation Designer, semantic completion, Git, plugin/MCP hay AI mới chỉ vì
 bảng roadmap của reviewer đề xuất. Đây là backlog cần chốt phạm vi riêng; không rewrite stack,
 không self-built typesetting engine, không mở rộng cloud/collaboration và không cam kết mốc v0.2.
+
+## 1.2. Preview 4 — backlog đã xác minh (2026-12-10)
+
+Đối chiếu báo cáo review cập nhật ngày 10/12 do người dùng cung cấp (bản cá nhân, không kèm
+trong repo) với source tại `e300e5f`. Điểm số/roadmap trong review là nhận định định tính. Chỉ **F01–F07** dưới đây đã được xác nhận
+trong code và cần regression khi sửa; QA-01/02/03, ED-01 và các nhóm WIZ/DASH/TPL/ARCH/ED-02 là
+backlog/manual QA, không phải finding đã tái hiện. Một backlog duy nhất, ưu tiên rủi ro dữ liệu
+trước polish:
+
+1. **P0 — QA-01/02 (release gate).** Smoke cài đặt ba OS trên máy sạch + recovery/autosave qua
+   crash thật, gồm `v0.1.0-preview.3` đã publish. IME/accessibility là **QA-03 riêng (P1)**,
+   không gộp vào gate cài đặt.
+2. **P1 — F01 PDF freshness.** Theo đúng thiết kế ở §1.1 mục 6 (không phải mục 6 của tài liệu):
+   `SessionBuilt { build_revision }` và `OnDisk { modified, source_fingerprint }`; nhãn
+   Up-to-date/Outdated/Unverified; giữ last-good PDF khi build lỗi; Export PDF cũ vẫn được phép
+   nhưng có cảnh báo/xác nhận; SyncTeX chỉ dùng khi khớp fingerprint.
+3. **P1 — F04 Trash active session.** Chặn Trash project đang mở hoặc đi qua close guard;
+   Cancel hoặc Save lỗi không đổi metadata; Archive vẫn làm việc nếu giải thích rõ; mọi thao
+   tác metadata-only.
+4. **P1 — F02 Resume vs Back to editor.** Một `OpenProject`/`ReturnToEditor` có semantics rõ,
+   refresh scan và empty-tab policy thống nhất; giữ buffer khi Cancel hoặc Save lỗi.
+5. **P1 — ED-01 external changes.** Phát hiện file đổi ngoài editor, không silent overwrite;
+   reload/merge policy và recovery tương tác đúng.
+6. **P1 — QA-03 IME/accessibility.** fcitx5/IBus Telex, Orca/NVDA/VoiceOver, HiDPI và
+   multi-monitor trên package thật.
+7. **P2 — F06 command registry.** Một bảng lệnh cho palette/menu/shortcut/toolbar với enable
+   predicate và handler; shortcut Dashboard/Editor nhất quán, không xuyên dialog.
+8. **P2 — F07 bounded PDF load.** Regular-file/identity check, bounded hoặc worker load, hủy và
+   stale-result guard; đo CPU/RAM trước khi đặt budget.
+9. **P2 — F03 scan performance.** Đo 100/1.000/4.000 file và I/O chậm; chỉ tối ưu sau khi có số.
+10. **P2 — F05 bulk actions.** Archive/Unarchive/Trash/Restore/Remove theo section và trạng thái
+    record; mixed selection có chính sách; đổi filter không tác động item ẩn.
+11. **P2 — Workspace identity + bibliography buffer.** Token nhận dạng project trong snapshot để
+    không khôi phục nhầm project tạo lại cùng path; `\cite` thấy entry trong `.bib` đang mở.
+12. **P2 — Linux packaging CI.** Build/extract `.deb`, `typesetcraft-cli --version`,
+    `desktop-file-validate`; nâng action Node 24 (checkout/upload-artifact/cache).
+13. **P3 — WIZ/DASH/TPL/ARCH/ED-02.** Inline wizard validation, Recent/Favorites, template nhiều
+    file/rendered preview có license, tách application lifecycle theo trách nhiệm, Equation/Table
+    Designer. Đây là chỗ §1.2 **chủ động hạ** WIZ-01/DASH-01/ARCH-01 từ P2 của review xuống P3
+    để dồn vào dữ liệu/QA trước; không phải review xếp P3.
+
+Bảng xác minh F01–F07 (đã đọc code, không chỉ đọc review):
+
+| ID | Bằng chứng tại `e300e5f` |
+|---|---|
+| F01 | `pdf_pane.rs` dùng `last_good_pdf().or(main.pdf)`; Export gate `loaded_pdf`, không có provenance/stale |
+| F02 | `DashboardAction::Resume` chỉ đổi `screen`; click project đi `resume_project` có refresh/empty-tab |
+| F03 | `resume_project` gọi `Project::open_with_main` nhiều lần; mở project còn preflight + refresh |
+| F04 | `can_open` chặn record trashed nhưng Back to editor bỏ qua policy session/record |
+| F05 | Bulk Archive/Trash hiện ở mọi section, không theo trạng thái record |
+| F06 | Dashboard return trước shortcut handler; menu/palette/shortcut chưa chung bảng lệnh |
+| F07 | `std::fs::read` toàn bộ PDF, kể cả PDF adopt trên đĩa, không bound/identity |
+
+Gate: `cargo test --workspace`, clippy `-D warnings`, fmt,
+`REQUIRE_SNAPSHOTS=1 sh scripts/ui-check.sh`; mọi thay đổi PDF/recovery phải có regression.
 
 ## 2. Ngôn ngữ thiết kế đích
 

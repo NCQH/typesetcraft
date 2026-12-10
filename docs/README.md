@@ -8,7 +8,7 @@ Vietnamese except this map, the contribution path and the naming record.
 | [PRODUCT.vi.md](PRODUCT.vi.md) | What the app is, what works today, what is out of scope |
 | [ARCHITECTURE.vi.md](ARCHITECTURE.vi.md) | Crates, data flow, storage, commands, security, decisions, tech debt |
 | [DESIGN-SYSTEM.vi.md](DESIGN-SYSTEM.vi.md) | Colour layers, sizes, type, icons, widgets, layout, shortcuts, UI checklist |
-| [UI-PLAN.vi.md](UI-PLAN.vi.md) | UI plan: verified Preview 2 baseline and Preview 3 lifecycle/UX backlog (§1.1), phases P0–P8 and V, performance budget, guards |
+| [UI-PLAN.vi.md](UI-PLAN.vi.md) | UI plan: verified Preview 2 baseline, Preview 3 lifecycle/UX (§1.1) and the Preview 4 backlog from the 10/12 review (§1.2), phases P0–P8 and V, performance budget, guards |
 | [CRAFT.vi.md](CRAFT.vi.md) | Craft libraries in use, pinned revisions, candidates, cloud |
 | [AI-PLAN.vi.md](AI-PLAN.vi.md) | AI boundaries, what exists (A0–A2), what comes later |
 | [TOOLCHAIN-SETUP.vi.md](TOOLCHAIN-SETUP.vi.md) | Installing Typst, TinyTeX and biber when a machine lacks them: sources, checksums, folders, UI and CLI |
