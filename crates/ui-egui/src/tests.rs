@@ -1803,6 +1803,22 @@ fn a_session_pdf_becomes_outdated_when_its_source_changes() {
     std::fs::write(root.path().join("section.tex"), "BBBB").unwrap();
     app.refresh_pdf_freshness();
     assert_eq!(app.pdf_freshness, PdfFreshness::Outdated);
+
+    // Other inputs count, while the published artifact (here under output_dir) never does.
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("main.tex"), "main").unwrap();
+    std::fs::write(root.path().join("typesetcraft.toml"), "output_dir = 'out'\n").unwrap();
+    std::fs::write(root.path().join(".latexmkrc"), "a").unwrap();
+    std::fs::create_dir(root.path().join("out")).unwrap();
+    std::fs::write(root.path().join("out/main.pdf"), "old").unwrap();
+    let mut app = TypesetCraftApp::empty();
+    app.open_project(root.path().into(), None, false);
+    let project = app.session.project().unwrap();
+    let before = crate::pdf_pane::pdf_fingerprint(project);
+    std::fs::write(root.path().join("out/main.pdf"), "new output").unwrap();
+    assert_eq!(crate::pdf_pane::pdf_fingerprint(app.session.project().unwrap()), before);
+    std::fs::write(root.path().join(".latexmkrc"), "b").unwrap();
+    assert_ne!(crate::pdf_pane::pdf_fingerprint(app.session.project().unwrap()), before);
 }
 
 #[test]

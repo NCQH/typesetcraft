@@ -5,16 +5,26 @@ use super::*;
 /// Digest of every file a build can read plus the project config. Small text is hashed by
 /// content; large or binary files use size and mtime.
 pub(crate) fn pdf_fingerprint(project: &Project) -> String {
-    let output = project.main().with_extension("pdf");
-    let mut files: Vec<_> = project.files().iter().filter(|file| file.path != output && file.kind != FileKind::Other).collect();
+    let artifacts = typesetcraft_build::artifact_paths(project).ok();
+    let is_artifact = |path: &Path| {
+        artifacts.as_ref().is_some_and(|artifacts| {
+            path == artifacts.pdf_path || path == artifacts.log_path || path == artifacts.bibliography_log_path || path == artifacts.synctex_path
+        })
+    };
+    // Every scanned input, including `.latexmkrc`/data files of kind Other, except the outputs.
+    let mut files: Vec<_> = project.files().iter().filter(|file| !is_artifact(&file.path)).collect();
     files.sort_by(|a, b| a.path.cmp(&b.path));
-    let main = project.main();
     let mut values = Vec::new();
     for file in files {
-        values.push(digest(&file.path, file.path == main));
+        values.push(digest(&file.path, file.kind.is_text() || file.kind == FileKind::Other));
     }
     values.push(digest(&project.root().join("typesetcraft.toml"), true));
     values.join("|")
+}
+
+/// Where the build publishes its PDF (honours `output_dir`), with the old default as fallback.
+fn published_pdf(project: &Project) -> PathBuf {
+    typesetcraft_build::artifact_paths(project).map(|artifacts| artifacts.pdf_path).unwrap_or_else(|_| project.main().with_extension("pdf"))
 }
 
 fn digest(path: &Path, content: bool) -> String {
@@ -331,7 +341,7 @@ impl TypesetCraftApp {
 
     pub(crate) fn load_pdf(&mut self) {
         let built = self.session.last_good_pdf().map(Path::to_path_buf);
-        let existing = self.session.project().map(|project| project.main().with_extension("pdf")).filter(|path| path.is_file());
+        let existing = self.session.project().map(published_pdf).filter(|path| path.is_file());
         let Some(path) = built.or(existing) else {
             self.pdf.clear();
             self.loaded_pdf = None;

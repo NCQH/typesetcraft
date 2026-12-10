@@ -775,14 +775,21 @@ impl TypesetCraftApp {
     pub(crate) fn frame(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
         craft_ui::shell::embed::before_ui(ui.ctx(), frame);
         self.checkpoint_workspace(false);
-        if self.session.revision() != self.pdf_freshness_revision
-            || self.pdf_freshness_checked.is_none_or(|at| at.elapsed() >= Duration::from_secs(5))
-        {
+        // Typing bumps the revision on every key; wait until the burst settles before hashing.
+        let now = Instant::now();
+        if self.session.revision() != self.pdf_freshness_revision {
             self.pdf_freshness_revision = self.session.revision();
-            self.pdf_freshness_checked = Some(Instant::now());
+            self.pdf_freshness_due = Some(now + Duration::from_secs(1));
+        }
+        let changed = self.pdf_freshness_due.is_some_and(|due| now >= due);
+        if changed || self.pdf_freshness_checked.is_none_or(|at| at.elapsed() >= Duration::from_secs(5)) {
+            self.pdf_freshness_due = None;
+            self.pdf_freshness_checked = Some(now);
             self.refresh_pdf_freshness();
         }
-        if self.pdf_session_built && self.loaded_pdf.is_some() {
+        if let Some(due) = self.pdf_freshness_due {
+            ui.ctx().request_repaint_after(due - now);
+        } else if self.pdf_session_built && self.loaded_pdf.is_some() {
             // External edits must update the banner without waiting for the next mouse move.
             ui.ctx().request_repaint_after(Duration::from_secs(5));
         }

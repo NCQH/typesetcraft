@@ -1327,6 +1327,9 @@ impl Session {
     }
 
     pub fn restore_history(&mut self, id: &str) -> Result<Value> {
+        // Invalidate before any fallible step: a partial restore must not keep a current preview.
+        self.last_good_pdf = None;
+        self.synctex = None;
         let (history, project) = match (self.history.as_ref(), self.project.as_ref()) {
             (Some(history), Some(project)) => (history, project),
             _ => return Err(EngineError::Io("history is unavailable for this project".into())),
@@ -1344,9 +1347,6 @@ impl Session {
         if let Some(project) = self.project.as_mut() {
             project.refresh_files()?;
         }
-        // The files on disk no longer match the PDF or SyncTeX index from this session.
-        self.last_good_pdf = None;
-        self.synctex = None;
         self.refresh_labels();
         self.refresh_bibliography();
         self.revision = self.revision.wrapping_add(1);

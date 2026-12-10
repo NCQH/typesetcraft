@@ -622,6 +622,7 @@ pub struct TypesetCraftApp {
     pdf_build_fingerprint: Option<String>,
     pdf_freshness_revision: u64,
     pdf_freshness_checked: Option<Instant>,
+    pdf_freshness_due: Option<Instant>,
     bib_search: String,
     cite_open: bool,
     cite_query: String,
@@ -819,6 +820,7 @@ impl TypesetCraftApp {
             pdf_build_fingerprint: None,
             pdf_freshness_revision: 0,
             pdf_freshness_checked: None,
+            pdf_freshness_due: None,
             bib_search: String::new(),
             cite_open: false,
             cite_query: String::new(),
@@ -1684,9 +1686,13 @@ impl TypesetCraftApp {
 
     fn run_build(&mut self) {
         // Capture before the compiler starts: a save during the build must leave the PDF Outdated.
-        self.pdf_build_fingerprint = self.session.project().map(pdf_pane::pdf_fingerprint);
+        let fingerprint = self.session.project().map(pdf_pane::pdf_fingerprint);
+        self.pdf_build_fingerprint = None;
         match self.session.execute("build.run", &serde_json::json!({ "trusted": self.build_trusted })) {
-            Ok(_) => self.notify(self.session.status().label()),
+            Ok(_) => {
+                self.pdf_build_fingerprint = fingerprint;
+                self.notify(self.session.status().label());
+            }
             Err(error) => {
                 // A missing compiler opens Install compilers on what this project needs.
                 let missing = match &error {
