@@ -38,6 +38,10 @@ impl TypesetCraftApp {
                         self.show_file_dialog(ui.ctx());
                         ui.close();
                     }
+                    if components::menu_item(ui, i18n::t("Import project from ZIP…"), true).clicked() {
+                        self.import_zip_project(ui.ctx());
+                        ui.close();
+                    }
                     if components::menu_item(ui, i18n::t("Import file…"), self.session.project().is_some()).clicked() {
                         self.show_import_dialog(ui.ctx());
                         ui.close();

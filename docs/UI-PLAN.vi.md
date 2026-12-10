@@ -736,6 +736,11 @@ buffer đang mở, preview file/count, confirmation rồi apply qua transaction 
 Save mới ghi disk; chặn kết quả rỗng và giới hạn kích thước. Chưa regex, chưa file chưa mở,
 chưa per-match checkbox; custom snippets/multi-cursor/Vim vẫn mở.
 
+**TC13 ZIP import v1 (2026-12-11):** File → Import project from ZIP… đọc archive bằng reader
+nội bộ (stored/deflate, giới hạn entry/size, từ chối encrypted/ZIP64/unsafe name), tạo thư mục
+đích mới, rollback thư mục nếu ghi lỗi, rồi mở project qua close guard. Có test roundtrip
+writer→reader và import. Rendered gallery preview và import ZIP kiểu template-gallery vẫn mở.
+
 **TC14 presenter lite (2026-12-11):** View → Present (khi PDF đã nạp) chuyển fullscreen +
 PDF-only, giữ layout/tab cũ để Escape khôi phục; Arrow/Page/Space/Home/End điều hướng trang,
 Escape thoát. Thumbnail page overview đã có sẵn trong PDF pane. Chưa presenter notes,
@@ -784,7 +789,7 @@ toàn bộ acceptance hay native QA.
 | TC10 | Panel live từ buffer, search/sort, copy key, source jump; chưa usage count |
 | TC11 | Rename key preview/confirm/apply trong buffer mở, transaction + undo; chưa rename file chưa mở/`.bib` entry |
 | TC12 | Line comment/folding/search có sẵn; literal replace trong buffer mở có preview/transaction; chưa regex, custom snippets, multi-cursor/Vim |
-| TC13 | Multi-file Report/Book + provenance/license; rendered preview, gallery metadata, ZIP import chưa làm (ZIP cần quyết định dependency) |
+| TC13 | Multi-file Report/Book, provenance/license, ZIP import bằng reader nội bộ; rendered preview/gallery metadata chưa làm |
 | TC14 | Presenter fullscreen + page keys, thumbnail overview có sẵn; chưa notes/overlay mapping/source↔slide |
 | TC15 | Local Git status/init/commit qua `git` CLI, opt-in, chặn repo cha; chưa diff/branch/history/ignore/remote |
 | TC16 | Comment local + quote anchor/stale marker, resolve/delete, lưu JSON; chưa anchor dời theo edit, chưa jump |

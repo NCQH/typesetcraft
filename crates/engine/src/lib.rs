@@ -42,6 +42,7 @@ mod search;
 mod setup;
 mod spell;
 mod tables;
+mod zipread;
 mod zotero;
 use recovery::{Draft, Recovery};
 pub use search::{SearchHit, SearchReport};
@@ -2090,6 +2091,50 @@ impl Session {
                 self.restore_history(&id)
             }
             "project.outline" => self.project_outline(),
+            "project.import_zip" => {
+                let zip = string_param(params, "zip")?;
+                let dest = string_param(params, "dest")?;
+                let zip = PathBuf::from(zip);
+                let dest = PathBuf::from(dest);
+                if dest.exists() {
+                    return Err(EngineError::Io(format!("{} already exists; choose a new folder", dest.display())));
+                }
+                let metadata = std::fs::metadata(&zip).map_err(|error| EngineError::Io(format!("{}: {error}", zip.display())))?;
+                if !metadata.is_file() || metadata.len() > 256 * 1024 * 1024 {
+                    return Err(EngineError::Io("the archive must be a file no larger than 256 MiB".into()));
+                }
+                let entries = zipread::read(&std::fs::read(&zip).map_err(|error| EngineError::Io(format!("{}: {error}", zip.display())))?)
+                    .map_err(EngineError::Io)?;
+                if entries.is_empty() {
+                    return Err(EngineError::Io("the archive has no files".into()));
+                }
+                let mut seen = std::collections::HashSet::new();
+                let mut plan = Vec::new();
+                for entry in entries {
+                    let relative =
+                        zipread::relative_path(&entry.name).ok_or_else(|| EngineError::Io(format!("unsafe archive path: {}", entry.name)))?;
+                    if !seen.insert(relative.clone()) {
+                        return Err(EngineError::Io(format!("duplicate archive path: {}", entry.name)));
+                    }
+                    plan.push((relative, entry.data));
+                }
+                let create = (|| -> std::io::Result<()> {
+                    std::fs::create_dir_all(&dest)?;
+                    for (relative, data) in &plan {
+                        let target = dest.join(relative);
+                        if let Some(parent) = target.parent() {
+                            std::fs::create_dir_all(parent)?;
+                        }
+                        std::fs::write(&target, data)?;
+                    }
+                    Ok(())
+                })();
+                if let Err(error) = create {
+                    let _ = std::fs::remove_dir_all(&dest);
+                    return Err(EngineError::Io(format!("{}: {error}", dest.display())));
+                }
+                Ok(json!({ "files": plan.len(), "dest": dest }))
+            }
             "tables.cells" => {
                 let document = self.active_document().ok_or(EngineError::NoProject)?;
                 let tables: Vec<Value> = tables::scan(&document.text)
@@ -3004,6 +3049,7 @@ pub fn commands() -> &'static [(&'static str, &'static str)] {
         ("history.list", "Project History"),
         ("history.capture", "Save a History Snapshot"),
         ("history.files", "Read a History Snapshot"),
+        ("project.import_zip", "Import Project from ZIP"),
         ("tables.cells", "List Table Cells"),
         ("tables.set_cell", "Set Table Cell"),
         ("headings.list", "List Section Headings"),
@@ -3672,6 +3718,28 @@ mod tests {
             }
         }
         assert_eq!(session.active_document().unwrap().text.matches("\\section{").count(), 20);
+    }
+
+    #[test]
+    fn zip_import_writes_a_fresh_project_and_refuses_an_existing_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("source");
+        std::fs::create_dir_all(source.join("sections")).unwrap();
+        std::fs::write(source.join("main.tex"), "main\n").unwrap();
+        std::fs::write(source.join("sections/one.tex"), "one\n").unwrap();
+        let zip = root.path().join("paper.zip");
+        crate::archive::write_zip(
+            &zip,
+            &source,
+            &[("main.tex".into(), source.join("main.tex")), ("sections/one.tex".into(), source.join("sections/one.tex"))],
+        )
+        .unwrap();
+        let dest = root.path().join("imported");
+        let mut session = Session::new();
+        let value = session.execute("project.import_zip", &json!({"zip": zip, "dest": dest})).unwrap();
+        assert_eq!(value["files"], 2);
+        assert_eq!(std::fs::read_to_string(dest.join("sections/one.tex")).unwrap(), "one\n");
+        assert!(session.execute("project.import_zip", &json!({"zip": zip, "dest": dest})).is_err());
     }
 
     #[test]

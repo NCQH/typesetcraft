@@ -709,3 +709,7 @@
 	Comments saved	Đã lưu bình luận
 	Could not save comments: {error}	Không lưu được bình luận: {error}
 	Go to comment	Đi tới bình luận
+	Import project from ZIP…	Nhập dự án từ tệp ZIP…
+	ZIP archive	Tệp ZIP
+	Choose where to create the project	Chọn nơi tạo dự án
+	Imported {count} file(s)	Đã nhập {count} tệp

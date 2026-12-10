@@ -113,6 +113,22 @@ impl TypesetCraftApp {
         self.insert_text_at_cursor(source);
     }
 
+    /// Import a ZIP as a new project folder, then open it through the normal close guard.
+    pub(crate) fn import_zip_project(&mut self, ctx: &egui::Context) {
+        let Some(zip) = rfd::FileDialog::new().add_filter(i18n::t("ZIP archive"), &["zip"]).pick_file() else { return };
+        let Some(parent) = rfd::FileDialog::new().set_title(i18n::t("Choose where to create the project")).pick_folder() else { return };
+        let stem = zip.file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_else(|| "project".into());
+        let dest = parent.join(stem);
+        match self.session.execute("project.import_zip", &serde_json::json!({ "zip": zip, "dest": dest })) {
+            Ok(value) => {
+                let count = value["files"].as_u64().unwrap_or(0);
+                self.notify(i18n::tf("Imported {count} file(s)", &[("count", &count.to_string())]));
+                self.request_release(ctx, Release::Open { root: dest, main: None });
+            }
+            Err(error) => self.notify_error(error.to_string()),
+        }
+    }
+
     /// Local review comments with quote anchors and visible stale state.
     pub(crate) fn open_comments(&mut self) {
         let (Some(root), Some(directory)) = (self.session.project().map(|project| project.root().to_path_buf()), crate::recovery_directory()) else {
