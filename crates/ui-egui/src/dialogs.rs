@@ -387,14 +387,18 @@ impl AppDialog {
                     ui.add(egui::Label::new(egui::RichText::new(preview).monospace().small()).wrap());
                 });
                 ui.label(t("A new subfolder will be created. Compilers can be installed later; no build runs automatically."));
-                if let Ok(target) = state.target() {
+                // Validation is read-only and shown as the user types; create waits for a valid target.
+                let target = state.target();
+                let inline_error = (!state.name.trim().is_empty()).then(|| target.as_ref().err()).flatten();
+                if let Ok(target) = &target {
                     ui.label(target.display().to_string());
                 }
-                if let Some(error) = &state.error {
+                if let Some(error) = inline_error.or(state.error.as_ref()) {
                     let response = ui.label(egui::RichText::new(error).color(crate::theme::error(ui)));
                     ui.ctx().accesskit_node_builder(response.id, |node| node.set_live(egui::accesskit::Live::Polite));
                 }
-                let (cancel, create) = crate::components::dialog_footer(ui, t("Cancel"), t("Create"), crate::components::Confirm::Primary, true);
+                let (cancel, create) =
+                    crate::components::dialog_footer(ui, t("Cancel"), t("Create"), crate::components::Confirm::Primary, target.is_ok());
                 if cancel.clicked() {
                     cancelled = true;
                 }

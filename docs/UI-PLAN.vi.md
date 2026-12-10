@@ -356,6 +356,9 @@ trước polish:
     file/rendered preview có license, tách application lifecycle theo trách nhiệm, Equation/Table
     Designer. Đây là chỗ §1.2 **chủ động hạ** WIZ-01/DASH-01/ARCH-01 từ P2 của review xuống P3
     để dồn vào dữ liệu/QA trước; không phải review xếp P3.
+    **WIZ-01 (2026-12-10):** New Project dialog validate read-only ngay khi nhập tên, hiện lỗi
+    inline (live region) và disable Create đến khi target hợp lệ; lỗi submit cũ vẫn hiện nếu
+    chưa có lỗi inline. Có test AccessKit disabled. DASH-01/TPL/ARCH/ED-02 chưa làm.
 
 Bảng xác minh F01–F07 (đã đọc code, không chỉ đọc review):
 

@@ -1406,6 +1406,8 @@ fn new_project_dialog_has_accessible_controls_and_escape_does_not_write() {
     for label in ["Project name", "Parent folder", "Create", "Cancel"] {
         assert!(tree.nodes.iter().any(|(_, node)| node.label() == Some(label)), "{label}");
     }
+    let create = tree.nodes.iter().find(|(_, node)| node.label() == Some("Create")).map(|(_, node)| node).unwrap();
+    assert!(create.is_disabled(), "Create waits for a named, existing parent folder");
     for label in ["Project name", "Parent folder"] {
         assert!(
             tree.nodes.iter().any(|(_, node)| node.role() == egui::Role::Label && (node.label() == Some(label) || node.value() == Some(label))),
