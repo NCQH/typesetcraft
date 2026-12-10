@@ -2008,6 +2008,7 @@ impl Session {
                     }
                     document.dirty = true;
                     self.recovery_dirty = true;
+                    self.revision = self.revision.wrapping_add(1);
                 }
                 Ok(json!({ "count": count, "cursor": range.map(|(start, _)| start + replacement.chars().count()) }))
             }
@@ -2606,6 +2607,23 @@ mod tests {
         assert!(matches!(session.open_project(new.path()), Err(EngineError::UnsavedChanges)));
         assert!(session.execute("project.open", &json!({ "path": new.path(), "discard": true })).is_err());
         assert!(session.active_document().is_some_and(|document| document.dirty && document.text == "unsaved original"));
+    }
+
+    #[test]
+    fn replacements_advance_revision_only_when_content_changes() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("main.tex"), "old old").unwrap();
+        let mut session = Session::new();
+        session.open_project(root.path()).unwrap();
+        for command in ["editor.replace", "editor.replace_all"] {
+            let revision = session.revision();
+            session.execute(command, &json!({"query":"old", "replacement":"new", "start":0})).unwrap();
+            assert_ne!(session.revision(), revision);
+        }
+        assert_eq!(session.active_document().unwrap().text, "new new");
+        let revision = session.revision();
+        session.execute("editor.replace_all", &json!({"query":"new", "replacement":"new"})).unwrap();
+        assert_eq!(session.revision(), revision);
     }
 
     #[test]
