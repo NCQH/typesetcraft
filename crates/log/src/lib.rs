@@ -246,15 +246,93 @@ pub fn parse_typst(log: &str, root: &Path) -> Vec<Diagnostic> {
     sort_and_dedup(diagnostics)
 }
 
+/// `MESSAGE---line N of file F`, the form BibTeX uses for a real error.
+fn bibtex_error(line: &str) -> Option<(&str, u32, &str)> {
+    let (message, rest) = line.split_once("---line ")?;
+    let (number, file) = rest.split_once(" of file ")?;
+    Some((message.trim(), number.trim().parse().ok()?, file.trim()))
+}
+
 /// Diagnostics from a `.blg` file (BibTeX) or a Biber log.
 pub fn parse_bibliography(log: &str, source: Source) -> Vec<Diagnostic> {
-    let mut diagnostics = Vec::new();
+    let mut diagnostics: Vec<Diagnostic> = Vec::new();
+    let mut previous: &str = "";
     for line in log.lines() {
         let line = line.trim();
         if line.is_empty() {
             continue;
         }
-        if let Some(message) = line.strip_prefix("Warning--") {
+        if let Some((message, line_number, file)) = bibtex_error(line) {
+            // A bare marker, or `while executing`, carries the cause on the previous line.
+            let context = message.is_empty() || message.eq_ignore_ascii_case("while executing");
+            let message = if context && !previous.is_empty() { previous } else { message };
+            if message.is_empty() {
+                continue;
+            }
+            if context
+                && let Some(existing) =
+                    diagnostics.iter_mut().find(|diagnostic| diagnostic.severity == Severity::Error && diagnostic.message == message)
+            {
+                // Upgrade the cause emitted from the previous line with its location.
+                existing.message = format!("{file}:{line_number}: {message}");
+                continue;
+            }
+            // The staged `.aux` and the style `.bst` are never published; keep the location in the
+            // text so the card stays informative without a dead click target.
+            let unpublished = context || Path::new(file).extension().is_some_and(|extension| extension == "aux" || extension == "bst");
+            let (file, line_number, message) = if unpublished {
+                (None, None, format!("{file}:{line_number}: {message}"))
+            } else {
+                (Some(file.to_string()), Some(line_number), message.to_string())
+            };
+            push(
+                &mut diagnostics,
+                Diagnostic {
+                    severity: Severity::Error,
+                    file,
+                    line: line_number,
+                    column: None,
+                    message: message.clone(),
+                    detail: explain(&message).map(str::to_string),
+                    context: None,
+                    source,
+                },
+            );
+        } else if let Some((message, file)) = line.split_once("---while reading file ") {
+            // `I found no \citation commands---while reading file main.aux`; the aux is staged.
+            let message = format!("{}: {}", file.trim(), message.trim());
+            push(
+                &mut diagnostics,
+                Diagnostic {
+                    severity: Severity::Error,
+                    file: None,
+                    line: None,
+                    column: None,
+                    message: message.clone(),
+                    detail: explain(&message).map(str::to_string),
+                    context: None,
+                    source,
+                },
+            );
+        } else if (line.contains("(There was") || line.contains("(There were")) && line.contains("error message") {
+            // The summary above names no cause; keep it only when no specific error was found.
+            if diagnostics.iter().any(|diagnostic| diagnostic.severity == Severity::Error) {
+                continue;
+            }
+            push(
+                &mut diagnostics,
+                Diagnostic {
+                    severity: Severity::Error,
+                    file: None,
+                    line: None,
+                    column: None,
+                    message: line.to_string(),
+                    detail: explain(line).map(str::to_string),
+                    context: None,
+                    source,
+                },
+            );
+        } else if let Some(message) = line.strip_prefix("Warning--") {
             push(
                 &mut diagnostics,
                 Diagnostic {
@@ -268,7 +346,11 @@ pub fn parse_bibliography(log: &str, source: Source) -> Vec<Diagnostic> {
                     source,
                 },
             );
-        } else if line.contains("I couldn't open database file") || line.starts_with("ERROR - ") || line.contains("error message") {
+        } else if line.contains("I couldn't open database file")
+            || line.contains("I couldn't open style file")
+            || line.starts_with("ERROR - ")
+            || line.contains("error message")
+        {
             push(
                 &mut diagnostics,
                 Diagnostic {
@@ -283,6 +365,7 @@ pub fn parse_bibliography(log: &str, source: Source) -> Vec<Diagnostic> {
                 },
             );
         }
+        previous = line;
     }
     sort_and_dedup(diagnostics)
 }
@@ -568,6 +651,42 @@ mod tests {
         let diagnostics = parse_bibliography(log, Source::Bibtex);
         assert_eq!(diagnostics.len(), 1);
         assert_eq!(diagnostics[0].source, Source::Bibtex);
+    }
+
+    #[test]
+    fn parses_the_specific_bibtex_error_instead_of_its_summary() {
+        let log =
+            "Illegal, another \\bibstyle command---line 213 of file thesis.aux\n : \\bibstyle\n :          {plain}\n(There was 1 error message)\n";
+        let diagnostics = parse_bibliography(log, Source::Bibtex);
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(diagnostics[0].severity, Severity::Error);
+        // The staged .aux is not published; the location stays in the message, not a dead link.
+        assert_eq!(diagnostics[0].file, None);
+        assert_eq!(diagnostics[0].line, None);
+        assert!(diagnostics[0].message.starts_with("thesis.aux:213: "));
+        assert!(diagnostics[0].message.contains("another \\bibstyle command"));
+        let summary = parse_bibliography("(There was 1 error message)\n", Source::Bibtex);
+        assert_eq!(summary.len(), 1);
+        assert_eq!(summary[0].severity, Severity::Error);
+        let style =
+            parse_bibliography("I couldn't open style file missing.bst\n---line 4 of file main.aux\n(There was 1 error message)\n", Source::Bibtex);
+        assert_eq!(style.len(), 1);
+        assert!(style[0].message.starts_with("main.aux:4: I couldn't open style file"));
+        let reading =
+            parse_bibliography("I found no \\citation commands---while reading file main.aux\n(There was 1 error message)\n", Source::Bibtex);
+        assert_eq!(reading.len(), 1);
+        assert!(reading[0].message.starts_with("main.aux: I found no \\citation commands"));
+        let plural =
+            parse_bibliography("Bad one---line 1 of file a.bib\nBad two---line 2 of file a.bib\n(There were 2 error messages)\n", Source::Bibtex);
+        assert_eq!(plural.len(), 2);
+        assert!(plural.iter().all(|diagnostic| diagnostic.file.as_deref() == Some("a.bib") && diagnostic.line.is_some()));
+        let executing = parse_bibliography(
+            "Too many commas in name 1 of \"Doe, John, Jr.\" for entry x\nwhile executing---line 1049 of file plain.bst\n(There was 1 error message)\n",
+            Source::Bibtex,
+        );
+        assert_eq!(executing.len(), 1);
+        assert_eq!(executing[0].file, None);
+        assert!(executing[0].message.starts_with("plain.bst:1049: Too many commas"));
     }
 
     #[test]
