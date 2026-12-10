@@ -1733,6 +1733,30 @@ fn tab_restore_consumes_saved_viewport_with_caret_in_one_frame() {
 }
 
 #[test]
+fn unsaved_edits_mark_the_built_pdf_outdated_and_block_sync() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("main.tex"), "source").unwrap();
+    let mut app = TypesetCraftApp::empty();
+    assert!(app.open_project(root.path().to_path_buf(), None, false));
+    app.loaded_pdf = Some(root.path().join("main.pdf"));
+    app.pdf_session_built = true;
+    app.pdf_fingerprint = app.session.project().map(crate::pdf_pane::pdf_fingerprint);
+    app.refresh_pdf_freshness();
+    assert_eq!(app.pdf_freshness, PdfFreshness::UpToDate);
+    app.session.execute("file.insert", &serde_json::json!({"text":"dirty "})).unwrap();
+    app.refresh_pdf_freshness();
+    assert_eq!(app.pdf_freshness, PdfFreshness::Outdated);
+    app.toast = None;
+    app.sync_forward();
+    assert!(app.toast.as_ref().is_some_and(|toast| toast.error && toast.message.contains("not current")));
+    app.save(&host_context(), false);
+    app.refresh_pdf_freshness();
+    assert!(!app.session.active_document().unwrap().dirty);
+    // Saving changed the sources the PDF was built from, so it stays outdated until rebuilt.
+    assert_eq!(app.pdf_freshness, PdfFreshness::Outdated);
+}
+
+#[test]
 fn empty_pdf_checkpoint_keeps_new_zoom_and_deferred_page() {
     let root = tempfile::tempdir().unwrap();
     let state = tempfile::tempdir().unwrap();

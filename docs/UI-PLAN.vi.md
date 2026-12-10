@@ -313,6 +313,14 @@ trước polish:
    mục; dialog vẫn chặn shortcut qua `open_dialogs().is_empty()`.
 8. **P2 — F07 bounded PDF load.** Regular-file/identity check, bounded hoặc worker load, hủy và
    stale-result guard; đo CPU/RAM trước khi đặt budget.
+   **Increment local (2026-12-10):** `read_regular_pdf` từ chối non-regular (FIFO/device), giới
+   hạn 256 MiB, đọc qua handle và kiểm đúng số byte; thumbnail cũng chỉ nhận regular file.
+   Residual: path có thể bị thay giữa metadata check và open (đã ghi chú trong code); parser
+   vẫn chạy UI thread và chưa đo CPU/RAM, chưa có worker/cancel.
+   **F01 freshness follow-up:** dirty buffer giờ làm PDF `Outdated` (không chỉ so file trên
+   đĩa), Export cảnh báo đúng; SyncTeX hai chiều kiểm freshness tại thời điểm bấm thay vì dùng
+   state cache. Có regression cho cả hai. Việc phát hiện file nguồn mới thêm ngoài app trong
+   fingerprint vẫn mở.
 9. **P2 — F03 scan performance.** Đo 100/1.000/4.000 file và I/O chậm; chỉ tối ưu sau khi có số.
 10. **P2 — F05 bulk actions.** Archive/Unarchive/Trash/Restore/Remove theo section và trạng thái
     record; mixed selection có chính sách; đổi filter không tác động item ẩn.

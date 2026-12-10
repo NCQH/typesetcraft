@@ -157,7 +157,7 @@ fn make(root: &Path, cache: Option<&Path>) -> Option<ColorImage> {
     const LIMIT: u64 = 64 * 1024 * 1024;
     let pdf = output_pdf(root)?;
     let metadata = std::fs::metadata(&pdf).ok()?;
-    if metadata.len() > LIMIT {
+    if !metadata.is_file() || metadata.len() > LIMIT {
         return None;
     }
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
