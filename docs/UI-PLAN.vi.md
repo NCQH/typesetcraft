@@ -713,6 +713,12 @@ confirmation liệt kê file/count; apply đánh dấu buffer dirty, disk đổi
 và UI flow. Chưa quét/rename file chưa mở, chưa undo một bước (chờ TC03), chưa đổi entry key
 trong `.bib` hay DOI/duplicate tooling.
 
+**TC06 structured heading v1 (2026-12-11):** View → Headings… liệt kê heading LaTeX với byte
+range chính xác của title (optional short title/nested braces/comment đều xử lý); rename chỉ
+thay range đó qua transaction, giữ nguyên mọi byte khác, chặn range stale/brace lệch/newline;
+có test engine + UI, disk chỉ đổi khi Save. Chưa table/math/graphic structured edit, chưa
+fuzz/property test, chưa roundtrip Visual.
+
 **TC12 replace v1 (2026-12-11):** Edit → Replace in open files… tìm/thay **literal** trong
 buffer đang mở, preview file/count, confirmation rồi apply qua transaction (undo một bước);
 Save mới ghi disk; chặn kết quả rỗng và giới hạn kích thước. Chưa regex, chưa file chưa mở,

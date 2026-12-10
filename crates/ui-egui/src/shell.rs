@@ -643,6 +643,11 @@ impl TypesetCraftApp {
             ui.close();
         }
         components::menu_separator(ui);
+        if components::menu_item(ui, i18n::t("Headings…"), self.session.active_document().is_some() && !self.is_typst()).clicked() {
+            self.open_headings();
+            ui.close();
+        }
+        components::menu_separator(ui);
         egui::global_theme_preference_buttons(ui);
         components::menu_separator(ui);
         ui.menu_button(i18n::t("Language"), |ui| {

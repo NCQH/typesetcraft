@@ -126,6 +126,25 @@ fn new_project_conflicts_and_invalid_config_leave_files_untouched() {
 }
 
 #[test]
+fn heading_rename_from_the_dialog_changes_only_the_title() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("main.tex"), "\\documentclass{article}\n\\section{One}\nText\n").unwrap();
+    let mut app = TypesetCraftApp::empty();
+    assert!(app.open_project(root.path().to_path_buf(), None, false));
+    let value = app.session.execute("headings.list", &serde_json::json!({})).unwrap();
+    let heading = &value["headings"][0];
+    let start = heading["start"].as_u64().unwrap() as usize;
+    let end = heading["end"].as_u64().unwrap() as usize;
+    app.apply_dialog(
+        &host_context(),
+        craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::RenameHeading { start, end, original: "One".into(), title: "Uno".into() }),
+        None,
+    );
+    assert_eq!(app.session.active_document().unwrap().text, "\\documentclass{article}\n\\section{Uno}\nText\n");
+    assert_eq!(std::fs::read_to_string(root.path().join("main.tex")).unwrap(), "\\documentclass{article}\n\\section{One}\nText\n");
+}
+
+#[test]
 fn replace_in_open_files_previews_then_requires_confirmation() {
     let root = tempfile::tempdir().unwrap();
     std::fs::write(root.path().join("main.tex"), "TODO one TODO two\n").unwrap();

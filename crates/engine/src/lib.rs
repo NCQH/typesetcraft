@@ -31,6 +31,7 @@ mod bibimport;
 mod completion;
 mod doi;
 mod git;
+mod headings;
 mod history;
 mod nav;
 mod outline;
@@ -2085,6 +2086,55 @@ impl Session {
                 self.restore_history(&id)
             }
             "project.outline" => self.project_outline(),
+            "headings.list" => {
+                let document = self.active_document().ok_or(EngineError::NoProject)?;
+                let entries: Vec<Value> = headings::scan(&document.text)
+                    .into_iter()
+                    .map(|heading| json!({ "line": heading.line, "level": heading.level, "title": heading.title, "start": heading.start, "end": heading.end }))
+                    .collect();
+                Ok(json!({ "headings": entries, "file": document.relative }))
+            }
+            "headings.rename" => {
+                let start = params
+                    .get("start")
+                    .and_then(Value::as_u64)
+                    .and_then(|value| usize::try_from(value).ok())
+                    .ok_or(EngineError::BadParams { cmd: id.into(), message: "missing heading range".into() })?;
+                let end = params
+                    .get("end")
+                    .and_then(Value::as_u64)
+                    .and_then(|value| usize::try_from(value).ok())
+                    .ok_or(EngineError::BadParams { cmd: id.into(), message: "missing heading range".into() })?;
+                let original = string_param(params, "original")?;
+                let title = string_param(params, "title")?;
+                let mut depth = 0i32;
+                for ch in title.chars() {
+                    match ch {
+                        '{' => depth += 1,
+                        '}' => depth -= 1,
+                        '\n' | '\r' => {
+                            return Err(EngineError::BadParams { cmd: id.into(), message: "a heading title is one line".into() });
+                        }
+                        _ => {}
+                    }
+                    if depth < 0 {
+                        break;
+                    }
+                }
+                if depth != 0 || title.trim().is_empty() {
+                    return Err(EngineError::BadParams { cmd: id.into(), message: "the heading title has unbalanced braces or is empty".into() });
+                }
+                let (path, before) = {
+                    let document = self.active_document().ok_or(EngineError::NoProject)?;
+                    (document.path.clone(), document.text.clone())
+                };
+                if before.get(start..end) != Some(original.as_str()) {
+                    return Err(EngineError::SourceChanged(path));
+                }
+                let after = format!("{}{}{}", &before[..start], title, &before[end..]);
+                self.apply_transaction(vec![BufferEdit { path, before, after }])?;
+                Ok(json!({ "title": title }))
+            }
             "project.replace_preview" | "project.replace_apply" => {
                 let query = string_param(params, "query")?;
                 let replacement = params.get("replacement").and_then(Value::as_str).unwrap_or("");
@@ -2893,6 +2943,8 @@ pub fn commands() -> &'static [(&'static str, &'static str)] {
         ("history.list", "Project History"),
         ("history.capture", "Save a History Snapshot"),
         ("history.files", "Read a History Snapshot"),
+        ("headings.list", "List Section Headings"),
+        ("headings.rename", "Rename Section Heading"),
         ("project.replace_preview", "Preview Replace in Open Files"),
         ("project.replace_apply", "Replace in Open Files"),
         ("edit.undo_transaction", "Undo Last Transaction"),
@@ -3528,6 +3580,27 @@ mod tests {
         );
         let openai = session.execute("ai.configure", &json!({ "provider": "openai", "model": "", "baseUrl": "" })).unwrap();
         assert_eq!(openai["model"], "gpt-5.2");
+    }
+
+    #[test]
+    fn heading_rename_changes_only_the_title_bytes() {
+        let root = tempfile::tempdir().unwrap();
+        let source = "\\documentclass{article}\n\\section{One}\nText % \\section{Hidden}\n\\subsection{Two \\textbf{bold}}\n";
+        std::fs::write(root.path().join("main.tex"), source).unwrap();
+        let mut session = Session::new();
+        session.open_project(root.path()).unwrap();
+        let list = session.execute("headings.list", &json!({})).unwrap();
+        let headings = list["headings"].as_array().unwrap().clone();
+        assert_eq!(headings.len(), 2);
+        let (start, end) = (headings[0]["start"].as_u64().unwrap(), headings[0]["end"].as_u64().unwrap());
+        session.execute("headings.rename", &json!({"start":start, "end":end, "original":"One", "title":"Uno \\& only"})).unwrap();
+        let renamed = session.active_document().unwrap().text.clone();
+        assert_eq!(renamed, source.replacen("\\section{One}", "\\section{Uno \\& only}", 1));
+        assert!(renamed.contains("\\subsection{Two \\textbf{bold}}"));
+        assert!(session.execute("headings.rename", &json!({"start":start, "end":end, "original":"One", "title":"Stale"})).is_err());
+        assert!(session.execute("headings.rename", &json!({"start":start, "end":end, "original":"Uno \\& only", "title":"{"})).is_err());
+        session.execute("edit.undo_transaction", &json!({})).unwrap();
+        assert_eq!(session.active_document().unwrap().text, source);
     }
 
     #[test]

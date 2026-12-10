@@ -669,3 +669,10 @@
 	Replace in open files	Thay trong các tệp đang mở
 	Replaced {count} occurrence(s)	Đã thay {count} lần
 	Replace {count} occurrence(s) of “{query}” with “{replacement}”? Open files become unsaved; disk files change only when you save. Files: {files}	Thay {count} lần “{query}” bằng “{replacement}”? Các tệp đang mở sẽ thành chưa lưu; tệp trên đĩa chỉ đổi khi bạn lưu. Tệp: {files}
+	Headings…	Tiêu đề mục…
+	Section headings	Tiêu đề mục
+	Headings in {file}	Tiêu đề trong {file}
+	Heading title	Tiêu đề mục
+	Choose a heading to rename its title.	Chọn một tiêu đề để đổi tên.
+	No section headings found	Không tìm thấy tiêu đề mục
+	Renamed heading	Đã đổi tiêu đề mục

@@ -670,6 +670,20 @@ impl TypesetCraftApp {
             craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::ReplaceProject(query, replacement)) => {
                 self.preview_replace_in_project(ctx, &query, &replacement)
             }
+            craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::RenameHeading { start, end, original, title }) => {
+                match self
+                    .session
+                    .execute("headings.rename", &serde_json::json!({ "start": start, "end": end, "original": original, "title": title }))
+                {
+                    Ok(_) => {
+                        if let Some(path) = self.session.active_document().map(|document| document.path.clone()) {
+                            self.reset_editor_after_disk_change(ctx, path);
+                        }
+                        self.notify(i18n::t("Renamed heading"));
+                    }
+                    Err(error) => self.notify_error(error.to_string()),
+                }
+            }
             craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::GitInit) => {
                 match self.session.execute("git.init", &serde_json::json!({ "confirmed": true })) {
                     Ok(_) => {

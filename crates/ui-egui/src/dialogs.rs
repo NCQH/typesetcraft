@@ -90,6 +90,12 @@ pub(crate) enum AppDialog {
         replacement: String,
         focus: bool,
     },
+    Headings {
+        file: String,
+        headings: Vec<HeadingRow>,
+        selected: Option<usize>,
+        title: String,
+    },
     Template {
         focus: bool,
     },
@@ -205,6 +211,7 @@ impl AppDialog {
             AppDialog::Git { .. } => "git",
             AppDialog::RenameCitation { .. } => "rename-citation",
             AppDialog::ReplaceInProject { .. } => "replace-project",
+            AppDialog::Headings { .. } => "headings",
             AppDialog::Template { .. } => TEMPLATE,
             AppDialog::Symbol { .. } => SYMBOL,
             AppDialog::Confirmation { .. } => CONFIRMATION,
@@ -239,6 +246,7 @@ impl AppDialog {
             AppDialog::Git { .. } => t("Version control").to_owned(),
             AppDialog::RenameCitation { .. } => t("Rename citation key").to_owned(),
             AppDialog::ReplaceInProject { .. } => t("Replace in open files").to_owned(),
+            AppDialog::Headings { .. } => t("Section headings").to_owned(),
             AppDialog::Template { .. } => t("New from template").to_owned(),
             AppDialog::Symbol { .. } => t("Insert symbol").to_owned(),
             AppDialog::Confirmation { title, .. } => title.clone(),
@@ -263,6 +271,16 @@ impl AppDialog {
             AppDialog::Shortcuts => t("Keyboard shortcuts").to_owned(),
         }
     }
+}
+
+/// One section heading offered by the structured editor.
+#[derive(Clone)]
+pub(crate) struct HeadingRow {
+    pub line: u32,
+    pub level: u8,
+    pub title: String,
+    pub start: usize,
+    pub end: usize,
 }
 
 /// One preflight row: what is wrong and where its source lives.
@@ -311,6 +329,7 @@ pub(crate) enum AppDialogResult {
     GitCommit(String),
     RenameCitation(String, String),
     ReplaceProject(String, String),
+    RenameHeading { start: usize, end: usize, original: String, title: String },
     Setup(crate::setup_view::SetupAction),
 }
 
@@ -349,6 +368,7 @@ impl AppDialogResult {
             AppDialogResult::GitInit | AppDialogResult::GitCommit(_) => "git",
             AppDialogResult::RenameCitation(..) => "rename-citation",
             AppDialogResult::ReplaceProject(..) => "replace-project",
+            AppDialogResult::RenameHeading { .. } => "headings",
             AppDialogResult::Cite(_) => CITE,
             AppDialogResult::BibImport(_) => BIB_IMPORT,
             AppDialogResult::ZoteroFetch | AppDialogResult::Zotero(_) => ZOTERO,
@@ -1487,6 +1507,49 @@ impl AppDialog {
                 }
                 if replace.clicked() && ready {
                     result = Some(AppDialogResult::ReplaceProject(query.clone(), replacement.clone()));
+                }
+            }
+            AppDialog::Headings { file, headings, selected, title } => {
+                ui.label(tf("Headings in {file}", &[("file", file)]));
+                egui::ScrollArea::vertical().id_salt("heading-list").max_height(220.0).show(ui, |ui| {
+                    for (index, heading) in headings.iter().enumerate() {
+                        let label = format!("{}{}", "  ".repeat(usize::from(heading.level.saturating_sub(1))), heading.title);
+                        let chosen = *selected == Some(index);
+                        let row = crate::widgets::row(ui, crate::widgets::Row::new(&label).depth(usize::from(heading.level > 1)).selected(chosen));
+                        let response = row.response.on_hover_text(tf("Line {line}", &[("line", &heading.line.to_string())]));
+                        if response.clicked() {
+                            *selected = Some(index);
+                            title.clone_from(&heading.title);
+                        }
+                    }
+                });
+                if let Some(index) = *selected {
+                    ui.label(t("Heading title"));
+                    crate::components::field(
+                        ui,
+                        t("Heading title"),
+                        title,
+                        crate::components::FieldOptions { mono: true, fill: true, ..Default::default() },
+                    );
+                    let heading = &headings[index];
+                    let ready = !title.trim().is_empty() && title != &heading.title;
+                    let (cancel, rename) = crate::components::dialog_footer(ui, t("Cancel"), t("Rename"), crate::components::Confirm::Primary, ready);
+                    if cancel.clicked() {
+                        cancelled = true;
+                    }
+                    if rename.clicked() && ready {
+                        result = Some(AppDialogResult::RenameHeading {
+                            start: heading.start,
+                            end: heading.end,
+                            original: heading.title.clone(),
+                            title: title.trim().to_owned(),
+                        });
+                    }
+                } else {
+                    ui.label(egui::RichText::new(t("Choose a heading to rename its title.")).small().weak());
+                    if crate::components::button(ui, t("Close"), crate::components::Kind::Secondary).clicked() {
+                        cancelled = true;
+                    }
                 }
             }
             AppDialog::WordCount { stats } => {

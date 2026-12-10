@@ -113,6 +113,35 @@ impl TypesetCraftApp {
         self.insert_text_at_cursor(source);
     }
 
+    /// Structured section-title editor: only the heading's title bytes change.
+    pub(crate) fn open_headings(&mut self) {
+        let value = match self.session.execute("headings.list", &serde_json::json!({})) {
+            Ok(value) => value,
+            Err(error) => {
+                self.notify_error(error.to_string());
+                return;
+            }
+        };
+        let file = value["file"].as_str().unwrap_or_default().to_owned();
+        let headings: Vec<dialogs::HeadingRow> = value["headings"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|heading| dialogs::HeadingRow {
+                line: heading["line"].as_u64().unwrap_or(0) as u32,
+                level: heading["level"].as_u64().unwrap_or(1) as u8,
+                title: heading["title"].as_str().unwrap_or_default().to_owned(),
+                start: heading["start"].as_u64().unwrap_or(0) as usize,
+                end: heading["end"].as_u64().unwrap_or(0) as usize,
+            })
+            .collect();
+        if headings.is_empty() {
+            self.notify_error(i18n::t("No section headings found"));
+            return;
+        }
+        self.dialogs.open(dialogs::AppDialog::Headings { file, headings, selected: None, title: String::new() });
+    }
+
     /// Show local Git status; every action stays local and opt-in.
     pub(crate) fn open_git(&mut self) {
         let value = match self.session.execute("git.status", &serde_json::json!({})) {
