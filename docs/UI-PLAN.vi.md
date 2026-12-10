@@ -254,6 +254,14 @@ trước polish:
 3. **P1 — F04 Trash active session.** Chặn Trash project đang mở hoặc đi qua close guard;
    Cancel hoặc Save lỗi không đổi metadata; Archive vẫn làm việc nếu giải thích rõ; mọi thao
    tác metadata-only.
+   **Implementation local (2026-12-10):** chọn policy chặn Trash khi project còn mở, áp dụng
+   row và bulk trước mọi mutation; Archive vẫn được phép. Back to editor không hiện cho
+   record missing/trashed. Có regression guard và AccessKit bulk/error live-region, kiểm
+   registry trên đĩa/source không đổi; chưa xác nhận native QA ba OS. Close-and-trash tự động
+   chưa triển khai, không thêm dialog hoặc save/build ngầm. Checks local đạt: workspace
+   tests, clippy `-D warnings`, fmt, `REQUIRE_SNAPSHOTS=1 sh scripts/ui-check.sh` (snapshots
+   thực sự chạy), LaTeX sample build + diagnose không diagnostics. Typst smoke bỏ qua vì
+   không có compiler; GUI/manual QA chưa chạy. F02/ED-01/Rope/retex chưa được triển khai ở bước này.
 4. **P1 — F02 Resume vs Back to editor.** Một `OpenProject`/`ReturnToEditor` có semantics rõ,
    refresh scan và empty-tab policy thống nhất; giữ buffer khi Cancel hoặc Save lỗi.
 5. **P1 — ED-01 external changes.** Phát hiện file đổi ngoài editor, không silent overwrite;
@@ -290,6 +298,321 @@ Bảng xác minh F01–F07 (đã đọc code, không chỉ đọc review):
 
 Gate: `cargo test --workspace`, clippy `-D warnings`, fmt,
 `REQUIRE_SNAPSHOTS=1 sh scripts/ui-check.sh`; mọi thay đổi PDF/recovery phải có regression.
+
+## 1.3. Roadmap mở rộng — chọn lọc ý tưởng TeXCraft (2026-12-10)
+
+Tích hợp đề xuất từ bản addendum TeXCraft theo yêu cầu; đây là **backlog đề xuất, không phải
+feature đã làm, dependency đã duyệt hoặc cam kết release**. Mục này là nơi theo dõi chính,
+không tạo ticket trùng §1.2. Tham chiếu TeXCraft tại revision
+`210b1f195b3c2e889866ff8aff8dca33d5b8a5c3`: đã kiểm tra lại README, workspace/buffer
+manifests, integration notes và testing docs. Không đọc implementation source ngoài, chạy
+benchmark hoặc native QA; kết luận dưới đây phân biệt tài liệu upstream với kiểm chứng runtime.
+
+Baseline local đối chiếu: `94a75e2b1c16750b4f704279293232a8a3e5d251` trên
+`feat/pdf-freshness`. F01 đã có implementation, còn regression và acceptance/runtime khi
+release; bảng bằng chứng tại `e300e5f` trong §1.2 là lịch sử, không dùng để kết luận F01 chưa
+làm. Commit merge PR #10 `1d015df` có trong local object database nhưng không phải ancestor
+của HEAD này; chưa xác minh trạng thái remote trong lần cập nhật.
+
+### Thứ tự và ranh giới
+
+- **Không đổi ưu tiên §1.2:** QA-01/02 P0; F04, F02, ED-01 và QA-03 P1 trước F06 P2.
+  F07/F03/F05, workspace identity/bibliography buffer và packaging vẫn giữ trong backlog.
+  WIZ/DASH/TPL/ARCH/ED-02 vẫn P3 của Preview 4; các nhãn TC không tự nâng ưu tiên đó.
+- Local-first, LaTeX **và** Typst; Source là dữ liệu chuẩn, Visual chỉ là projection.
+  Không ép hai ngôn ngữ dùng chung parser hoặc phát sinh LaTeX trong file Typst.
+- **License gate trước đọc source/clone/build:** kiểm tra license/NOTICE và dependency closure
+  tại revision cụ thể. Không đọc/link source GPL/LGPL/AGPL; không dùng TexLab. Chưa rõ license
+  thì dừng ở metadata/tài liệu; chạy process ngoài không miễn trừ quy định này.
+- Compiler vẫn là process ngoài; không bundle/link TeX distribution hoặc Typst. Không đổi
+  pinned Craft/egui revision trong feature này; nâng revision là thay đổi riêng.
+- UI mới dùng `craft-ui`/`craft-theme`, `AppDialog`, `i18n::t` + bản dịch Việt và checklist
+  keyboard/focus/AccessKit/live-region/contrast. Asset mới phải có license và `ATTRIBUTION.md`.
+- AI off-by-default; giữ exact request preview và explicit Send theo `AI-PLAN.vi.md`.
+  Không có truyền manuscript, bật network, build hoặc cấp trust ngầm qua automation.
+
+### Kết quả kiểm tra license retex (2026-12-10)
+
+- `git ls-remote` xác định `main`/HEAD upstream là
+  `50ab4fb6060cd8ff4d8d038413497653e9775b3b`.
+  [LICENSE tại revision này](https://gitlab.com/severin-lemaignan/retex/-/raw/50ab4fb6060cd8ff4d8d038413497653e9775b3b/LICENSE)
+  là **CC0 1.0 Universal**;
+  [workspace manifest](https://gitlab.com/severin-lemaignan/retex/-/raw/50ab4fb6060cd8ff4d8d038413497653e9775b3b/Cargo.toml)
+  khai báo `CC0-1.0`, và
+  [manifest retex-engine](https://gitlab.com/severin-lemaignan/retex/-/raw/50ab4fb6060cd8ff4d8d038413497653e9775b3b/crates/retex-engine/Cargo.toml)
+  kế thừa license workspace. **Không còn chặn TC05 vì chưa rõ license gốc**; CC0 không thuộc
+  nhóm GPL/LGPL/AGPL bị repo loại trừ.
+- Đã kiểm dependency/feature metadata và upstream lockfile trong mục bên dưới; kết quả là
+  **registry license review**, chưa clearance provenance từng file, third-party notices,
+  fixtures/fonts/packages hoặc graph feature/target cuối cùng. Không suy ra mọi dependency
+  đều CC0; `retex-data` có license riêng và bị loại khỏi cấu hình POC.
+- TC05 giữ **research có điều kiện**: bước tiếp theo là chốt graph feature/target, NOTICE và
+  thiết kế external worker tối thiểu. Không link/bundle TeX distribution hoặc Typst; process
+  ngoài không tự là sandbox. Chưa phê duyệt dependency mới, phân phối binary hoặc production.
+- **TexLab khác retex:** [TexLab](https://github.com/latex-lsp/texlab) là language server LSP
+  cho LaTeX/BibTeX, không phải compiler dựng PDF. Repo upstream ghi **GPL-3.0**; policy
+  `CLAUDE.md` hiện vẫn loại TexLab, không thay đổi theo kết quả CC0 của retex.
+
+### Dependency review retex 2.10.4 (2026-12-10)
+
+**Phạm vi:** metadata crates.io cho release `2.10.4` và
+[Cargo.lock upstream tại `50ab4fb`](https://gitlab.com/severin-lemaignan/retex/-/raw/50ab4fb6060cd8ff4d8d038413497653e9775b3b/Cargo.lock).
+Lockfile chứa **242 packages: 215 registry + 27 workspace**, gồm cả dev/optional/WASM/Python
+và nhiều target; không được coi toàn bộ là runtime closure của worker. SHA-256 lockfile:
+`8a3f5d9fed756c430c855a342f908e5fe8bfb1194db68c71cd79cbc46a2da896`.
+Chỉ đọc metadata, không tải implementation source, chạy build script hoặc compile.
+
+**Kết quả quét 215 registry packages:** truy vấn từng `name/version` qua
+`https://crates.io/api/v1/crates/{name}/{version}`; **215/215 có license declaration**, không
+lỗi fetch, checksum registry khớp 215 checksum trong lockfile. Đây chỉ là đối chiếu metadata,
+không xác minh nội dung archive. Không thấy declaration bắt buộc GPL/LGPL/AGPL trong tập này:
+`r-efi 6.0.0` có `MIT OR Apache-2.0 OR LGPL-2.1-or-later` nên có thể chọn MIT/Apache thay vì
+LGPL; không chặn chỉ vì chuỗi license có chữ LGPL. Các package workspace, đặc biệt
+`retex-data`, **không nằm trong kết luận 215 registry packages này**.
+
+Các nghĩa vụ không được bỏ qua khi tạo NOTICE cho artifact thực tế:
+
+| Package/version trong lockfile | License declaration / việc cần làm |
+|---|---|
+| `jpeg-encoder 0.7.1` | `(MIT OR Apache-2.0) AND IJG`: chọn MIT/Apache **và** giữ nghĩa vụ IJG |
+| `ring 0.17.14` | `Apache-2.0 AND ISC`: phải đáp ứng cả hai, không chọn một |
+| `unicode-ident 1.0.27` | `(MIT OR Apache-2.0) AND Unicode-3.0`; giữ Unicode notice khi có trong artifact |
+| `yoke 0.8.3`, `yoke-derive 0.8.4`, `zerofrom 0.1.8`, `zerofrom-derive 0.1.8` | `Unicode-3.0`; kiểm version cụ thể và notice trong graph cuối cùng |
+| `webpki-roots 1.0.11` | `CDLA-Permissive-2.0`; dữ liệu trust roots có license riêng, không gọi chung là MIT |
+| `target-lexicon 0.13.5` | `Apache-2.0 WITH LLVM-exception`; giữ license/exception text |
+| `brotli-decompressor 5.0.3` và các declaration legacy có `/` | Không tự rewrite thành SPDX `AND`/`OR`; kiểm license text trước phân phối |
+
+**Còn lại trước build/distribution:** graph OS/features đã resolve ở mục tiếp theo; cần kiểm
+lại trong workspace tích hợp và native builds. Exact pin không khóa transitive versions nên
+phải lưu lockfile POC riêng.
+Rà license/NOTICE và provenance của files/native payload thực sự đóng gói, không chỉ trường
+`license` registry. Chưa audit RustSec/CVE hoặc chứng minh sandbox an toàn. MSRV retex metadata
+là Rust 1.88, thấp hơn `rust-version = "1.98"` của workspace hiện tại; native C toolchain vẫn
+là yêu cầu cần kiểm riêng. Kết luận **không có blocker copyleft bắt buộc từ registry metadata
+đã quét**, không phải approval production hay chứng nhận pháp lý đầy đủ.
+
+| Nhánh / bằng chứng metadata | Kết luận cho POC |
+|---|---|
+| [retex dependencies](https://crates.io/api/v1/crates/retex/2.10.4/dependencies): engine/font/image/lua/pdf/bib/lsp/fragments/odf/pdfx/svg/synctex/texlive cùng nhiều dependency không optional | Umbrella crate rộng; `default-features = false` **không** loại hết engine/image/Lua hoặc biến nó thành language service nhỏ |
+| [retex feature map](https://crates.io/api/v1/crates/retex/2.10.4): default = `download`, `jxl`; `download` bật archive + `retex-texlive/download`; `bundled` bật archive + `retex-data` | Cấu hình worker POC dự kiến `retex = { version = "=2.10.4", default-features = false }`, không `download`/`bundled`/`jxl` trước khi có nhu cầu. Đây là cấu hình đề xuất, **chưa thêm vào Cargo.toml**. Tắt feature download không thay thế network/trust enforcement ở process boundary |
+| [retex-data 2026.1.0](https://crates.io/api/v1/crates/retex-data/2026.1.0) khai báo license `non-standard`, mô tả archive TeX Live bundle `core`; dependency optional của `retex`, xuất hiện trong workspace lockfile | **Không bật `bundled`, không phân phối retex-data**: license không được CC0 umbrella bao phủ, và bundle TeX distribution không phù hợp policy hiện tại. Lockfile có package không có nghĩa POC đã bật nó |
+| [retex-lua dependencies](https://crates.io/api/v1/crates/retex-lua/2.10.4/dependencies): `mlua` với `lua53,vendored`; lock ghi `mlua 0.11.6` → `mlua-sys 0.10.0` → `lua-src 550.0.0`, `luajit-src 210.6.6+707c12b` | Có native vendored/build-tool dependency; cần compiler C và review NOTICE cho artifact thực tế. Metadata `vendored` kích hoạt cả hai source packages, **không đủ để kết luận LuaJIT được compile khi chọn lua53**. Không nhầm vendored Lua với bundled TeX distribution |
+| `libmimalloc-sys 0.1.49` → `cc`; `landlock` chỉ Linux; `windows-sys` chỉ Windows | Không coi Rust-only hoặc sandbox ba OS tương đương; kiểm native toolchain, kill/cleanup và quyền từng OS. `unsafe_code = forbid` của workspace không chứng minh third-party native code không dùng unsafe |
+| [retex-lsp 2.10.4 dependencies](https://crates.io/api/v1/crates/retex-lsp/2.10.4/dependencies): normal chỉ `retex-diag ^2.10.4` và `serde_json ^1.0`; `retex-diag` không có normal/build dependencies; package retex-lsp khai báo CC0-1.0 | **TC04 có đường đánh giá nhỏ, tách compiler**: chọn trực tiếp retex-lsp, không kéo umbrella retex chỉ để lấy completion/hover. API/capability vẫn cần POC xác minh; không suy diễn full TeX compatibility từ dependency nhỏ |
+
+### Graph theo OS/features — resolver check (2026-12-10)
+
+Đã chạy **20 lần `cargo metadata --filter-platform`**, trên project probe độc lập ngoài repo,
+root dependency exact `=2.10.4`, một lockfile riêng mỗi profile; lần resolve đầu tạo lockfile,
+các target tiếp theo dùng `--locked`. Đây là **fresh resolution từ registry hiện tại**, không
+phải replay Cargo.lock upstream đã audit ở trên; transitive versions có thay đổi. Cargo tải
+package archives để đọc manifest, không đọc implementation thủ công, không chạy build scripts,
+`build`, `test` hoặc binary. Không sửa dependency/lockfile TypesetCraft.
+
+Đếm package unique `name/version` reachable qua normal/build edges từ probe root sau target
+filter, **bao gồm retex/retex-lsp nhưng không gồm probe root hoặc dev-only edges**:
+
+| Profile | Linux x86_64 GNU | Windows x86_64 MSVC | macOS Intel | macOS ARM64 |
+|---|---:|---:|---:|---:|
+| `retex`, `default-features=false` | 131 | 130 | 128 | 128 |
+| `retex`, mặc định (`download+jxl`) | 183 | 183 | 180 | 180 |
+| `retex`, không defaults + `download` | 164 | 164 | 161 | 161 |
+| `retex`, không defaults + `jxl` | 150 | 149 | 147 | 147 |
+| `retex-lsp`, không defaults | 7 | 7 | 7 | 7 |
+
+Targets lần lượt: `x86_64-unknown-linux-gnu`, `x86_64-pc-windows-msvc`,
+`x86_64-apple-darwin`, `aarch64-apple-darwin`. Counts là dependency/build surface, **không**
+đại diện số package link vào artifact, thời gian compile hoặc binary size. Cross-target
+metadata chạy trên Linux host không phải native cross-build; host/proc-macro/build-script
+feature resolution và nhánh native thực sự compile còn cần kiểm bằng build trên từng OS.
+
+**Nhánh đã xác minh trong resolve graph:**
+
+- Minimal Linux thêm `landlock 0.4.8`, `enumflags2 0.7.12`, `enumflags2_derive 0.7.12`
+  so với minimal macOS. Windows thay bằng `windows-sys 0.61.2`, `windows-link 0.2.1`.
+  macOS Intel/ARM64 cùng package set/count ở lần resolve này; không chứng minh sandbox/runtime
+  tương đương. Không có Landlock dependency trên macOS/Windows.
+- Cả bốn minimal graph vẫn có `mlua 0.11.6` (`lua53,vendored`), `mlua-sys 0.10.0`,
+  `lua-src 550.0.0`, `luajit-src 210.6.6+707c12b`, `libmimalloc-sys 0.1.49`, `cc 1.13.0`.
+  LuaJIT source package reachable không chứng minh LuaJIT engine được compile; build script
+  chưa chạy. Minimal không có `ureq`, `rustls`, `aws-lc-sys`, `jxl-oxide` hay `retex-data`.
+- `download` thêm HTTP/TLS/archive: `ureq 3.6.0`, `rustls 0.23.48`, `ring 0.17.14`,
+  **`aws-lc-rs 1.19.0`/`aws-lc-sys 0.47.0` và `cmake 0.1.58`**, cùng `tar`, `lzma-rust2`,
+  `sha2`, trust roots. Không chỉ là một Rust HTTP dependency: native crypto/build-tool surface
+  tăng. `aws-lc-sys` khai báo license compound nhiều `AND`; phải giữ đầy đủ third-party notices.
+- `jxl` thêm 19 packages trên các target đã kiểm, gồm `jxl-oxide 0.12.6`, nhóm `jxl-*`,
+  Brotli và tracing; không tự bật `download`. Default kết hợp cả hai nhánh.
+- Standalone LSP chỉ 7 packages: `retex-lsp 2.10.4`, `retex-diag 2.10.4`,
+  `serde_json 1.0.157`, `serde_core 1.0.230`, `itoa 1.0.19`, `memchr 2.8.4`, `zmij 1.0.23`.
+  Không compiler/Lua/image/network/native C dependency trong graph này; vẫn phải kiểm API
+  thực tế trước khi khẳng định cung cấp đủ semantic features cần dùng.
+- `bundled` chỉ chạy **`cargo generate-lockfile` (index-only)**: resolve có
+  `retex-data 2026.1.0`; không tải payload hoặc chạy full target graph cho profile bị loại này.
+  Cạnh `bundled → retex-data` không target-gated trong manifest metadata; không cần build bốn
+  OS để tái xác nhận lý do loại. Không báo counts target-filtered cho profile này.
+
+Mọi package trong 20 graph có license metadata; không có declaration bắt buộc GPL/LGPL/AGPL.
+Đây là kiểm metadata manifest từ registry, khác tập 215 package/version upstream và không
+thay thế NOTICE/provenance audit. Không suy từ `default-features=false` rằng feature không
+thể bật lại: nếu một dependency khác kéo cùng crate với `download`, Cargo sẽ unify features;
+POC cần check graph **trong workspace tích hợp thực tế** và fail khi xuất hiện feature cấm.
+
+**Tái lập:** probe tối thiểu có dependency `retex = { version = "=2.10.4",
+default-features = false }`; đổi features/root crate theo bảng, chạy
+`cargo metadata --format-version 1 --filter-platform <target> --locked`, duyệt
+`resolve.nodes[].deps[].dep_kinds` normal/build từ `resolve.root`. Nếu chưa có lockfile,
+resolve lần đầu không `--locked`; sau đó lưu lockfile, không so counts với fresh resolve tương lai.
+SHA-256 lockfile probe minimal:
+`b55b270a24b4ca54ba37011addf80f1cce76b0d3c542798bb6b56d8067760236`;
+standalone LSP:
+`f3bded4179821b6bac6d5116eae4e041cc6329355e81fb660db33fe46c926b87`.
+Lockfiles probe hiện là dữ liệu nghiên cứu tạm, chưa được thêm vào repo; khi bắt đầu POC phải
+lưu lockfile được duyệt và rerun các checks trên môi trường native, không dùng hash thay file.
+
+**Quyết định:** chọn minimal external worker cho TC05 và standalone LSP cho TC04 để thử;
+không default/download/bundled, JXL chỉ mở sau nhu cầu và benchmark. Graph gate đã kiểm cho
+các cấu hình trên; còn native build/cleanup/sandbox, API/compatibility, NOTICE/provenance và
+RustSec/CVE. Chưa cho phép production hoặc tự động download toolchain/packages.
+
+### LICENSE/NOTICE review — archive thực tế (2026-12-10)
+
+Đã inventory **186 package/version** trong union 20 graph ở trên, đọc **315 legal files**
+(tên LICENSE/LICENCE/COPYING/COPYRIGHT/NOTICE/AUTHORS/PATENTS/THIRD-PARTY và biến thể), kể cả
+legal files trong vendored directories; không đọc implementation/build scripts, không extract
+hoặc chạy archive. Minimal + standalone LSP có **133 package/version**, tìm thấy 216 legal
+files; 23 package không có file khớp naming pattern. Không tìm thấy file có basename NOTICE
+trong phạm vi inventory này; **không có file tên NOTICE không đồng nghĩa không có nghĩa vụ
+attribution**, hoặc không có legal notice trong README/header chưa kiểm.
+
+| Nhóm | Bằng chứng thực tế và xử lý trước phân phối |
+|---|---|
+| 22 crate `retex* 2.10.4` trong minimal/LSP | Archive không kèm legal file riêng. `.cargo_vcs_info.json` của `retex` và `retex-lsp` trỏ `50ab4fb6060cd8ff4d8d038413497653e9775b3b`, khớp upstream LICENSE CC0 đã kiểm. Bổ sung bản CC0 có nguồn/revision vào bộ third-party license khi đóng gói; kiểm release provenance từng crate còn lại. Thiếu file license trong crate **không tự biến CC0 thành license cấm**, nhưng không báo package tự đủ legal materials |
+| `mlua-sys 0.10.0` | Archive không kèm license file. VCS metadata trỏ `e7fa8d75bb3947648605562694d03c1ce4c82b20`, path `mlua-sys`; [LICENSE root đúng commit](https://raw.githubusercontent.com/mlua-rs/mlua/e7fa8d75bb3947648605562694d03c1ce4c82b20/LICENSE) là MIT, copyright A. Orlenko 2019–2021 và rlua 2017. Đưa nguyên license text này kèm provenance vào materials; đối chiếu scope của subcrate khi duyệt POC |
+| `mlua 0.11.6`, `lua-src 550.0.0` | Có license text: mlua giữ cả Orlenko + rlua; lua-src LICENSE gồm wrapper Orlenko **và Lua.org/PUC-Rio**. Không chỉ ghi chung “Lua — MIT” hoặc bỏ copyright native Lua khi phân phối worker |
+| `libmimalloc-sys 0.1.49` | Có wrapper `LICENSE.txt` (Octavian Oncescu) và `c_src/mimalloc/v2/LICENSE`, `v3/LICENSE` (Microsoft/Daan Leijen). Giữ license wrapper + native version thực tế dùng; graph chưa xác định version C nào được compile |
+| `luajit-src 210.6.6+707c12b` | Có wrapper LICENSE và `luajit2/COPYRIGHT`, gồm Mike Pall, Lua.org/PUC-Rio và dlmalloc public-domain statement. Nếu phân phối source/cache phải giữ các material đó; graph reachable chưa chứng minh LuaJIT có trong worker binary. Không gán license cho artifact chỉ từ package presence |
+| `jpeg-encoder 0.7.1` | Có MIT, Apache và `LICENSE-IJG`. IJG yêu cầu documentation khi phân phối executable ghi **“this software is based in part on the work of the Independent JPEG Group”**; source distribution giữ legal text và ghi rõ modifications. Tuy nhiên file IJG mở đầu tự mô tả là **“Chromium-local”**, nói upstream thiếu file: đây là cảnh báo provenance cần đối chiếu upstream/release archive trước khi chốt NOTICE, không tự sửa/bịa nguồn hoặc coi clearance hoàn tất |
+| `unicode-ident 1.0.27`, `yoke/zerofrom` và derive crates | Có Unicode license text; giữ copyright/permission notice trong copies hoặc documentation. Với unicode-ident phải đáp ứng `(MIT OR Apache-2.0) AND Unicode-3.0`, không chọn MIT để bỏ Unicode notice |
+| Nhóm MIT/BSD/ISC/Zlib còn lại | Giữ license/copyright/disclaimer đúng file và version được phân phối. BSD có binary redistribution condition và no-endorsement; một link SPDX đơn lẻ không thay thế notice text. Chọn permissive alternative cho `OR`, giữ mọi thành phần `AND` |
+| Optional `download`: `ring 0.17.14` | Legal files có `LICENSE`, `LICENSE-BoringSSL`, `LICENSE-other-bits`, once_cell licenses và fiat LICENSE (file này dẫn chiếu AUTHORS, cần kiểm attribution bổ sung). Nếu bật lại, không chỉ chép license ISC top-level; giữ license material liên quan third-party code thực tế phân phối |
+| Optional `download`: `aws-lc-rs 1.19.0`, `aws-lc-sys 0.47.0`, `webpki-roots 1.0.12` | AWS-LC có license texts lớn gồm third-party conditions; inventory không thay review từng phần native được build. CDLA-Permissive 2.0 của roots §2.1 yêu cầu cung cấp agreement text khi share Data; không áp vào mọi output PDF như thể PDF chứa trust-root dataset |
+| Optional JXL: `brotli-decompressor 5.0.3`, `alloc-stdlib 0.2.4` | Brotli LICENSE thực tế là BSD-3-Clause với binary attribution + no-endorsement; không đoán `/` trong registry là `AND`/`OR`. alloc-stdlib không có legal file theo pattern; nếu bật JXL cần lấy license/provenance đúng release trước phân phối |
+
+**Release acceptance bổ sung (chưa thực hiện):**
+
+1. Lưu selected lockfile + package checksum, selected license branch, nguồn/path và nguyên
+   legal text cho dependency/native/data **thực sự phân phối**, phân biệt runtime, build-only,
+   source package và test fixture. Không đưa font/test asset vào app chỉ vì có trong crate.
+2. Gói third-party license materials cùng installer/archive và cho mở offline từ About/Legal;
+   thêm acknowledgement IJG nếu artifact có jpeg-encoder. Không gọi bộ tổng hợp này là file
+   NOTICE bắt buộc chung cho mọi license; Apache NOTICE chỉ cần bảo toàn nếu upstream có
+   notice liên quan theo license, ngoài nghĩa vụ LICENSE/copyright khác.
+3. Resolve missing-package legal material cho retex/mlua-sys và cảnh báo provenance IJG;
+   kiểm package checksum với registry và đối chiếu source release khi có bất thường trước
+   distribution. Chưa kết luận malicious/tampered chỉ từ wording lạ.
+4. Rerun theo artifact/native build của từng OS sau tích hợp, review RustSec/CVE và sandbox
+   riêng. Lần này **chưa tạo NOTICE production hoặc thêm dependency**, chưa clearance binary;
+   các điểm còn thiếu là gate phân phối, không mặc định cấm tiếp tục nghiên cứu local.
+
+### Review kiến trúc TeXCraft và quyết định áp dụng
+
+| Bằng chứng upstream tại `210b1f1` | Kết luận cho TypesetCraft |
+|---|---|
+| [README](https://github.com/skadge/texcraft/blob/210b1f1/README.md) nêu retex là typesetting engine và language server; [workspace manifest](https://github.com/skadge/texcraft/blob/210b1f1/Cargo.toml) khai báo `retex = "2.10.4"`, `retex-lsp = "2.9"`, không có TexLab | Không mô tả TexLab là thành phần của TeXCraft. Manifest/README được kiểm không chứng minh TexLab chưa từng được dùng ở mọi phiên bản; đây là kết luận cho baseline đang tham khảo |
+| [Integration notes](https://github.com/skadge/texcraft/blob/210b1f1/docs/retex-changes.md) mô tả `retex_lsp::Server` **in-process**, `Server::handle` nhận JSON-RPC notifications và typed queries cho completion/hover/definition/code actions | TC04 không mặc định là LSP subprocess. Spike có thể chọn typed local API hoặc external LSP sau khi kiểm dependency; compiler-process rule không tự cấm language service in-process. Giữ API tối thiểu theo nhu cầu, không dựng framework provider trước |
+| Cùng notes mô tả desktop dùng `retex::Worker` với preamble snapshot, progress qua channel; có **fallback in-process** nếu worker không start, CLI/tests cũng in-process; cancel giữ worker/snapshot | Chỉ học persistent worker/invalidation; **không sao chép fallback in-process** vào TC05. Build worker không start phải báo lỗi, không đổi backend hoặc trust ngầm. Không cam kết worker upstream hợp policy/sandbox của dự án khi chưa thử |
+| Workspace license `MIT OR Apache-2.0`; `texcraft-buffer` kế thừa workspace license, khai báo `ropey`; workspace chọn `ropey = "1.6"`, no default features, `simd` | Có cơ sở cho spike TC03; không sao chép code, pin version/features hoặc nâng Craft theo upstream tự động. Metadata này không là benchmark hay clearance mọi dependency |
+| [Testing docs](https://github.com/skadge/texcraft/blob/210b1f1/docs/testing.md) mô tả random model edits + window typing/composition/undo/redo + scripted writing sessions, seed/corpus và reduced reproducer | TC06 học phương pháp test; dùng test/fixture riêng của TypesetCraft, không coi số case hoặc kết quả upstream là acceptance dự án |
+
+**Package metadata đã xác minh riêng:** [retex 2.10.4](https://crates.io/api/v1/crates/retex/2.10.4)
+và [retex-lsp 2.9.0](https://crates.io/api/v1/crates/retex-lsp/2.9.0) khai báo **CC0-1.0**;
+[ropey 1.6.1](https://crates.io/api/v1/crates/ropey/1.6.1) khai báo **MIT**. Đây là các
+version cụ thể đã kiểm, **không phải xác nhận version thực tế trong lockfile TeXCraft**:
+`"2.9"`/`"1.6"` là semver requirements, không exact pins. Chưa chọn dependency version cho
+TypesetCraft hoặc kiểm hết closure. Không dùng license của retex `main` để suy ra mọi bản phát hành.
+
+**Tách mục tiêu:** TC03 là storage/transactions; TC04 là language services; TC05 là build
+engine. TC04 không cần TC05 được đưa vào production, TC03 không cần retex. Hiện TypesetCraft
+đã có completion/definition và bibliography import; TC04 mở rộng semantic coverage, không
+thay thế các khả năng hiện có chỉ để giống TeXCraft. Kết nối DOI/Zotero/RIS/CSL-JSON giữ nguyên.
+
+### Backlog và acceptance tối thiểu
+
+Các nhóm dưới đây là thứ tự khám phá **sau reliability gate**, không thay thế priority §1.2.
+Mỗi thay đổi source phải có revision check, undo/recovery và từ chối apply kết quả stale.
+
+| ID | Phạm vi tối thiểu / mapping | Acceptance trước khi mở rộng |
+|---|---|---|
+| TC01 | **Mở rộng F06**, không ticket mới: catalog lệnh typed với ID, scope, enabled predicate, handler dùng chung menu/palette/shortcut/toolbar; JSON adapter để sau | Ctrl+O/New Project nhất quán Dashboard/Editor; không xuyên modal/text field; mọi entry point kiểm cùng predicate. Dùng dependency hiện có trước, không nâng Craft chỉ để có registry |
+| TC02 | **Mở rộng ED-01**: nhận diện nội dung/base và file identity, coalesce event hoặc bounded polling; clean reload, dirty phải hỏi. v1 compare/keep mine/take theirs/save copy; three-way merge để v2 | External edit trước/trong Save, delete/rename/atomic replacement, path alias, recovered draft, Cancel và undo; không silent overwrite. Keep mine phải xác nhận ghi đè; take theirs giữ đường recovery. Ghi rõ race còn lại, không coi mtime check là atomic compare-and-swap |
+| TC03 | **Rope Buffer & Transactions**: transaction API với revision, non-overlapping edits, inverse và selection; lên kế hoạch spike Rope (`ropey` là ứng viên) và tích hợp tăng dần sau benchmark/license gate, giữ buffer hiện tại làm baseline/rollback | Grouped typing/paste/format undo; UTF-8/UTF-16/grapheme đúng, Telex/IME, tab switch và crash recovery; không full-buffer conversion mỗi frame. So baseline 5k/50k/100k dòng trước quyết định migration |
+| TC04 | Mở rộng completion/index hiện có, rồi provider adapters khi cần; `retex-lsp`/Tinymist chỉ là ứng viên chờ license review, **không TexLab** | Cross-file cite/label từ unsaved buffers; offsets đúng; revision/project-tag async result, cancel/stale invalidation; provider thiếu vẫn dùng fallback; quick fix chỉ apply khi chọn và có undo |
+| TC05 | **Research có điều kiện**: license gốc CC0 và dependency metadata đã kiểm; POC `=2.10.4` không default features, không bundled/retex-data; chốt target graph/NOTICE và external-worker architecture trước build; chưa duyệt production | Compatibility matrix + benchmark tái lập, security review, cancel/kill/cleanup ba OS; preserve F01 provenance/last-good PDF; không fallback compiler ngầm, không hứa speedup. Gate fail thì dừng, giữ external toolchain hiện tại |
+| TC06 | Structured edits trên scanner/model hiện có trước: source ranges và minimal transactions; không rewrite cả document | Không edit thì Source→Visual→Source không đổi; ngoài range sửa giữ byte-for-byte, unknown/ambiguous macro về Source. Random-edit/scripted-session tests có seed/reproducer, malformed input, Unicode/IME và undo/redo |
+| TC07 | Table Editor, **cụ thể hóa ED-02**: `tabular` subset trước, cell/row/column/alignment/caption/label, CSV/TSV paste; Typst adapter riêng | Giữ comment, escaped ampersand, nested math và cell không sửa; unsupported structure về Source; mỗi thao tác một undo. `tabularx`/span chỉ thêm khi roundtrip an toàn |
+| TC08 | Equation Editor, **cụ thể hóa ED-02**: palette/template, inline/block, label/numbering; preview qua pipeline hiện có, không phụ thuộc TC05 | Tôn trọng macros/preamble; lỗi/cancel không sửa source trước Apply; paste/undo đúng; renderer và syntax Typst riêng |
+| TC09 | Figure/caption: picker/drop, relative path, width/options/caption/label qua safe file mutation pipeline hiện có | No-clobber/path containment, giới hạn ảnh, missing/replaced asset; giữ custom options và undo source. Hủy không để lại import dở; undo source không tự xóa asset người dùng |
+| TC10 | `.bib` Source/Tabular trên bib service và unsaved buffer; search/sort, common fields, copy key/source jump; không tạo kho bibliography thứ hai | Chỉ sửa target field; giữ comment/macros/unknown fields/Unicode; incomplete entry giữ nguyên và báo lỗi; undo, không xóa cited entry ngầm; giữ Zotero/DOI/RIS/CSL-JSON hiện có |
+| TC11 | DOI/arXiv lookup có consent, duplicate review, missing/unused citations; rename key đa file là giai đoạn sau TC03 cross-file coordination | Preview affected files; malformed/conflict/stale match phải chặn; Cancel trước Apply không thay đổi gì; apply lỗi có rollback/recovery rõ, không giả định filesystem atomic đa file. Không bịa reference hoặc tự xóa unused entry |
+| TC12 | Snippets/tab stops, comments/folding và project replace preview; phần đơn giản có thể làm trước storage migration | Một undo/expansion, caret/tab/escaping/cancel đúng; replace bỏ unchecked files và từ chối stale matches; regex có resource budget; multi-cursor/Vim để sau core |
+| TC13 | Multi-file/publisher templates, **cụ thể hóa TPL/WIZ**: offline gallery, provenance/license/dependency và tree/rendered preview | No-clobber, Cancel không ghi, ZIP path/size limits; license riêng từng template/font/asset; chỉ redistribute khi được phép; personal template để sau |
+| TC14 | Beamer optional track: reuse PDF navigation, slide/overlay overview và presenter/fullscreen; editor riêng sau TC06 | Source/slide mapping không stale, overlay grouping đúng, keyboard accessible, hiện last-good PDF state; không nhận hỗ trợ mọi Beamer macro |
+| TC15 | Local Git opt-in: detect/init/status/diff/commit/history, branch sau dirty-session guard; remote/OAuth để sau | User chọn file commit, không auto-init/upload/credentials; không destructive reset; checkout không ghi đè dirty session; recovery độc lập Git, phụ thuộc TC02 |
+| TC16 | Local review comments/reply/resolve và accept/reject suggestion; metadata riêng, anchor theo transaction; Git optional | Rename/edit/undo anchor đúng, orphan/stale hiển thị; conflicting suggestion không ghi đè; export/share có consent. AI suggestion vẫn tuân thủ request boundary hiện tại |
+| TC17 | MCP stdio local, read-only discovery/info/search/diagnostics trước; write/build chỉ opt-in qua semantics TC01 | Explicit roots và session identity, chặn traversal/symlink escape/disabled-command bypass; không shell/network/credential ngầm; write có diff/approval, cancel/recovery; audit log không chứa secret/source mặc định |
+| TC18 | Source-aware spell/grammar, bỏ math/code/macros thích hợp; local trước, external optional theo AI/privacy boundary | Offsets và stale rejection, per-rule ignore, offline fallback; không tự apply hoặc gửi unpublished manuscript; không bịa citations/results |
+| TC19 | Submission preflight reuse F01 + diagnostics: unresolved cite/ref, asset, overfull box, font/metadata/size khi backend hỗ trợ | Report warnings/errors/unknown, source links, rule/validator version và stale PDF state. PDF/UA/PDF/X chỉ khi validator thật xác nhận, không tin engine claim là compliance |
+
+### TC03 — kế hoạch Rope Buffer & Transactions
+
+Rope là hạng mục được lên kế hoạch, không chỉ là ghi chú tùy chọn; chưa cam kết bật mặc định
+hoặc hứa tăng tốc trước khi đo. Không thêm abstraction/crate riêng nếu module hiện tại đủ dùng.
+
+1. **Baseline và license:** chọn revision/version `ropey` sau kiểm license/dependency; đo
+   storage edit riêng và toàn frame của editor hiện tại trên cùng fixture 5k/50k/100k dòng.
+   Workload gồm chèn/xóa đầu–giữa–cuối, dòng dài, paste lớn, replace và undo/redo; ghi p50/p95,
+   RAM và cấu hình máy/build/cache, không đánh đồng microbenchmark với tốc độ gõ thực tế.
+2. **Spike end-to-end:** transaction API dùng được với storage hiện tại trước; nối Rope vào
+   một đường editor thử nghiệm có feature flag. Dùng slice/chunk hoặc range cần thiết,
+   không chuyển toàn buffer thành `String` mỗi frame; đo riêng chi phí bridge với widget.
+   Highlight/layout chỉ invalidation phần bị ảnh hưởng khi khả thi; Rope không thay thế bước này.
+3. **Migration tăng dần:** lần lượt nối search/completion, diagnostics và source mapping,
+   Source/Visual, undo/selection, external changes, save/recovery. Save giữ nguyên bytes,
+   Unicode và line endings ngoài edits; lỗi ghi không mất buffer/draft. Giữ backend cũ để
+   rollback trong giai đoạn thử nghiệm, không duy trì hai bản canonical text độc lập.
+4. **Regression và quyết định mặc định:** một test có seed đối chiếu chuỗi edit Rope với
+   `String` làm oracle (nội dung, ranges và undo/redo); kiểm UTF-8/UTF-16/grapheme, Vietnamese
+   Telex/IME preedit/commit, caret/selection, tab switch, stale async results và crash recovery.
+   Chỉ bật mặc định khi có lợi ích đo được ở workload lớn, không regression 5k dòng, đạt gate
+   frame gõ p95 ≤ 4 ms và native QA. Nếu bridge/layout ăn hết lợi ích thì giữ thử nghiệm,
+   tối ưu bottleneck hoặc hoãn migration; công bố kết quả thay vì mặc định Rope nhanh hơn.
+
+### Sequencing và gate
+
+1. **Preview 4:** hoàn tất reliability backlog theo §1.2; bổ sung TC02/TC01 vào ED-01/F06
+   đúng priority, không biến 19 đề xuất thành scope release hiện tại.
+2. **Foundation:** transaction API trên storage hiện tại + semantic index cơ bản; thực hiện
+   spike Rope và migration có gate theo TC03 ở trên. Chọn một structured edit (heading hoặc
+   table cell), thêm một runnable regression rồi mới mở rộng.
+   Provider/license research có thể song song nếu không lấy nguồn lực release gate; TC05 đã
+   xác minh license gốc CC0, tiếp tục dependency/NOTICE review và external-worker design trước POC.
+3. **Academic productivity:** TC07/08/09/10/11; TC12/13 chia nhỏ theo nhu cầu, không bắt buộc
+   hoàn tất Rope hoặc TC05. Rename đa file cần cross-file coordination riêng; stable review
+   anchors cần transaction tracking, không cần Git.
+4. **Optional tracks:** TC15/16/17/18; TC14 presentation riêng. TC19 có thể làm độc lập sau
+   F01/diagnostics, không phải chờ Git/collaboration. Web/WASM, live collaboration, remote
+   forge OAuth, mobile và rich export chưa vào scope.
+
+Mỗi implementation phải có regression dữ liệu/undo/IME và rollback; source hot path đo
+release build, cùng fixture/máy/cache, median/p95 và memory cho 5k/50k/100k dòng.
+Giữ gate §4: **frame gõ 5.000 dòng p95 ≤ 4 ms**, không suy ra Rope tự nhanh hơn. Compile
+spike nếu được duyệt đo cold/warm body edit/preamble invalidation, first/final artifact,
+RSS, cancel và cả failure trên cùng input/settings; không suy tốc độ từ architecture/binary size.
+
+Checks vẫn là workspace tests, clippy `-D warnings`, fmt và
+`REQUIRE_SNAPSHOTS=1 sh scripts/ui-check.sh`; build LaTeX/Typst khi toolchain có sẵn và đã
+được trust, native Linux/Windows/macOS clean install, crash recovery, Vietnamese IME,
+accessibility/HiDPI trên package thật. Không đánh dấu manual gate hoàn tất từ CI đơn thuần.
 
 ## 2. Ngôn ngữ thiết kế đích
 
@@ -604,7 +927,10 @@ giảm; tăng thì script fail, giảm thì script nhắc hạ baseline. Mục t
 
 ## 9. Ngoài phạm vi
 
-Realtime/cloud, đổi build pipeline, LSP, theme do người dùng tự tạo (chỉ sáng/tối).
+Trong scope triển khai UI/Preview 4 hiện tại: realtime/cloud, thay build pipeline, triển khai
+LSP và theme do người dùng tự tạo (chỉ sáng/tối) vẫn ngoài phạm vi. §1.3 TC04/TC05 chỉ mở
+roadmap/research riêng cho language services và backend; không tự đưa chúng vào scope release
+hoặc thay quy định compiler/trust hiện có.
 
 ## 10. Nhật ký tiến độ
 

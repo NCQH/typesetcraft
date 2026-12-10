@@ -3,7 +3,11 @@
 //! The dashboard only reads and mutates [`ProjectStore`] metadata. Archive, trash and remove
 //! change registry flags or entries; project files on disk are never touched.
 
-use std::{collections::BTreeSet, io, path::PathBuf};
+use std::{
+    collections::BTreeSet,
+    io,
+    path::{Path, PathBuf},
+};
 
 use egui::{Grid, Key, RichText, Ui};
 use typesetcraft_project::{ProjectRecord, ProjectStore};
@@ -125,13 +129,15 @@ impl DashboardState {
         ui: &mut Ui,
         store: &mut Option<ProjectStore>,
         store_error: Option<&str>,
-        can_resume: bool,
+        active_root: Option<&Path>,
     ) -> Option<DashboardAction> {
         self.refresh_if_needed(store);
         if self.thumbnails.cache.is_none() {
             self.thumbnails.cache = crate::recovery_directory().map(|recovery| recovery.with_file_name("thumbnails"));
         }
         self.thumbnails.update(ui.ctx());
+        let can_resume = active_root
+            .is_some_and(|root| store.as_ref().and_then(|store| store.list().iter().find(|record| record.root == root)).is_none_or(can_open));
         let mut action = None;
         egui::Panel::top("typesetcraft-dashboard-top").show(ui, |ui| {
             self.top_bar(ui, &mut action);
@@ -154,7 +160,7 @@ impl DashboardState {
                     ui.add_space(margin);
                     ui.vertical(|ui| {
                         ui.set_width(width);
-                        self.main(ui, store, store_error, &mut action);
+                        self.main(ui, store, store_error, active_root, &mut action);
                     });
                 });
             });
@@ -327,7 +333,14 @@ impl DashboardState {
         enter
     }
 
-    fn main(&mut self, ui: &mut Ui, store: &mut Option<ProjectStore>, store_error: Option<&str>, action: &mut Option<DashboardAction>) {
+    fn main(
+        &mut self,
+        ui: &mut Ui,
+        store: &mut Option<ProjectStore>,
+        store_error: Option<&str>,
+        active_root: Option<&Path>,
+        action: &mut Option<DashboardAction>,
+    ) {
         if ui.input(|input| input.key_pressed(Key::Slash)) || ui.input(|input| input.modifiers.command && input.key_pressed(Key::F)) {
             self.focus_search = true;
         }
@@ -688,7 +701,10 @@ impl DashboardState {
                 RowAction::Trash(id, trashed) => {
                     let saved =
                         crate::i18n::t(if trashed { "Project moved to Trash. Files were not deleted." } else { "Project restored from Trash." });
-                    self.mutate(store, saved, |store| store.set_trashed(&id, trashed));
+                    self.mutate(store, saved, |store| {
+                        guard_active_trash(store, std::iter::once(id.as_str()), trashed, active_root)?;
+                        store.set_trashed(&id, trashed)
+                    });
                 }
                 RowAction::Remove(id, title) => self.confirm_remove = Some((id, title)),
                 RowAction::Locate(id) => self.locate(store, &id),
@@ -704,6 +720,7 @@ impl DashboardState {
                 format!("Moved {count} selected project(s) to Trash. Files were not deleted.")
             };
             self.mutate(store, &saved, move |store| {
+                guard_active_trash(store, ids.iter().map(String::as_str), !bulk_archive, active_root)?;
                 for id in &ids {
                     if bulk_archive {
                         store.set_archived(id, true)?;
@@ -851,6 +868,14 @@ fn nav_item(ui: &mut Ui, icon: &'static str, text: &str, selected: bool) -> egui
     crate::widgets::row(ui, crate::widgets::Row::new(text).icon(icon).selected(selected)).response
 }
 
+// ponytail: block Trash while a session is open; a future close-and-trash flow must use the close guard.
+fn guard_active_trash<'a>(store: &ProjectStore, ids: impl IntoIterator<Item = &'a str>, trashed: bool, active_root: Option<&Path>) -> io::Result<()> {
+    if trashed && ids.into_iter().any(|id| store.get(id).is_some_and(|record| Some(record.root.as_path()) == active_root)) {
+        return Err(io::Error::other(crate::i18n::t("Close the open project before moving it to Trash.")));
+    }
+    Ok(())
+}
+
 fn can_open(record: &ProjectRecord) -> bool {
     !record.missing && !record.trashed
 }
@@ -995,6 +1020,89 @@ mod tests {
     }
 
     #[test]
+    fn trash_guard_checks_entire_selection_before_metadata_changes() {
+        let library = tempfile::tempdir().unwrap();
+        let active = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let mut store = ProjectStore::open(library.path()).unwrap();
+        let active_record = store.upsert(active.path(), None).unwrap().clone();
+        let other_id = store.upsert(other.path(), None).unwrap().id.clone();
+        let ids = [other_id.as_str(), active_record.id.as_str()];
+        assert!(guard_active_trash(&store, ids, true, Some(&active_record.root)).is_err());
+        assert!(!store.get(&other_id).unwrap().trashed);
+        assert!(!store.get(&active_record.id).unwrap().trashed);
+        assert!(guard_active_trash(&store, [other_id.as_str()], true, Some(&active_record.root)).is_ok());
+        assert!(guard_active_trash(&store, ids, false, Some(&active_record.root)).is_ok());
+        assert!(guard_active_trash(&store, ids, true, None).is_ok());
+        store.set_archived(&active_record.id, true).unwrap();
+        assert!(can_open(store.get(&active_record.id).unwrap()));
+        assert!(guard_active_trash(&store, ids, true, Some(&active_record.root)).is_err());
+    }
+
+    #[test]
+    fn bulk_trash_rejects_open_project_and_announces_error() {
+        let ctx = crate::fonts::test_context();
+        ctx.enable_accesskit();
+        let library = tempfile::tempdir().unwrap();
+        let active = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let source = active.path().join("main.tex");
+        std::fs::write(&source, "unchanged source").unwrap();
+        let mut opened = ProjectStore::open(library.path()).unwrap();
+        let active_record = opened.upsert(active.path(), None).unwrap().clone();
+        let other_id = opened.upsert(other.path(), None).unwrap().id.clone();
+        opened.save().unwrap();
+        let mut store = Some(opened);
+        let mut state = DashboardState::default();
+        state.selected.extend([other_id.clone(), active_record.id.clone()]);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 800.0));
+        let run = |state: &mut DashboardState, store: &mut Option<ProjectStore>, events| {
+            let mut output = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), events, ..Default::default() }, |ui| {
+                state.show(ui, store, None, Some(&active_record.root));
+            });
+            output.textures_delta.clear();
+            output.platform_output.accesskit_update.expect("accesskit tree")
+        };
+        run(&mut state, &mut store, vec![]);
+        let tree = run(&mut state, &mut store, vec![]);
+        let target = tree
+            .nodes
+            .iter()
+            .find_map(|(id, node)| (node.role() == accesskit::Role::Button && node.label() == Some("Trash selected")).then_some(*id))
+            .unwrap();
+        run(
+            &mut state,
+            &mut store,
+            vec![egui::Event::AccessKitActionRequest(accesskit::ActionRequest {
+                action: accesskit::Action::Click,
+                target_node: target,
+                target_tree: accesskit::TreeId::ROOT,
+                data: None,
+            })],
+        );
+        assert!(state.status.as_ref().is_some_and(|status| status.error && status.text.contains("Close the open project")));
+        let tree = run(&mut state, &mut store, vec![]);
+        assert!(
+            tree.nodes.iter().any(|(_, node)| node.live() == Some(accesskit::Live::Polite)
+                && node.label().or(node.value()).is_some_and(|label| label.contains("Close the open project"))),
+            "{:#?}",
+            tree.nodes
+        );
+        assert!(!store.as_ref().unwrap().get(&active_record.id).unwrap().trashed);
+        assert!(!store.as_ref().unwrap().get(&other_id).unwrap().trashed);
+        drop(store.take());
+        let persisted = ProjectStore::open(library.path()).unwrap();
+        assert!(!persisted.get(&active_record.id).unwrap().trashed);
+        assert!(!persisted.get(&other_id).unwrap().trashed);
+        store = Some(persisted);
+        assert_eq!(std::fs::read_to_string(source).unwrap(), "unchanged source");
+        store.as_mut().unwrap().set_trashed(&active_record.id, true).unwrap();
+        run(&mut state, &mut store, vec![]);
+        let tree = run(&mut state, &mut store, vec![]);
+        assert!(!tree.nodes.iter().any(|(_, node)| node.label() == Some("Back to editor")));
+    }
+
+    #[test]
     fn filtering_clears_hidden_selection() {
         let ctx = crate::fonts::test_context();
         let library = tempfile::tempdir().unwrap();
@@ -1010,7 +1118,7 @@ mod tests {
         let mut output = ctx.run_ui(
             egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 800.0))), ..Default::default() },
             |ui| {
-                state.show(ui, &mut store, None, false);
+                state.show(ui, &mut store, None, None);
             },
         );
         output.textures_delta.clear();
@@ -1072,7 +1180,7 @@ mod tests {
         let mut store: Option<ProjectStore> = None;
         let mut run = || {
             let mut output = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| {
-                state.show(ui, &mut store, None, false);
+                state.show(ui, &mut store, None, None);
             });
             output.textures_delta.clear();
             output.platform_output.accesskit_update
@@ -1098,7 +1206,7 @@ mod tests {
         let mut state = DashboardState::default();
         let mut run = |state: &mut DashboardState, events: Vec<egui::Event>| {
             let mut output = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), events, ..Default::default() }, |ui| {
-                state.show(ui, &mut store, None, false);
+                state.show(ui, &mut store, None, None);
             });
             output.textures_delta.clear();
             output.platform_output.accesskit_update.expect("accesskit tree")
@@ -1130,7 +1238,7 @@ mod tests {
         let mut store: Option<ProjectStore> = None;
         let mut run = || {
             let mut output = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| {
-                state.show(ui, &mut store, None, false);
+                state.show(ui, &mut store, None, None);
             });
             output.textures_delta.clear();
             output.platform_output.accesskit_update

@@ -1533,14 +1533,14 @@ impl TypesetCraftApp {
     fn show_dashboard_screen(&mut self, ui: &mut Ui) {
         // As in the editor: a confirmation disables the screen behind it, not its own buttons.
         let blocked = self.pending.is_some() || self.quit_approved;
-        let can_resume = self.session.project().is_some();
+        let active_root = self.session.project().map(|project| project.root().to_path_buf());
         let (dashboard, store, store_error) = (&mut self.dashboard, &mut self.store, self.store_error.as_deref());
         let action = ui
             .scope(|ui| {
                 if blocked {
                     ui.disable();
                 }
-                dashboard.show(ui, store, store_error, can_resume)
+                dashboard.show(ui, store, store_error, active_root.as_deref())
             })
             .inner;
         if let Some(action) = action {
