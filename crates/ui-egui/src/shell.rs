@@ -86,6 +86,12 @@ impl TypesetCraftApp {
                         self.save(ui.ctx(), true);
                         ui.close();
                     }
+                    let can_reload =
+                        self.session.active_document().is_some_and(|document| !document.dirty && !self.session.has_pending_draft(&document.path));
+                    if components::menu_item(ui, i18n::t("Reload clean file from disk"), can_reload).clicked() {
+                        self.reload_clean_file(ui.ctx());
+                        ui.close();
+                    }
                     components::menu_separator(ui);
                     if components::menu_item(ui, i18n::t("Quit"), true).clicked() {
                         self.request_release(ui.ctx(), Release::Quit);

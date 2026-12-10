@@ -3,6 +3,29 @@
 use super::*;
 
 impl TypesetCraftApp {
+    pub(crate) fn reload_clean_file(&mut self, ctx: &egui::Context) {
+        let Some(path) = self.session.active_document().map(|document| document.path.clone()) else { return };
+        match self.session.execute("file.reload_clean", &serde_json::json!({})) {
+            Ok(result) if result["changed"] == true => {
+                ctx.data_mut(|data| data.insert_temp(egui::Id::unique(("external-reload", &path)), true));
+                if let Some((editor_path, id)) = &self.editor_id
+                    && *editor_path == path
+                {
+                    egui::text_edit::TextEditState::default().store(ctx, *id);
+                }
+                self.visual_editor.forget_document(&path);
+                if let Some(editor) = self.line_editor.as_mut() {
+                    editor.forget_document(&path);
+                }
+                self.selection = None;
+                self.search.invalidate_match();
+                self.activate_document();
+            }
+            Ok(_) => {}
+            Err(error) => self.notify_error(error.to_string()),
+        }
+    }
+
     pub(crate) fn undo_redo(&mut self, ctx: &egui::Context, redo: bool) {
         let Some(active) = self.session.active_index() else { return };
         let Some((_, editor)) = self.editor_id.clone() else { return };
@@ -311,6 +334,9 @@ impl TypesetCraftApp {
 
         if let Some(path) = self.session.document(active).map(|document| document.path.clone()) {
             let id = ui.make_persistent_id(("typesetcraft-source", &path));
+            if ui.ctx().data_mut(|data| data.remove_temp::<bool>(egui::Id::unique(("external-reload", &path)))).unwrap_or(false) {
+                egui::text_edit::TextEditState::default().store(ui.ctx(), id);
+            }
             self.editor_id = Some((path.clone(), id));
             let search_target = match self.search.show(ui, id, &mut self.session) {
                 Ok(target) => target,

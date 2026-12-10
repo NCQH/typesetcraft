@@ -218,6 +218,14 @@ fn byte_of_char(line: &str, chars: usize) -> usize {
 }
 
 impl LineEditor {
+    /// External reload starts a new undo baseline for this file, not an undoable edit.
+    pub(crate) fn forget_document(&mut self, path: &Path) {
+        self.histories.remove(path);
+        if self.path.as_deref() == Some(path) {
+            *self = Self { histories: std::mem::take(&mut self.histories), epoch: self.epoch.wrapping_add(1), ..Self::default() };
+        }
+    }
+
     /// Shows another file: keeps this file's undo history and brings back the other's.
     fn switch_to(&mut self, path: &Path) {
         if let Some(old) = self.path.take()

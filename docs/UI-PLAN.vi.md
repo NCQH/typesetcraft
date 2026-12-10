@@ -280,8 +280,12 @@ trước polish:
    **Engine clean reload:** thêm `reload_clean_document(index)`; nội dung không đổi là no-op,
    thay đổi cập nhật original/text/revision và indexes; dirty/deleted/unreadable giữ buffer.
    Regression Unicode/dirty/deletion, workspace tests/clippy/fmt đạt, diff review không finding.
-   Chưa nối polling/UI: phải reset editor undo state đúng khi apply external reload để tránh
-   undo vô tình phục hồi nguồn cũ; không tự bật reload mỗi frame.
+   **Explicit UI reload:** File → Reload clean file from disk, disabled cho dirty/pending draft;
+   dùng command `file.reload_clean`, reset Source/line/Visual undo và stale Find match khi đổi
+   nội dung, deferred Source undo reset nếu editor chưa render. Không tự polling mỗi frame.
+   Đã sửa findings stale Find/PDF-only undo và test path canonicalization; review lại sạch,
+   workspace/clippy/fmt/UI snapshots bắt buộc đạt. Detection nền và dirty conflict UI còn mở.
+   Ngoài ra đã sửa Replace/Replace All tăng revision để autosave không bỏ sót edit, có regression.
 6. **P1 — QA-03 IME/accessibility.** fcitx5/IBus Telex, Orca/NVDA/VoiceOver, HiDPI và
    multi-monitor trên package thật.
 7. **P2 — F06 command registry.** Một bảng lệnh cho palette/menu/shortcut/toolbar với enable

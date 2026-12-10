@@ -269,6 +269,35 @@ fn dashboard_same_project_selection_resumes_dirty_session_without_guard() {
 }
 
 #[test]
+fn explicit_clean_reload_clears_source_undo_and_preserves_dirty_buffers() {
+    let root = tempfile::tempdir().unwrap();
+    let main = root.path().join("main.tex");
+    std::fs::write(&main, "old source").unwrap();
+    let mut app = TypesetCraftApp::empty();
+    assert!(app.open_project(root.path().to_path_buf(), None, false));
+    let ctx = host_context();
+    let id = egui::Id::unique("reload-test-editor");
+    app.editor_id = Some((app.session.active_document().unwrap().path.clone(), id));
+    let mut state = egui::text_edit::TextEditState::default();
+    let range = egui::text::CCursorRange::one(egui::text::CCursor::new(0));
+    let mut undo = state.undoer();
+    undo.add_undo(&(range, "older source".to_string()));
+    undo.add_undo(&(range, "old source".to_string()));
+    state.set_undoer(undo);
+    state.store(&ctx, id);
+    std::fs::write(&main, "new tiếng Việt").unwrap();
+    app.reload_clean_file(&ctx);
+    app.undo_redo(&ctx, false);
+    assert_eq!(app.session.active_document().unwrap().text, "new tiếng Việt");
+    assert!(!app.session.active_document().unwrap().dirty);
+    app.session.execute("file.insert", &serde_json::json!({"text":"dirty "})).unwrap();
+    std::fs::write(&main, "external again").unwrap();
+    app.reload_clean_file(&ctx);
+    assert_eq!(app.session.active_document().unwrap().text, "dirty new tiếng Việt");
+    assert!(app.session.active_document().unwrap().dirty);
+}
+
+#[test]
 fn back_to_editor_refreshes_scan_and_reopens_main_when_tabs_are_empty() {
     let root = tempfile::tempdir().unwrap();
     std::fs::write(root.path().join("main.tex"), "source").unwrap();
