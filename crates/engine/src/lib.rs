@@ -81,6 +81,21 @@ pub struct Document {
     original: String,
 }
 
+/// One buffer replacement, with the text it replaces, so it can be applied or reverted.
+#[derive(Clone)]
+pub struct BufferEdit {
+    pub path: PathBuf,
+    pub before: String,
+    pub after: String,
+}
+
+/// A set of buffer edits applied atomically at one revision; reverting swaps before/after.
+#[derive(Clone)]
+pub struct Transaction {
+    pub edits: Vec<BufferEdit>,
+    pub revision: u64,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BuildStatus {
     Idle,
@@ -151,6 +166,7 @@ pub struct Session {
     recovery_dir: Option<PathBuf>,
     recovery: Option<Recovery>,
     recovery_dirty: bool,
+    last_transaction: Option<Transaction>,
     search_job: Option<search::SearchJob>,
     ai_job: Option<AiJob>,
     rewrite_job: Option<AiJob>,
@@ -193,6 +209,7 @@ impl Default for Session {
             recovery_dir: None,
             recovery: None,
             recovery_dirty: false,
+            last_transaction: None,
             search_job: None,
             ai_job: None,
             rewrite_job: None,
@@ -1246,6 +1263,68 @@ impl Session {
         Ok(index)
     }
 
+    /// Apply whole-buffer replacements atomically: every `before` must still match. The set is
+    /// kept as the last transaction so [`Session::undo_last_transaction`] can revert it.
+    pub fn apply_transaction(&mut self, edits: Vec<BufferEdit>) -> Result<usize> {
+        if edits.is_empty() {
+            return Err(EngineError::Io("the transaction is empty".into()));
+        }
+        for edit in &edits {
+            let current = self
+                .documents
+                .iter()
+                .find(|document| document.path == edit.path)
+                .ok_or_else(|| EngineError::Io(format!("{} is not open", edit.path.display())))?;
+            if current.text != edit.before {
+                return Err(EngineError::SourceChanged(edit.path.clone()));
+            }
+        }
+        for edit in &edits {
+            if let Some(document) = self.documents.iter_mut().find(|document| document.path == edit.path) {
+                document.text.clone_from(&edit.after);
+                document.dirty = true;
+            }
+        }
+        self.revision = self.revision.wrapping_add(1);
+        self.recovery_dirty = true;
+        let count = edits.len();
+        self.last_transaction = Some(Transaction { edits, revision: self.revision });
+        self.refresh_labels();
+        self.refresh_bibliography();
+        Ok(count)
+    }
+
+    /// Revert the last transaction when no later edit has happened; buffers stay dirty.
+    pub fn undo_last_transaction(&mut self) -> Result<usize> {
+        {
+            let Some(transaction) = &self.last_transaction else { return Err(EngineError::Io("no transaction to undo".into())) };
+            if transaction.revision != self.revision {
+                return Err(EngineError::Io("the buffer changed after this transaction".into()));
+            }
+            for edit in &transaction.edits {
+                let Some(document) = self.documents.iter().find(|document| document.path == edit.path) else {
+                    return Err(EngineError::Io(format!("{} is no longer open", edit.path.display())));
+                };
+                if document.text != edit.after {
+                    return Err(EngineError::SourceChanged(edit.path.clone()));
+                }
+            }
+        }
+        let Some(transaction) = self.last_transaction.take() else { return Err(EngineError::Io("no transaction to undo".into())) };
+        for edit in &transaction.edits {
+            if let Some(document) = self.documents.iter_mut().find(|document| document.path == edit.path) {
+                document.text.clone_from(&edit.before);
+                document.dirty = true;
+            }
+        }
+        self.revision = self.revision.wrapping_add(1);
+        self.recovery_dirty = true;
+        let count = transaction.edits.len();
+        self.refresh_labels();
+        self.refresh_bibliography();
+        Ok(count)
+    }
+
     /// Reload a clean document after an external edit. Dirty buffers are never discarded.
     /// Returns whether content changed; deletion/read failure preserves the existing buffer.
     pub fn reload_clean_document(&mut self, index: usize) -> Result<bool> {
@@ -2006,6 +2085,7 @@ impl Session {
                 self.restore_history(&id)
             }
             "project.outline" => self.project_outline(),
+            "edit.undo_transaction" => Ok(json!({ "restored": self.undo_last_transaction()? })),
             "bib.rename.preview" | "bib.rename.apply" => {
                 let from = string_param(params, "from")?;
                 let to = string_param(params, "to")?;
@@ -2029,15 +2109,15 @@ impl Session {
                 let files: Vec<Value> =
                     planned.iter().map(|(index, _, count)| json!({ "file": self.documents[*index].relative, "count": count })).collect();
                 if id == "bib.rename.apply" {
-                    for (index, text, _) in &planned {
-                        let document = &mut self.documents[*index];
-                        document.text = text.clone();
-                        document.dirty = true;
-                    }
-                    self.revision = self.revision.wrapping_add(1);
-                    self.recovery_dirty = true;
-                    self.refresh_labels();
-                    self.refresh_bibliography();
+                    let edits: Vec<BufferEdit> = planned
+                        .iter()
+                        .map(|(index, text, _)| BufferEdit {
+                            path: self.documents[*index].path.clone(),
+                            before: self.documents[*index].text.clone(),
+                            after: text.clone(),
+                        })
+                        .collect();
+                    self.apply_transaction(edits)?;
                 }
                 Ok(json!({ "files": files, "total": total }))
             }
@@ -2780,6 +2860,7 @@ pub fn commands() -> &'static [(&'static str, &'static str)] {
         ("history.list", "Project History"),
         ("history.capture", "Save a History Snapshot"),
         ("history.files", "Read a History Snapshot"),
+        ("edit.undo_transaction", "Undo Last Transaction"),
         ("bib.rename.preview", "Preview Citation Key Rename"),
         ("bib.rename.apply", "Rename Citation Key in Open Files"),
         ("git.status", "Git Status"),
@@ -3433,6 +3514,13 @@ mod tests {
         assert!(std::fs::read_to_string(root.path().join("extra.tex")).unwrap().contains("\\cite{old}"));
         assert!(session.execute("bib.rename.apply", &json!({"from":"old","to":"newkey"})).is_err());
         assert!(session.execute("bib.rename.preview", &json!({"from":"newkey","to":"old"})).is_err());
+        // One step of undo puts the previous key back; a later edit makes that undo stale.
+        assert_eq!(session.execute("edit.undo_transaction", &json!({})).unwrap()["restored"], 1);
+        assert!(session.active_document().unwrap().text.contains("\\cite{old}"));
+        assert!(session.execute("edit.undo_transaction", &json!({})).is_err());
+        assert!(session.execute("bib.rename.apply", &json!({"from":"old","to":"newkey"})).is_ok());
+        session.execute("file.insert", &json!({"text":"later "})).unwrap();
+        assert!(session.execute("edit.undo_transaction", &json!({})).is_err());
     }
 
     #[test]

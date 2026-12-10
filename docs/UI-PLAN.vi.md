@@ -700,6 +700,12 @@ hoặc hứa tăng tốc trước khi đo. Không thêm abstraction/crate riêng
    frame gõ p95 ≤ 4 ms và native QA. Nếu bridge/layout ăn hết lợi ích thì giữ thử nghiệm,
    tối ưu bottleneck hoặc hoãn migration; công bố kết quả thay vì mặc định Rope nhanh hơn.
 
+**TC03 transaction lite (2026-12-11):** `BufferEdit`/`Transaction` (revision + before/after) trong
+engine; `apply_transaction` kiểm mọi `before` rồi mới đổi buffer, `undo_last_transaction` chỉ
+revert khi revision chưa đổi và buffer vẫn đúng `after`; rename citation dùng transaction nên
+có undo một bước và stale-guard. Có test engine. Chưa Rope, chưa origin tags/position marks,
+UTF-16, external/AI origins hay undo chung với editor.
+
 **TC11 rename v1 (2026-12-11):** panel Bibliography có Rename… cho từng key; engine
 `bib.rename.preview/apply` chỉ đổi token trong lệnh cite của **buffer đang mở** (bỏ comment,
 giữ `\ref` và text khác), chặn key mới trùng hoặc chứa space/comma/brace, preview trước và
