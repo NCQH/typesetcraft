@@ -649,6 +649,8 @@ pub struct TypesetCraftApp {
     pdf_freshness_checked: Option<Instant>,
     pdf_freshness_due: Option<Instant>,
     bib_search: String,
+    /// 0 key, 1 year (newest first), 2 title.
+    bib_sort: u8,
     cite_open: bool,
     cite_query: String,
     cursor_char: usize,
@@ -851,6 +853,7 @@ impl TypesetCraftApp {
             pdf_freshness_checked: None,
             pdf_freshness_due: None,
             bib_search: String::new(),
+            bib_sort: 0,
             cite_open: false,
             cite_query: String::new(),
             cursor_char: 0,

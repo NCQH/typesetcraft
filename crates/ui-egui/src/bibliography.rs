@@ -58,13 +58,14 @@ impl TypesetCraftApp {
         enum Action {
             Cite(String),
             Edit(String),
+            CopyKey(String),
             Open(PathBuf, u32),
         }
         let mut action = None;
         let bibliography = self.session.live_bibliography();
         let issues: Vec<(IssueSeverity, String, PathBuf, u32)> =
             bibliography.issues.iter().map(|issue| (issue.severity, issue.message.clone(), issue.file.clone(), issue.line)).collect();
-        let rows: Vec<(String, String, String, String, PathBuf, u32)> = {
+        let mut rows: Vec<(String, String, String, String, PathBuf, u32)> = {
             let query = self.bib_search.to_lowercase();
             bibliography
                 .entries()
@@ -106,6 +107,15 @@ impl TypesetCraftApp {
                 self.refresh_bibliography();
             }
         });
+        let entries = [Entry::new(0_u32, i18n::t("Key")), Entry::new(1_u32, i18n::t("Year (newest)")), Entry::new(2_u32, i18n::t("Title"))];
+        let mut sort = u32::from(self.bib_sort);
+        components::select(ui, i18n::t("Sort bibliography"), &mut sort, &entries);
+        self.bib_sort = sort.min(2) as u8;
+        match self.bib_sort {
+            1 => rows.sort_by(|a, b| b.3.cmp(&a.3).then_with(|| a.0.cmp(&b.0))),
+            2 => rows.sort_by(|a, b| a.2.to_lowercase().cmp(&b.2.to_lowercase()).then_with(|| a.0.cmp(&b.0))),
+            _ => rows.sort_by_key(|row| row.0.to_lowercase()),
+        }
         // The count only when there is something to count; the empty state says the rest.
         if !rows.is_empty() {
             ui.label(RichText::new(i18n::tf("{count} entries", &[("count", &rows.len().to_string())])).small().weak());
@@ -178,6 +188,11 @@ impl TypesetCraftApp {
                             {
                                 action = Some(Action::Edit(key.clone()));
                             }
+                            if components::button_with(ui, i18n::t("Copy key"), components::Kind::Ghost, None, components::Density::Compact, true)
+                                .clicked()
+                            {
+                                action = Some(Action::CopyKey(key.clone()));
+                            }
                         });
                     });
                 ui.add_space(theme::spacing::XS);
@@ -186,6 +201,10 @@ impl TypesetCraftApp {
         match action {
             Some(Action::Cite(key)) => self.insert_citation(&key),
             Some(Action::Edit(key)) => self.open_bib_editor(&key),
+            Some(Action::CopyKey(key)) => {
+                ui.ctx().copy_text(key.clone());
+                self.notify(i18n::tf("Copied {key}", &[("key", &key)]));
+            }
             Some(Action::Open(file, line)) => self.open_file_at(&file, line),
             None => {}
         }
