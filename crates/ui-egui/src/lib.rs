@@ -22,6 +22,7 @@ mod highlight;
 mod history_view;
 mod i18n;
 mod icons;
+mod lifecycle;
 pub use icons::window_icon;
 mod line_editor;
 mod math_preview;
@@ -1569,7 +1570,7 @@ impl TypesetCraftApp {
 
     fn show_dashboard_screen(&mut self, ui: &mut Ui) {
         // As in the editor: a confirmation disables the screen behind it, not its own buttons.
-        let blocked = self.pending.is_some() || self.quit_approved;
+        let blocked = self.lifecycle_blocked();
         let active_root = self.session.project().map(|project| project.root().to_path_buf());
         let (dashboard, store, store_error) = (&mut self.dashboard, &mut self.store, self.store_error.as_deref());
         let action = ui
@@ -1703,7 +1704,7 @@ impl TypesetCraftApp {
     }
 
     fn build(&mut self, ctx: &egui::Context) {
-        if self.pending.is_some() || self.quit_approved || self.session.project().is_none() {
+        if self.lifecycle_blocked() || self.session.project().is_none() {
             return;
         }
         if self.any_dirty() {

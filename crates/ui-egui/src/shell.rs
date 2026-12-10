@@ -861,7 +861,7 @@ impl TypesetCraftApp {
             self.show_history_screen(ui);
             return;
         }
-        if self.pending.is_none() && !self.quit_approved && self.dialogs.open_dialogs().is_empty() {
+        if !self.lifecycle_blocked() && self.dialogs.open_dialogs().is_empty() {
             let command = ui.ctx().input(|input| input.modifiers.command);
             if command && ui.ctx().input(|input| input.modifiers.shift && input.key_pressed(egui::Key::G)) {
                 if self.command_enabled(palette::Command::FindInProject) {
