@@ -30,6 +30,7 @@ mod assist;
 mod bibimport;
 mod completion;
 mod doi;
+mod git;
 mod history;
 mod nav;
 mod outline;
@@ -2005,6 +2006,25 @@ impl Session {
                 self.restore_history(&id)
             }
             "project.outline" => self.project_outline(),
+            "git.status" => {
+                let root = self.project.as_ref().ok_or(EngineError::NoProject)?.root().to_path_buf();
+                let available = git::available();
+                let repository = available && git::is_repository(&root);
+                let status = if repository { git::status(&root).unwrap_or_else(|error| error) } else { String::new() };
+                Ok(json!({ "available": available, "repository": repository, "status": status }))
+            }
+            "git.init" => {
+                if params.get("confirmed").and_then(Value::as_bool) != Some(true) {
+                    return Err(EngineError::BadParams { cmd: id.into(), message: "creating a repository needs explicit confirmation".into() });
+                }
+                let root = self.project.as_ref().ok_or(EngineError::NoProject)?.root().to_path_buf();
+                Ok(json!({ "message": git::init(&root).map_err(EngineError::Io)? }))
+            }
+            "git.commit" => {
+                let message = string_param(params, "message")?;
+                let root = self.project.as_ref().ok_or(EngineError::NoProject)?.root().to_path_buf();
+                Ok(json!({ "message": git::commit(&root, &message).map_err(EngineError::Io)? }))
+            }
             "project.preflight" => self.preflight(),
             "project.export_zip" => {
                 let dest = string_param(params, "dest")?;
@@ -2725,6 +2745,9 @@ pub fn commands() -> &'static [(&'static str, &'static str)] {
         ("history.list", "Project History"),
         ("history.capture", "Save a History Snapshot"),
         ("history.files", "Read a History Snapshot"),
+        ("git.status", "Git Status"),
+        ("git.init", "Initialise Git Repository"),
+        ("git.commit", "Git Commit"),
         ("project.preflight", "Submission Preflight"),
         ("project.export_zip", "Download Source (.zip)"),
         ("history.label", "Label a History Snapshot"),

@@ -113,6 +113,24 @@ impl TypesetCraftApp {
         self.insert_text_at_cursor(source);
     }
 
+    /// Show local Git status; every action stays local and opt-in.
+    pub(crate) fn open_git(&mut self) {
+        let value = match self.session.execute("git.status", &serde_json::json!({})) {
+            Ok(value) => value,
+            Err(error) => {
+                self.notify_error(error.to_string());
+                return;
+            }
+        };
+        self.dialogs.open(dialogs::AppDialog::Git {
+            available: value["available"] == true,
+            repository: value["repository"] == true,
+            status: value["status"].as_str().unwrap_or_default().to_owned(),
+            message: String::new(),
+            focus: true,
+        });
+    }
+
     /// Run the conservative submission scan and open its issue list.
     pub(crate) fn open_preflight(&mut self) {
         self.refresh_pdf_freshness();

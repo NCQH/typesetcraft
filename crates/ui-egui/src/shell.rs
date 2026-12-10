@@ -50,6 +50,10 @@ impl TypesetCraftApp {
                         self.download_source();
                         ui.close();
                     }
+                    if components::menu_item(ui, i18n::t("Version control…"), self.session.project().is_some()).clicked() {
+                        self.open_git();
+                        ui.close();
+                    }
                     if components::menu_item(ui, i18n::t("Check for submission…"), self.session.project().is_some()).clicked() {
                         self.open_preflight();
                         ui.close();

@@ -73,6 +73,13 @@ pub(crate) enum AppDialog {
     Preflight {
         issues: Vec<PreflightIssue>,
     },
+    Git {
+        available: bool,
+        repository: bool,
+        status: String,
+        message: String,
+        focus: bool,
+    },
     Template {
         focus: bool,
     },
@@ -185,6 +192,7 @@ impl AppDialog {
             AppDialog::EquationDesigner { .. } => "equation-designer",
             AppDialog::FigureDesigner { .. } => "figure-designer",
             AppDialog::Preflight { .. } => "preflight",
+            AppDialog::Git { .. } => "git",
             AppDialog::Template { .. } => TEMPLATE,
             AppDialog::Symbol { .. } => SYMBOL,
             AppDialog::Confirmation { .. } => CONFIRMATION,
@@ -216,6 +224,7 @@ impl AppDialog {
             AppDialog::EquationDesigner { .. } => t("Equation designer").to_owned(),
             AppDialog::FigureDesigner { .. } => t("Figure designer").to_owned(),
             AppDialog::Preflight { .. } => t("Submission check").to_owned(),
+            AppDialog::Git { .. } => t("Version control").to_owned(),
             AppDialog::Template { .. } => t("New from template").to_owned(),
             AppDialog::Symbol { .. } => t("Insert symbol").to_owned(),
             AppDialog::Confirmation { title, .. } => title.clone(),
@@ -284,6 +293,8 @@ pub(crate) enum AppDialogResult {
     EquationSnippet(String),
     FigureSnippet(String, String),
     PreflightOpen(std::path::PathBuf, u32),
+    GitInit,
+    GitCommit(String),
     Setup(crate::setup_view::SetupAction),
 }
 
@@ -319,6 +330,7 @@ impl AppDialogResult {
             AppDialogResult::EquationSnippet(_) => "equation-designer",
             AppDialogResult::FigureSnippet(..) => "figure-designer",
             AppDialogResult::PreflightOpen(..) => "preflight",
+            AppDialogResult::GitInit | AppDialogResult::GitCommit(_) => "git",
             AppDialogResult::Cite(_) => CITE,
             AppDialogResult::BibImport(_) => BIB_IMPORT,
             AppDialogResult::ZoteroFetch | AppDialogResult::Zotero(_) => ZOTERO,
@@ -1362,6 +1374,42 @@ impl AppDialog {
                     });
                 }
                 ui.label(egui::RichText::new(t("Conservative source scan; it does not prove the PDF is submission-ready.")).small().weak());
+                if crate::components::button(ui, t("Close"), crate::components::Kind::Secondary).clicked() {
+                    cancelled = true;
+                }
+            }
+            AppDialog::Git { available, repository, status, message, focus } => {
+                if !*available {
+                    ui.label(t("Git is not installed. Install it and reopen this dialog."));
+                } else if !*repository {
+                    ui.label(t("This project is not a Git repository. Creating one is local and changes no files."));
+                    ui.label(egui::RichText::new(t("Commits stay local; TypesetCraft does not push or store credentials.")).small().weak());
+                    if crate::components::button(ui, t("Create repository"), crate::components::Kind::Secondary).clicked() {
+                        result = Some(AppDialogResult::GitInit);
+                    }
+                } else {
+                    crate::components::section_title(ui, t("Status"));
+                    egui::ScrollArea::vertical().id_salt("git-status").max_height(240.0).show(ui, |ui| {
+                        let text = if status.is_empty() { t("Working tree clean.") } else { status.as_str() };
+                        ui.add(egui::Label::new(egui::RichText::new(text).monospace().small()).wrap());
+                    });
+                    ui.label(t("Commit message"));
+                    crate::components::field(
+                        ui,
+                        t("Commit message"),
+                        message,
+                        crate::components::FieldOptions { focus: std::mem::take(focus), fill: true, ..Default::default() },
+                    );
+                    let ready = !message.trim().is_empty();
+                    let (cancel, commit) = crate::components::dialog_footer(ui, t("Cancel"), t("Commit"), crate::components::Confirm::Primary, ready);
+                    if cancel.clicked() {
+                        cancelled = true;
+                    }
+                    if commit.clicked() {
+                        result = Some(AppDialogResult::GitCommit(message.clone()));
+                    }
+                    ui.label(egui::RichText::new(t("Commits stay local; TypesetCraft does not push or store credentials.")).small().weak());
+                }
                 if crate::components::button(ui, t("Close"), crate::components::Kind::Secondary).clicked() {
                     cancelled = true;
                 }

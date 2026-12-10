@@ -329,6 +329,18 @@
 	Original TypesetCraft template · MIT OR Apache-2.0	Mẫu gốc của TypesetCraft · MIT OR Apache-2.0
 	Equation designer	Trình thiết kế công thức
 	Figure designer	Trình thiết kế hình
+	Version control…	Quản lý phiên bản…
+	Version control	Quản lý phiên bản
+	Git is not installed. Install it and reopen this dialog.	Chưa cài Git. Hãy cài rồi mở lại hộp thoại này.
+	This project is not a Git repository. Creating one is local and changes no files.	Dự án này chưa phải kho Git. Việc tạo kho diễn ra cục bộ và không đổi tệp nào.
+	Create repository	Tạo kho Git
+	Commits stay local; TypesetCraft does not push or store credentials.	Commit chỉ ở máy này; TypesetCraft không push và không lưu thông tin đăng nhập.
+	Status	Trạng thái
+	Working tree clean.	Không có thay đổi chưa commit.
+	Commit message	Nội dung commit
+	Commit	Commit
+	Git repository created.	Đã tạo kho Git.
+	Committed locally.	Đã commit cục bộ.
 	Check for submission…	Kiểm tra trước khi nộp…
 	Submission check	Kiểm tra bài nộp
 	Citation {key} is not in the bibliography	Trích dẫn {key} không có trong thư mục

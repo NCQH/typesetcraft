@@ -700,6 +700,12 @@ hoặc hứa tăng tốc trước khi đo. Không thêm abstraction/crate riêng
    frame gõ p95 ≤ 4 ms và native QA. Nếu bridge/layout ăn hết lợi ích thì giữ thử nghiệm,
    tối ưu bottleneck hoặc hoãn migration; công bố kết quả thay vì mặc định Rope nhanh hơn.
 
+**TC15 local Git v1 (2026-12-11):** File → Version control… chạy `git` CLI cục bộ
+(status/init/commit) với `GIT_TERMINAL_PROMPT=0`; không push/pull/credential. Init chỉ khi bấm
+nút và engine đòi `confirmed: true`; commit chỉ commit những gì user đã stage, không `git add`
+tự động. Có engine test tạo repo tạm (bỏ qua khi máy không có git). Chưa có diff viewer,
+branch/history UI, ignore build artifacts hay remote.
+
 **TC19 preflight v1 (2026-12-11):** File → Check for submission… chạy
 `project.preflight` trong engine: quét buffer mở/nguồn dự án, bỏ dòng comment, tìm `\cite*`
 thiếu key trong bibliography live, `\ref/\eqref/\autoref/\pageref/\cref` thiếu label, và

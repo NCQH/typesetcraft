@@ -576,6 +576,24 @@ impl TypesetCraftApp {
                 self.insert_figure_snippet(&path, &source);
             }
             craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::PreflightOpen(path, line)) => self.open_file_at(&path, line),
+            craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::GitInit) => {
+                match self.session.execute("git.init", &serde_json::json!({ "confirmed": true })) {
+                    Ok(_) => {
+                        self.notify(i18n::t("Git repository created."));
+                        self.open_git();
+                    }
+                    Err(error) => self.notify_error(error.to_string()),
+                }
+            }
+            craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::GitCommit(message)) => {
+                match self.session.execute("git.commit", &serde_json::json!({ "message": message })) {
+                    Ok(_) => {
+                        self.notify(i18n::t("Committed locally."));
+                        self.open_git();
+                    }
+                    Err(error) => self.notify_error(error.to_string()),
+                }
+            }
             craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::Setup(action)) => self.apply_setup(action),
             craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::Settings(prefs)) => {
                 self.apply_settings(ctx, *prefs);
