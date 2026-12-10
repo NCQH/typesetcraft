@@ -50,6 +50,10 @@ impl TypesetCraftApp {
                         self.download_source();
                         ui.close();
                     }
+                    if components::menu_item(ui, i18n::t("Check for submission…"), self.session.project().is_some()).clicked() {
+                        self.open_preflight();
+                        ui.close();
+                    }
                     if components::menu_item(ui, i18n::t("Word count"), self.session.active_document().is_some()).clicked() {
                         self.open_word_count();
                         ui.close();

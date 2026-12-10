@@ -33,6 +33,7 @@ mod doi;
 mod history;
 mod nav;
 mod outline;
+mod preflight;
 mod recovery;
 mod rewrite;
 mod search;
@@ -1377,6 +1378,48 @@ impl Session {
         }
     }
 
+    /// Conservative submission scan: unresolved citations/references and missing figures.
+    /// Open buffers win over disk; commented text is skipped. This is not a compliance check.
+    pub fn preflight(&mut self) -> Result<Value> {
+        self.refresh_labels();
+        let Some(project) = &self.project else { return Err(EngineError::NoProject) };
+        let root = project.root().to_path_buf();
+        let mut sources: Vec<(String, String)> = self
+            .documents
+            .iter()
+            .filter(|document| matches!(FileKind::from_path(&document.path), FileKind::Tex | FileKind::Typst))
+            .map(|document| (document.relative.clone(), document.text.clone()))
+            .collect();
+        for file in project.files().iter().filter(|file| matches!(file.kind, FileKind::Tex | FileKind::Typst)) {
+            if !self.documents.iter().any(|document| document.path == file.path)
+                && let Ok(text) = project.read_text(&file.path)
+            {
+                sources.push((file.relative.clone(), text));
+            }
+        }
+        let bibliography = self.live_bibliography();
+        let bibliography_keys: std::collections::HashSet<String> = bibliography.citation_keys().into_iter().map(str::to_string).collect();
+        let labels: std::collections::HashSet<String> = self.label_choices().into_iter().collect();
+        let mut issues = Vec::new();
+        for (relative, text) in &sources {
+            for finding in preflight::findings(text) {
+                match finding {
+                    preflight::Finding::Citation { line, key } if !bibliography_keys.contains(&key) => {
+                        issues.push(json!({ "kind": "citation", "file": relative, "line": line, "key": key }));
+                    }
+                    preflight::Finding::Reference { line, key } if !labels.contains(&key) => {
+                        issues.push(json!({ "kind": "reference", "file": relative, "line": line, "key": key }));
+                    }
+                    preflight::Finding::Image { line, path } if !root.join(&path).is_file() => {
+                        issues.push(json!({ "kind": "image", "file": relative, "line": line, "key": path }));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Ok(json!({ "issues": issues }))
+    }
+
     /// Writes the project's source files (not build artifacts) to a ZIP at `dest`.
     pub fn export_zip(&self, dest: &Path) -> Result<Value> {
         let project = self.project.as_ref().ok_or(EngineError::NoProject)?;
@@ -1962,6 +2005,7 @@ impl Session {
                 self.restore_history(&id)
             }
             "project.outline" => self.project_outline(),
+            "project.preflight" => self.preflight(),
             "project.export_zip" => {
                 let dest = string_param(params, "dest")?;
                 self.export_zip(Path::new(&dest))
@@ -2681,6 +2725,7 @@ pub fn commands() -> &'static [(&'static str, &'static str)] {
         ("history.list", "Project History"),
         ("history.capture", "Save a History Snapshot"),
         ("history.files", "Read a History Snapshot"),
+        ("project.preflight", "Submission Preflight"),
         ("project.export_zip", "Download Source (.zip)"),
         ("history.label", "Label a History Snapshot"),
         ("history.restore", "Restore History Snapshot"),
@@ -3307,6 +3352,24 @@ mod tests {
         );
         let openai = session.execute("ai.configure", &json!({ "provider": "openai", "model": "", "baseUrl": "" })).unwrap();
         assert_eq!(openai["model"], "gpt-5.2");
+    }
+
+    #[test]
+    fn preflight_reports_unresolved_names_and_missing_figures_only_once() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(
+            root.path().join("main.tex"),
+            "\\documentclass{article}\n\\begin{document}\n\\cite{known,missing}\n\\ref{fig:known}\\ref{fig:missing}\n% \\cite{commented}\n\\includegraphics[width=3cm]{figs/none.png}\n\\end{document}\n",
+        )
+        .unwrap();
+        std::fs::write(root.path().join("refs.bib"), "@article{known,\n title = {Known}\n}\n").unwrap();
+        std::fs::write(root.path().join("sections.tex"), "\\label{fig:known}\n").unwrap();
+        let mut session = Session::new();
+        session.open_project(root.path()).unwrap();
+        let issues = session.execute("project.preflight", &json!({})).unwrap()["issues"].as_array().unwrap().clone();
+        let kinds: Vec<(&str, &str)> = issues.iter().map(|issue| (issue["kind"].as_str().unwrap(), issue["key"].as_str().unwrap())).collect();
+        assert_eq!(kinds, vec![("citation", "missing"), ("reference", "fig:missing"), ("image", "figs/none.png")]);
+        assert!(issues.iter().all(|issue| issue["line"] == 3 || issue["line"] == 4 || issue["line"] == 6));
     }
 
     #[test]

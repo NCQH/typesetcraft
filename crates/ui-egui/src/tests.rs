@@ -126,6 +126,33 @@ fn new_project_conflicts_and_invalid_config_leave_files_untouched() {
 }
 
 #[test]
+fn submission_check_lists_unresolved_items_and_a_stale_pdf() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(
+        root.path().join("main.tex"),
+        "\\documentclass{article}\\begin{document}\\cite{missing}\\ref{none}\\includegraphics{none.png}\\end{document}\n",
+    )
+    .unwrap();
+    let mut app = TypesetCraftApp::empty();
+    assert!(app.open_project(root.path().to_path_buf(), None, false));
+    app.loaded_pdf = Some(root.path().join("main.pdf"));
+    app.pdf_session_built = true;
+    app.pdf_fingerprint = Some("older-build".into());
+    app.open_preflight();
+    let Some(dialogs::AppDialog::Preflight { issues }) = app.dialogs.get_mut::<dialogs::AppDialog>() else {
+        panic!("preflight dialog");
+    };
+    assert_eq!(
+        issues.iter().filter(|issue| issue.file.is_some()).count(),
+        3,
+        "{issues:?}",
+        issues = issues.iter().map(|i| &i.message).collect::<Vec<_>>()
+    );
+    assert!(issues.iter().any(|issue| issue.file.is_none() && issue.message.contains("PDF")));
+    assert!(issues.iter().filter(|issue| issue.file.is_some()).all(|issue| issue.line == 1));
+}
+
+#[test]
 fn figure_insertion_requires_an_existing_image_inside_the_project() {
     let root = tempfile::tempdir().unwrap();
     std::fs::write(root.path().join("main.tex"), "source\n").unwrap();

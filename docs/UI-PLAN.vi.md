@@ -700,8 +700,14 @@ hoặc hứa tăng tốc trước khi đo. Không thêm abstraction/crate riêng
    frame gõ p95 ≤ 4 ms và native QA. Nếu bridge/layout ăn hết lợi ích thì giữ thử nghiệm,
    tối ưu bottleneck hoặc hoãn migration; công bố kết quả thay vì mặc định Rope nhanh hơn.
 
-### Sequencing và gate
+**TC19 preflight v1 (2026-12-11):** File → Check for submission… chạy
+`project.preflight` trong engine: quét buffer mở/nguồn dự án, bỏ dòng comment, tìm `\cite*`
+thiếu key trong bibliography live, `\ref/\eqref/\autoref/\pageref/\cref` thiếu label, và
+`\includegraphics` (kể cả optional arg) thiếu file; mỗi issue có file:line bấm để mở. Dialog
+thêm cảnh báo PDF chưa current từ F01. Scanner là heuristic, câu chữ nói rõ không chứng minh
+PDF sẵn sàng nộp; chưa kiểm overfull box, font/PDF-UA/X hay validator thật.
 
+### Sequencing và gate
 1. **Preview 4:** hoàn tất reliability backlog theo §1.2; bổ sung TC02/TC01 vào ED-01/F06
    đúng priority, không biến 19 đề xuất thành scope release hiện tại.
 2. **Foundation:** transaction API trên storage hiện tại + semantic index cơ bản; thực hiện

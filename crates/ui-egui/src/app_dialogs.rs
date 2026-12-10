@@ -575,6 +575,7 @@ impl TypesetCraftApp {
             craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::FigureSnippet(path, source)) => {
                 self.insert_figure_snippet(&path, &source);
             }
+            craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::PreflightOpen(path, line)) => self.open_file_at(&path, line),
             craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::Setup(action)) => self.apply_setup(action),
             craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::Settings(prefs)) => {
                 self.apply_settings(ctx, *prefs);

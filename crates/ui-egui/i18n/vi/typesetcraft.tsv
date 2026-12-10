@@ -329,6 +329,14 @@
 	Original TypesetCraft template · MIT OR Apache-2.0	Mẫu gốc của TypesetCraft · MIT OR Apache-2.0
 	Equation designer	Trình thiết kế công thức
 	Figure designer	Trình thiết kế hình
+	Check for submission…	Kiểm tra trước khi nộp…
+	Submission check	Kiểm tra bài nộp
+	Citation {key} is not in the bibliography	Trích dẫn {key} không có trong thư mục
+	Reference {key} has no label	Tham chiếu {key} không có nhãn
+	Image {path} does not exist	Hình {path} không tồn tại
+	The PDF is not current; compile before submitting.	PDF chưa phải bản mới nhất; hãy biên dịch lại trước khi nộp.
+	No unresolved citations, references or figures found.	Không thấy trích dẫn, tham chiếu hoặc hình nào chưa giải quyết.
+	Conservative source scan; it does not prove the PDF is submission-ready.	Quét nguồn thận trọng; không chứng minh PDF đã sẵn sàng nộp.
 	Sort bibliography	Sắp xếp thư mục
 	Year (newest)	Năm (mới nhất)
 	Copy key	Sao chép khóa

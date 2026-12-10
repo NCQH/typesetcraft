@@ -113,6 +113,39 @@ impl TypesetCraftApp {
         self.insert_text_at_cursor(source);
     }
 
+    /// Run the conservative submission scan and open its issue list.
+    pub(crate) fn open_preflight(&mut self) {
+        self.refresh_pdf_freshness();
+        let stale = self.loaded_pdf.is_some() && self.pdf_freshness != PdfFreshness::UpToDate;
+        let value = match self.session.execute("project.preflight", &serde_json::json!({})) {
+            Ok(value) => value,
+            Err(error) => {
+                self.notify_error(error.to_string());
+                return;
+            }
+        };
+        let Some(root) = self.session.project().map(|project| project.root().to_path_buf()) else { return };
+        let mut issues = Vec::new();
+        for issue in value["issues"].as_array().into_iter().flatten() {
+            let key = issue["key"].as_str().unwrap_or_default();
+            let message = match issue["kind"].as_str() {
+                Some("citation") => i18n::tf("Citation {key} is not in the bibliography", &[("key", key)]),
+                Some("reference") => i18n::tf("Reference {key} has no label", &[("key", key)]),
+                _ => i18n::tf("Image {path} does not exist", &[("path", key)]),
+            };
+            let file = issue["file"].as_str().map(|relative| root.join(relative));
+            issues.push(dialogs::PreflightIssue { message, file, line: issue["line"].as_u64().unwrap_or(0) as u32 });
+        }
+        if stale {
+            issues.push(dialogs::PreflightIssue {
+                message: i18n::t("The PDF is not current; compile before submitting.").to_owned(),
+                file: None,
+                line: 0,
+            });
+        }
+        self.dialogs.open(dialogs::AppDialog::Preflight { issues });
+    }
+
     /// Reload the active file from disk when it is clean.
     pub(crate) fn reload_clean_file(&mut self, ctx: &egui::Context) {
         let Some(path) = self.session.active_document().map(|document| document.path.clone()) else { return };

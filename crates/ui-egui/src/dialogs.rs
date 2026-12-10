@@ -70,6 +70,9 @@ pub(crate) enum AppDialog {
         state: crate::designers::FigureDesigner,
         root: std::path::PathBuf,
     },
+    Preflight {
+        issues: Vec<PreflightIssue>,
+    },
     Template {
         focus: bool,
     },
@@ -181,6 +184,7 @@ impl AppDialog {
             AppDialog::TableDesigner { .. } => "table-designer",
             AppDialog::EquationDesigner { .. } => "equation-designer",
             AppDialog::FigureDesigner { .. } => "figure-designer",
+            AppDialog::Preflight { .. } => "preflight",
             AppDialog::Template { .. } => TEMPLATE,
             AppDialog::Symbol { .. } => SYMBOL,
             AppDialog::Confirmation { .. } => CONFIRMATION,
@@ -211,6 +215,7 @@ impl AppDialog {
             AppDialog::TableDesigner { .. } => t("Table designer").to_owned(),
             AppDialog::EquationDesigner { .. } => t("Equation designer").to_owned(),
             AppDialog::FigureDesigner { .. } => t("Figure designer").to_owned(),
+            AppDialog::Preflight { .. } => t("Submission check").to_owned(),
             AppDialog::Template { .. } => t("New from template").to_owned(),
             AppDialog::Symbol { .. } => t("Insert symbol").to_owned(),
             AppDialog::Confirmation { title, .. } => title.clone(),
@@ -235,6 +240,14 @@ impl AppDialog {
             AppDialog::Shortcuts => t("Keyboard shortcuts").to_owned(),
         }
     }
+}
+
+/// One preflight row: what is wrong and where its source lives.
+#[derive(Clone)]
+pub(crate) struct PreflightIssue {
+    pub message: String,
+    pub file: Option<std::path::PathBuf>,
+    pub line: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -270,6 +283,7 @@ pub(crate) enum AppDialogResult {
     TableSnippet(String),
     EquationSnippet(String),
     FigureSnippet(String, String),
+    PreflightOpen(std::path::PathBuf, u32),
     Setup(crate::setup_view::SetupAction),
 }
 
@@ -304,6 +318,7 @@ impl AppDialogResult {
             AppDialogResult::TableSnippet(_) => "table-designer",
             AppDialogResult::EquationSnippet(_) => "equation-designer",
             AppDialogResult::FigureSnippet(..) => "figure-designer",
+            AppDialogResult::PreflightOpen(..) => "preflight",
             AppDialogResult::Cite(_) => CITE,
             AppDialogResult::BibImport(_) => BIB_IMPORT,
             AppDialogResult::ZoteroFetch | AppDialogResult::Zotero(_) => ZOTERO,
@@ -1322,6 +1337,33 @@ impl AppDialog {
                 }
                 if insert.clicked() && path_ok {
                     result = Some(AppDialogResult::FigureSnippet(state.path.trim().to_owned(), state.source()));
+                }
+            }
+            AppDialog::Preflight { issues } => {
+                if issues.is_empty() {
+                    ui.label(t("No unresolved citations, references or figures found."));
+                } else {
+                    egui::ScrollArea::vertical().id_salt("preflight-issues").max_height(320.0).show(ui, |ui| {
+                        for issue in issues {
+                            let label = match issue.file.as_ref() {
+                                Some(file) => {
+                                    let name = file.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+                                    format!("{} · {name}:{}", issue.message, issue.line)
+                                }
+                                None => issue.message.clone(),
+                            };
+                            let icon = if issue.file.is_some() { crate::icons::ERROR } else { crate::icons::INFO };
+                            if crate::widgets::row(ui, crate::widgets::Row::new(&label).icon(icon)).response.clicked()
+                                && let Some(file) = &issue.file
+                            {
+                                result = Some(AppDialogResult::PreflightOpen(file.clone(), issue.line));
+                            }
+                        }
+                    });
+                }
+                ui.label(egui::RichText::new(t("Conservative source scan; it does not prove the PDF is submission-ready.")).small().weak());
+                if crate::components::button(ui, t("Close"), crate::components::Kind::Secondary).clicked() {
+                    cancelled = true;
                 }
             }
             AppDialog::WordCount { stats } => {
