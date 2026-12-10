@@ -255,27 +255,40 @@ fn bibtex_error(line: &str) -> Option<(&str, u32, &str)> {
 
 /// Diagnostics from a `.blg` file (BibTeX) or a Biber log.
 pub fn parse_bibliography(log: &str, source: Source) -> Vec<Diagnostic> {
-    let mut diagnostics = Vec::new();
+    let mut diagnostics: Vec<Diagnostic> = Vec::new();
+    let mut previous: &str = "";
     for line in log.lines() {
         let line = line.trim();
         if line.is_empty() {
             continue;
         }
         if let Some((message, line_number, file)) = bibtex_error(line) {
+            // A bare marker follows its message on the previous line (`I couldn't open style file…`).
+            let message = if message.is_empty() { previous } else { message };
+            if message.is_empty() || diagnostics.iter().any(|diagnostic| diagnostic.severity == Severity::Error && diagnostic.message == message) {
+                continue;
+            }
+            // BibTeX's file is the build's staged `.aux`, which is never published; keep the
+            // location in the text so the card stays informative without a dead click target.
+            let (file, line_number, message) = if Path::new(file).extension().is_some_and(|extension| extension == "aux") {
+                (None, None, format!("{file}:{line_number}: {message}"))
+            } else {
+                (Some(file.to_string()), Some(line_number), message.to_string())
+            };
             push(
                 &mut diagnostics,
                 Diagnostic {
                     severity: Severity::Error,
-                    file: Some(file.to_string()),
-                    line: Some(line_number),
+                    file,
+                    line: line_number,
                     column: None,
-                    message: message.to_string(),
-                    detail: explain(message).map(str::to_string),
+                    message: message.clone(),
+                    detail: explain(&message).map(str::to_string),
                     context: None,
                     source,
                 },
             );
-        } else if line.contains("(There was") && line.contains("error message") {
+        } else if (line.contains("(There was") || line.contains("(There were")) && line.contains("error message") {
             // The summary above names no cause; keep it only when no specific error was found.
             if diagnostics.iter().any(|diagnostic| diagnostic.severity == Severity::Error) {
                 continue;
@@ -307,7 +320,11 @@ pub fn parse_bibliography(log: &str, source: Source) -> Vec<Diagnostic> {
                     source,
                 },
             );
-        } else if line.contains("I couldn't open database file") || line.starts_with("ERROR - ") || line.contains("error message") {
+        } else if line.contains("I couldn't open database file")
+            || line.contains("I couldn't open style file")
+            || line.starts_with("ERROR - ")
+            || line.contains("error message")
+        {
             push(
                 &mut diagnostics,
                 Diagnostic {
@@ -322,6 +339,7 @@ pub fn parse_bibliography(log: &str, source: Source) -> Vec<Diagnostic> {
                 },
             );
         }
+        previous = line;
     }
     sort_and_dedup(diagnostics)
 }
@@ -616,12 +634,22 @@ mod tests {
         let diagnostics = parse_bibliography(log, Source::Bibtex);
         assert_eq!(diagnostics.len(), 1);
         assert_eq!(diagnostics[0].severity, Severity::Error);
-        assert_eq!(diagnostics[0].file.as_deref(), Some("thesis.aux"));
-        assert_eq!(diagnostics[0].line, Some(213));
+        // The staged .aux is not published; the location stays in the message, not a dead link.
+        assert_eq!(diagnostics[0].file, None);
+        assert_eq!(diagnostics[0].line, None);
+        assert!(diagnostics[0].message.starts_with("thesis.aux:213: "));
         assert!(diagnostics[0].message.contains("another \\bibstyle command"));
         let summary = parse_bibliography("(There was 1 error message)\n", Source::Bibtex);
         assert_eq!(summary.len(), 1);
         assert_eq!(summary[0].severity, Severity::Error);
+        let style =
+            parse_bibliography("I couldn't open style file missing.bst\n---line 4 of file main.aux\n(There was 1 error message)\n", Source::Bibtex);
+        assert_eq!(style.len(), 1);
+        assert!(style[0].message.contains("I couldn't open style file"));
+        let plural =
+            parse_bibliography("Bad one---line 1 of file a.bib\nBad two---line 2 of file a.bib\n(There were 2 error messages)\n", Source::Bibtex);
+        assert_eq!(plural.len(), 2);
+        assert!(plural.iter().all(|diagnostic| diagnostic.file.as_deref() == Some("a.bib") && diagnostic.line.is_some()));
     }
 
     #[test]
