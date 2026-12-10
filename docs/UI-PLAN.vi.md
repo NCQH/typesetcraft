@@ -346,6 +346,12 @@ trước polish:
     đã ghi giới hạn fallback trong code.
 12. **P2 — Linux packaging CI.** Build/extract `.deb`, `typesetcraft-cli --version`,
     `desktop-file-validate`; nâng action Node 24 (checkout/upload-artifact/cache).
+    **Increment local (2026-12-10):** `ci.yml` thêm job `package-linux` build `.deb` bằng
+    script hiện có, extract rồi chạy binary `typesetcraft-cli --version`, validate desktop
+    entry từ gói và upload artifact; workflow dùng `actions/checkout@v7`,
+    `actions/upload-artifact@v7` (major mới nhất tra registry), `Swatinem/rust-cache@v2`.
+    YAML parse đạt; **chưa chạy trên GitHub Actions** vì chưa push, cần CI thật xác nhận action
+    major và package build.
 13. **P3 — WIZ/DASH/TPL/ARCH/ED-02.** Inline wizard validation, Recent/Favorites, template nhiều
     file/rendered preview có license, tách application lifecycle theo trách nhiệm, Equation/Table
     Designer. Đây là chỗ §1.2 **chủ động hạ** WIZ-01/DASH-01/ARCH-01 từ P2 của review xuống P3

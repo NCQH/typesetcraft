@@ -18,7 +18,7 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@1.98.0
         with:
           components: rustfmt, clippy
@@ -42,8 +42,36 @@ jobs:
       # `UPDATE_SNAPSHOTS=1` (or copy the image over) if the change is intended.
       - name: Upload changed snapshots
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: changed-snapshots
           path: crates/ui-egui/tests/snapshots/*.new.png
           if-no-files-found: ignore
+
+  package-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@1.98.0
+      - uses: Swatinem/rust-cache@v2
+      - name: Linux packaging dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libgtk-3-dev libxkbcommon-dev libwayland-dev \
+            libx11-dev libxi-dev libgl1-mesa-dev dpkg-dev desktop-file-utils
+      - name: Build the .deb
+        run: ./scripts/package-linux.sh
+      - name: Verify the packaged CLI and desktop entry
+        run: |
+          deb=$(ls target/packages/typesetcraft_*_*.deb | head -1)
+          stage=$(mktemp -d)
+          dpkg-deb -x "$deb" "$stage"
+          "$stage/usr/bin/typesetcraft-cli" --version
+          desktop-file-validate "$stage/usr/share/applications/"*.desktop
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-deb
+          path: |
+            target/packages/*.deb
+            target/packages/*.sha256
+          if-no-files-found: error
