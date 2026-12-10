@@ -36,6 +36,7 @@ fn every_template_has_a_main_file_and_content() {
         TemplateKind::TypstLetter,
     ] {
         assert!(kind.content().len() > 20, "{:?}", kind.label());
+        assert!(!kind.provenance().is_empty(), "{:?}", kind.label());
         assert_eq!(
             kind.file(),
             if matches!(kind, TemplateKind::TypstNote | TemplateKind::TypstReport | TemplateKind::TypstLetter) { "main.typ" } else { "main.tex" }

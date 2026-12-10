@@ -304,6 +304,12 @@ impl TemplateKind {
             _ => &[],
         }
     }
+
+    /// Where the template came from and the terms it is offered under. Every built-in template
+    /// is written for this repository; no publisher or third-party asset is bundled.
+    fn provenance(self) -> &'static str {
+        crate::i18n::t("Original TypesetCraft template · MIT OR Apache-2.0")
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

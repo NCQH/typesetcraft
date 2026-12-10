@@ -380,6 +380,9 @@ trước polish:
     project-relative, rollback các file đã ghi nếu một file lỗi. Có regression file phụ và
     compile smoke bằng latexmk (PDF tạo). Chưa có gallery offline/rendered preview,
     license/dependency metadata hay ZIP template import.
+    **TPL provenance (2026-12-11):** dialog hiện provenance từng template
+    ("Original TypesetCraft template · MIT OR Apache-2.0", có bản dịch Việt); không tuyên bố
+    publisher hay asset bên thứ ba. Rendered preview/gallery và ZIP import vẫn mở.
     **ARCH-01 increment (2026-12-11):** release/quit flow (`request_release`,
     `request_main_reset`, `finish_release`, `finish_quit`) chuyển sang `lifecycle.rs`; điều kiện
     "đang chờ quyết định/đã duyệt quit" gom vào `lifecycle_blocked()`, dùng chung ở dashboard,

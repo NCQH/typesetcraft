@@ -405,6 +405,7 @@ impl AppDialog {
                         std::iter::once(state.template.file()).chain(state.template.files().iter().map(|(path, _)| *path)).collect();
                     ui.label(egui::RichText::new(tf("Template files: {files}", &[("files", &files.join(", "))])).small().weak());
                 }
+                ui.label(egui::RichText::new(state.template.provenance()).small().weak());
                 ui.label(t("A new subfolder will be created. Compilers can be installed later; no build runs automatically."));
                 // Validation is read-only and shown as the user types; create waits for a valid target.
                 let target = state.target();
