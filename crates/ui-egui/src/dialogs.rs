@@ -102,6 +102,13 @@ pub(crate) enum AppDialog {
         selected: Option<usize>,
         text: String,
     },
+    Snippets {
+        list: Vec<crate::snippets_store::Snippet>,
+        name: String,
+        body: String,
+        selected: Option<usize>,
+        focus: bool,
+    },
     Template {
         focus: bool,
     },
@@ -219,6 +226,7 @@ impl AppDialog {
             AppDialog::ReplaceInProject { .. } => "replace-project",
             AppDialog::Headings { .. } => "headings",
             AppDialog::TableCells { .. } => "table-cells",
+            AppDialog::Snippets { .. } => "snippets",
             AppDialog::Template { .. } => TEMPLATE,
             AppDialog::Symbol { .. } => SYMBOL,
             AppDialog::Confirmation { .. } => CONFIRMATION,
@@ -255,6 +263,7 @@ impl AppDialog {
             AppDialog::ReplaceInProject { .. } => t("Replace in open files").to_owned(),
             AppDialog::Headings { .. } => t("Section headings").to_owned(),
             AppDialog::TableCells { .. } => t("Table cells").to_owned(),
+            AppDialog::Snippets { .. } => t("Snippets").to_owned(),
             AppDialog::Template { .. } => t("New from template").to_owned(),
             AppDialog::Symbol { .. } => t("Insert symbol").to_owned(),
             AppDialog::Confirmation { title, .. } => title.clone(),
@@ -350,6 +359,7 @@ pub(crate) enum AppDialogResult {
     ReplaceProject(String, String),
     RenameHeading { start: usize, end: usize, original: String, title: String },
     SetTableCell { start: usize, end: usize, original: String, text: String },
+    Snippets(Vec<crate::snippets_store::Snippet>, Option<String>),
     Setup(crate::setup_view::SetupAction),
 }
 
@@ -390,6 +400,7 @@ impl AppDialogResult {
             AppDialogResult::ReplaceProject(..) => "replace-project",
             AppDialogResult::RenameHeading { .. } => "headings",
             AppDialogResult::SetTableCell { .. } => "table-cells",
+            AppDialogResult::Snippets(..) => "snippets",
             AppDialogResult::Cite(_) => CITE,
             AppDialogResult::BibImport(_) => BIB_IMPORT,
             AppDialogResult::ZoteroFetch | AppDialogResult::Zotero(_) => ZOTERO,
@@ -1620,6 +1631,69 @@ impl AppDialog {
                     if crate::components::button(ui, t("Close"), crate::components::Kind::Secondary).clicked() {
                         cancelled = true;
                     }
+                }
+            }
+            AppDialog::Snippets { list, name, body, selected, focus } => {
+                egui::ScrollArea::vertical().id_salt("snippet-list").max_height(180.0).show(ui, |ui| {
+                    for (index, snippet) in list.iter().enumerate() {
+                        let chosen = *selected == Some(index);
+                        if crate::widgets::row(ui, crate::widgets::Row::new(&snippet.name).selected(chosen)).response.clicked() {
+                            *selected = Some(index);
+                            name.clone_from(&snippet.name);
+                            body.clone_from(&snippet.body);
+                        }
+                    }
+                });
+                ui.label(t("Name"));
+                crate::components::field(
+                    ui,
+                    t("Name"),
+                    name,
+                    crate::components::FieldOptions { focus: std::mem::take(focus), fill: true, ..Default::default() },
+                );
+                ui.label(t("Snippet text"));
+                crate::components::field(
+                    ui,
+                    t("Snippet text"),
+                    body,
+                    crate::components::FieldOptions { mono: true, fill: true, ..Default::default() },
+                );
+                ui.horizontal(|ui| {
+                    let ready = !body.trim().is_empty();
+                    if crate::components::button(ui, t("Save snippet"), crate::components::Kind::Secondary).clicked() && ready {
+                        let snippet = crate::snippets_store::Snippet {
+                            name: if name.trim().is_empty() { t("Snippet").to_owned() } else { name.trim().to_owned() },
+                            body: body.trim().to_owned(),
+                        };
+                        match *selected {
+                            Some(index) if index < list.len() => list[index] = snippet,
+                            _ => list.push(snippet),
+                        }
+                        *selected = None;
+                        name.clear();
+                        body.clear();
+                        *focus = true;
+                    }
+                    if crate::components::button(ui, t("Delete snippet"), crate::components::Kind::Ghost).clicked()
+                        && let Some(index) = selected.take()
+                        && index < list.len()
+                    {
+                        list.remove(index);
+                        name.clear();
+                        body.clear();
+                    }
+                });
+                ui.label(egui::RichText::new(t("Use backslash n in the text for a new line.")).small().weak());
+                let insert_ready = selected.is_some_and(|index| list.get(index).is_some());
+                let (cancel, insert) =
+                    crate::components::dialog_footer(ui, t("Close"), t("Insert"), crate::components::Confirm::Primary, insert_ready);
+                if cancel.clicked() {
+                    result = Some(AppDialogResult::Snippets(list.clone(), None));
+                }
+                if insert.clicked()
+                    && let Some(snippet) = selected.and_then(|index| list.get(index))
+                {
+                    result = Some(AppDialogResult::Snippets(list.clone(), Some(snippet.body.clone())));
                 }
             }
             AppDialog::WordCount { stats } => {

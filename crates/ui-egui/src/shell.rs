@@ -238,6 +238,10 @@ impl TypesetCraftApp {
                         self.insert_text_at_cursor(if self.is_typst() { TYPST_EQUATION } else { LATEX_EQUATION });
                         ui.close();
                     }
+                    if components::menu_item(ui, i18n::t("Snippets…"), true).clicked() {
+                        self.open_snippets();
+                        ui.close();
+                    }
                     if !self.is_typst() {
                         components::menu_separator(ui);
                         if components::menu_item(ui, i18n::t("Figure designer…"), true).clicked() {

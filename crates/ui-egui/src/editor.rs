@@ -113,6 +113,16 @@ impl TypesetCraftApp {
         self.insert_text_at_cursor(source);
     }
 
+    /// User snippets stored next to the recovery drafts.
+    pub(crate) fn open_snippets(&mut self) {
+        let Some(path) = crate::recovery_directory().map(|directory| directory.join("snippets.json")) else {
+            self.notify_error(i18n::t("The user settings folder is unavailable"));
+            return;
+        };
+        let list = crate::snippets_store::load(&path);
+        self.dialogs.open(dialogs::AppDialog::Snippets { list, name: String::new(), body: String::new(), selected: None, focus: true });
+    }
+
     /// Structured table-cell editor: only the chosen cell's bytes change.
     pub(crate) fn open_table_cells(&mut self) {
         let value = match self.session.execute("tables.cells", &serde_json::json!({})) {

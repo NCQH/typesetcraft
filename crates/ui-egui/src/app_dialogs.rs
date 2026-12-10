@@ -670,6 +670,17 @@ impl TypesetCraftApp {
             craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::ReplaceProject(query, replacement)) => {
                 self.preview_replace_in_project(ctx, &query, &replacement)
             }
+            craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::Snippets(list, insert)) => {
+                if let Some(path) = crate::recovery_directory().map(|directory| directory.join("snippets.json"))
+                    && let Err(error) = crate::snippets_store::save(&path, &list)
+                {
+                    self.notify_error(i18n::tf("Could not save snippets: {error}", &[("error", &error.to_string())]));
+                    return;
+                }
+                if let Some(body) = insert {
+                    self.insert_text_at_cursor(&crate::snippets_store::expand(&body));
+                }
+            }
             craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::SetTableCell { start, end, original, text }) => {
                 match self.session.execute("tables.set_cell", &serde_json::json!({ "start": start, "end": end, "original": original, "text": text }))
                 {

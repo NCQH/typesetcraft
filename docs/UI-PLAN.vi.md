@@ -725,6 +725,11 @@ thay range đó qua transaction, giữ nguyên mọi byte khác, chặn range st
 có test engine + UI, disk chỉ đổi khi Save. Chưa table/math/graphic structured edit, chưa
 fuzz/property test, chưa roundtrip Visual.
 
+**TC12 snippets v1 (2026-12-11):** Insert → Snippets… quản lý snippet local trong
+`snippets.json` ở thư mục recovery (bounded 256 KiB/200 mục, ghi atomic), chèn tại cursor với
+`\n` thành xuống dòng; có test roundtrip storage. Chưa numbered tab stops, completion trigger,
+per-project snippets; multi-cursor/Vim vẫn mở.
+
 **TC12 replace v1 (2026-12-11):** Edit → Replace in open files… tìm/thay **literal** trong
 buffer đang mở, preview file/count, confirmation rồi apply qua transaction (undo một bước);
 Save mới ghi disk; chặn kết quả rỗng và giới hạn kích thước. Chưa regex, chưa file chưa mở,

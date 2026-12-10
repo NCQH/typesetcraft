@@ -39,6 +39,7 @@ mod setup_view;
 mod shell;
 #[cfg(test)]
 mod snapshots;
+mod snippets_store;
 #[cfg(test)]
 mod tests;
 mod text_index;
