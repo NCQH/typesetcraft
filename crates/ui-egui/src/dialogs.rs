@@ -60,6 +60,12 @@ pub(crate) enum AppDialog {
         theirs: String,
         dirty: bool,
     },
+    TableDesigner {
+        state: crate::designers::TableDesigner,
+    },
+    EquationDesigner {
+        state: crate::designers::EquationDesigner,
+    },
     Template {
         focus: bool,
     },
@@ -168,6 +174,8 @@ impl AppDialog {
             AppDialog::MainResolver { .. } => MAIN_RESOLVER,
             AppDialog::MainSelector { .. } => MAIN_SELECTOR,
             AppDialog::FileComparison { .. } => "file-comparison",
+            AppDialog::TableDesigner { .. } => "table-designer",
+            AppDialog::EquationDesigner { .. } => "equation-designer",
             AppDialog::Template { .. } => TEMPLATE,
             AppDialog::Symbol { .. } => SYMBOL,
             AppDialog::Confirmation { .. } => CONFIRMATION,
@@ -195,6 +203,8 @@ impl AppDialog {
             AppDialog::MainResolver { .. } => t("Choose main document").to_owned(),
             AppDialog::MainSelector { .. } => t("Main document").to_owned(),
             AppDialog::FileComparison { .. } => t("Compare file with disk").to_owned(),
+            AppDialog::TableDesigner { .. } => t("Table designer").to_owned(),
+            AppDialog::EquationDesigner { .. } => t("Equation designer").to_owned(),
             AppDialog::Template { .. } => t("New from template").to_owned(),
             AppDialog::Symbol { .. } => t("Insert symbol").to_owned(),
             AppDialog::Confirmation { title, .. } => title.clone(),
@@ -251,6 +261,8 @@ pub(crate) enum AppDialogResult {
     Settings(Box<Preferences>),
     RenameProject(String, String),
     Conflict(String, ConflictAction),
+    TableSnippet(String),
+    EquationSnippet(String),
     Setup(crate::setup_view::SetupAction),
 }
 
@@ -282,6 +294,8 @@ impl AppDialogResult {
             AppDialogResult::Symbol(_) => SYMBOL,
             AppDialogResult::Confirmation(_) => CONFIRMATION,
             AppDialogResult::Conflict(..) => "file-comparison",
+            AppDialogResult::TableSnippet(_) => "table-designer",
+            AppDialogResult::EquationSnippet(_) => "equation-designer",
             AppDialogResult::Cite(_) => CITE,
             AppDialogResult::BibImport(_) => BIB_IMPORT,
             AppDialogResult::ZoteroFetch | AppDialogResult::Zotero(_) => ZOTERO,
@@ -1175,6 +1189,83 @@ impl AppDialog {
                 }
                 if crate::components::button(ui, t("Close"), crate::components::Kind::Secondary).clicked() {
                     cancelled = true;
+                }
+            }
+            AppDialog::TableDesigner { state } => {
+                state.resize(state.rows, state.cols);
+                for (label, add, remove) in [("Rows", "Add row", "Remove row"), ("Columns", "Add column", "Remove column")] {
+                    ui.horizontal(|ui| {
+                        ui.label(format!("{}: {}", t(label), if label == "Rows" { state.rows } else { state.cols }));
+                        let (rows, cols) = (state.rows, state.cols);
+                        if crate::components::button_icon(ui, t(remove), crate::components::Kind::Ghost, crate::icons::MINUS).clicked() {
+                            if label == "Rows" {
+                                state.resize(rows.saturating_sub(1), cols);
+                            } else {
+                                state.resize(rows, cols.saturating_sub(1));
+                            }
+                        }
+                        if crate::components::button_icon(ui, t(add), crate::components::Kind::Ghost, crate::icons::PLUS).clicked() {
+                            if label == "Rows" {
+                                state.resize(rows + 1, cols);
+                            } else {
+                                state.resize(rows, cols + 1);
+                            }
+                        }
+                    });
+                }
+                crate::components::checkbox(ui, t("Header row"), &mut state.header);
+                crate::components::checkbox(ui, t("Booktabs rules (requires booktabs)"), &mut state.booktabs);
+                ui.label(t("Caption"));
+                crate::components::field(ui, t("Caption"), &mut state.caption, crate::components::FieldOptions::default());
+                ui.label(t("Label"));
+                crate::components::field(ui, t("Label"), &mut state.label, crate::components::FieldOptions { mono: true, ..Default::default() });
+                state.resize(state.rows, state.cols);
+                egui::ScrollArea::vertical().id_salt("table-designer-cells").max_height(220.0).show(ui, |ui| {
+                    egui::Grid::new("table-designer-grid").num_columns(state.cols).show(ui, |ui| {
+                        for row in 0..state.rows {
+                            for column in 0..state.cols {
+                                let label = tf("Cell {row} {column}", &[("row", &(row + 1).to_string()), ("column", &(column + 1).to_string())]);
+                                crate::components::field(
+                                    ui,
+                                    &label,
+                                    &mut state.cells[row][column],
+                                    crate::components::FieldOptions { chars: Some(10), ..Default::default() },
+                                );
+                            }
+                            ui.end_row();
+                        }
+                    });
+                });
+                ui.label(t("Only new tables are built; existing source is not edited."));
+                let (cancel, insert) = crate::components::dialog_footer(ui, t("Cancel"), t("Insert"), crate::components::Confirm::Primary, true);
+                if cancel.clicked() {
+                    cancelled = true;
+                }
+                if insert.clicked() {
+                    result = Some(AppDialogResult::TableSnippet(state.source()));
+                }
+            }
+            AppDialog::EquationDesigner { state } => {
+                ui.label(t("Formula"));
+                crate::components::field(
+                    ui,
+                    t("Formula"),
+                    &mut state.formula,
+                    crate::components::FieldOptions { mono: true, fill: true, ..Default::default() },
+                );
+                crate::components::checkbox(ui, t("Numbered equation"), &mut state.numbered);
+                if state.numbered {
+                    ui.label(t("Label"));
+                    crate::components::field(ui, t("Label"), &mut state.label, crate::components::FieldOptions { mono: true, ..Default::default() });
+                }
+                ui.label(t("Only a new equation is inserted; existing source is not edited."));
+                let ready = !state.formula.trim().is_empty();
+                let (cancel, insert) = crate::components::dialog_footer(ui, t("Cancel"), t("Insert"), crate::components::Confirm::Primary, ready);
+                if cancel.clicked() {
+                    cancelled = true;
+                }
+                if insert.clicked() {
+                    result = Some(AppDialogResult::EquationSnippet(state.source()));
                 }
             }
             AppDialog::WordCount { stats } => {

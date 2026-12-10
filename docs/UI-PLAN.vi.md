@@ -368,6 +368,12 @@ trước polish:
     `set_favorite`); dashboard thêm section Favorites (icon bookmark), menu row Add/Remove,
     filter ẩn trash; có test roundtrip registry và filter. Recent đã có qua sort Modified;
     chưa thêm bảng Recent riêng. TPL/ARCH/ED-02 chưa làm.
+    **ED-02 designer v1 (2026-12-11):** Insert → Table designer (1–8 hàng/cột, header,
+    booktabs, caption, label, sửa từng ô; escape `& % $ # _ { } \ ~ ^`; booktabs chèn comment
+    nhắc `\usepackage{booktabs}`) và Equation designer (formula, numbered, label). Chỉ **chèn
+    mới** tại cursor qua `file.insert`; không sửa bảng/công thức có sẵn, không auto-apply.
+    Có unit test source/escape/limit; Typst vẫn dùng snippet; chưa có live preview trong dialog
+    và chưa edit cell của bảng đang có (cần TC06 roundtrip).
 
 Bảng xác minh F01–F07 (đã đọc code, không chỉ đọc review):
 

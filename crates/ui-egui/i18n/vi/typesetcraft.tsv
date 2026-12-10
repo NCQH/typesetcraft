@@ -324,6 +324,23 @@
 	YOUR TAGS	THẺ CỦA BẠN
 	Back to editor	Quay lại trình soạn thảo
 	Favorites	Mục yêu thích
+	Table designer	Trình thiết kế bảng
+	Equation designer	Trình thiết kế công thức
+	Rows	Hàng
+	Columns	Cột
+	Add row	Thêm hàng
+	Remove row	Bớt hàng
+	Add column	Thêm cột
+	Remove column	Bớt cột
+	Header row	Hàng tiêu đề
+	Booktabs rules (requires booktabs)	Đường kẻ booktabs (cần gói booktabs)
+	Caption	Chú thích
+	Label	Nhãn
+	Cell {row} {column}	Ô {row} {column}
+	Formula	Công thức
+	Numbered equation	Đánh số công thức
+	Only new tables are built; existing source is not edited.	Chỉ tạo bảng mới; mã nguồn hiện có không bị sửa.
+	Only a new equation is inserted; existing source is not edited.	Chỉ chèn công thức mới; mã nguồn hiện có không bị sửa.
 	Add to favorites	Thêm vào mục yêu thích
 	Remove from favorites	Bỏ khỏi mục yêu thích
 	Project added to Favorites.	Đã thêm dự án vào mục yêu thích.

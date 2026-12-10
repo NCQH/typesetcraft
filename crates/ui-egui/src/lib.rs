@@ -11,6 +11,7 @@ mod bibliography;
 mod completion;
 mod components;
 mod dashboard;
+mod designers;
 mod dialogs;
 mod diff;
 mod editor;

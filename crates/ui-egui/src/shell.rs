@@ -228,6 +228,14 @@ impl TypesetCraftApp {
                     }
                     if !self.is_typst() {
                         components::menu_separator(ui);
+                        if components::menu_item(ui, i18n::t("Table designer…"), true).clicked() {
+                            self.dialogs.open(dialogs::AppDialog::TableDesigner { state: crate::designers::TableDesigner::default() });
+                            ui.close();
+                        }
+                        if components::menu_item(ui, i18n::t("Equation designer…"), true).clicked() {
+                            self.dialogs.open(dialogs::AppDialog::EquationDesigner { state: crate::designers::EquationDesigner::default() });
+                            ui.close();
+                        }
                         if components::menu_item(ui, i18n::t("Symbol…"), true).clicked() {
                             self.symbol_open = true;
                             self.symbol_focus = true;

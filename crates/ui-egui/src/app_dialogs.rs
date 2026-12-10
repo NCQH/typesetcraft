@@ -742,6 +742,10 @@ impl TypesetCraftApp {
             }
             craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::RenameProject(id, title)) => self.rename_project(&id, &title),
             craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::Conflict(theirs, action)) => self.resolve_conflict(ctx, &theirs, action),
+            craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::TableSnippet(source))
+            | craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::EquationSnippet(source)) => {
+                self.insert_text_at_cursor(&source);
+            }
             craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::Setup(action)) => self.apply_setup(action),
             craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::Settings(prefs)) => {
                 self.apply_settings(ctx, *prefs);
