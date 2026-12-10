@@ -374,6 +374,12 @@ trước polish:
     mới** tại cursor qua `file.insert`; không sửa bảng/công thức có sẵn, không auto-apply.
     Có unit test source/escape/limit; Typst vẫn dùng snippet; chưa có live preview trong dialog
     và chưa edit cell của bảng đang có (cần TC06 roundtrip).
+    **TPL multi-file v1 (2026-12-11):** template Report/Book có thêm
+    `sections/*`/`chapters/*`, main `\input` chúng; dialog hiện danh sách file
+    (`Template files: …`); tạo project ghi main + từng file phụ qua staged `persist_noclobber`
+    trong thư mục mới, chặn path không project-relative, không ghi một phần. Có regression file
+    phụ và compile smoke bằng latexmk (PDF tạo). Chưa có gallery offline/rendered preview,
+    license/dependency metadata hay ZIP template import.
 
 Bảng xác minh F01–F07 (đã đọc code, không chỉ đọc review):
 

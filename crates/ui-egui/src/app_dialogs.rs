@@ -131,6 +131,34 @@ impl TypesetCraftApp {
                         return Err(std::io::Error::other("new main would exceed the project scan file limit"));
                     }
                     staged.persist_noclobber(&main).map_err(|error| error.error)?;
+                    // Multi-file templates: stage and no-clobber every extra file; if one fails,
+                    // remove what this attempt already wrote instead of leaving a partial project.
+                    let mut written = vec![main.clone()];
+                    let write_extra = |(relative, body): &(&'static str, &'static str)| -> std::io::Result<std::path::PathBuf> {
+                        let relative = std::path::Path::new(relative);
+                        if relative.components().any(|part| !matches!(part, std::path::Component::Normal(_))) {
+                            return Err(std::io::Error::other("template file path is not project-relative"));
+                        }
+                        let path = root.join(relative);
+                        let parent = path.parent().unwrap_or(&root);
+                        std::fs::create_dir_all(parent)?;
+                        let mut staged = tempfile::Builder::new().prefix(".typesetcraft-stage-").suffix(".tex").tempfile_in(parent)?;
+                        staged.write_all(body.as_bytes())?;
+                        staged.as_file().sync_all()?;
+                        staged.persist_noclobber(&path).map_err(|error| error.error)?;
+                        Ok(path)
+                    };
+                    for file in template_kind.files() {
+                        match write_extra(file) {
+                            Ok(path) => written.push(path),
+                            Err(error) => {
+                                for path in written {
+                                    let _ = std::fs::remove_file(path);
+                                }
+                                return Err(error);
+                            }
+                        }
+                    }
                     Ok(())
                 })();
                 match create {

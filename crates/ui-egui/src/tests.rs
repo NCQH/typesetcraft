@@ -125,6 +125,25 @@ fn new_project_conflicts_and_invalid_config_leave_files_untouched() {
 }
 
 #[test]
+fn multi_file_template_writes_its_sections_inside_the_new_project() {
+    let ctx = host_context();
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = TypesetCraftApp::empty();
+    app.finish_release(&ctx, Release::NewProject(dir.path().to_path_buf(), TemplateKind::Report), false);
+    let main = std::fs::read_to_string(dir.path().join("main.tex")).unwrap();
+    assert!(main.contains("\\input{sections/introduction}"));
+    for (path, body) in TemplateKind::Report.files() {
+        assert_eq!(std::fs::read_to_string(dir.path().join(path)).unwrap(), *body, "{path}");
+    }
+    assert!(app.session.project().unwrap().files().iter().any(|file| file.relative == "sections/method.tex"));
+    for kind in [TemplateKind::Article, TemplateKind::Report, TemplateKind::Book] {
+        for (path, _) in kind.files() {
+            assert!(std::path::Path::new(path).components().all(|part| matches!(part, std::path::Component::Normal(_))));
+        }
+    }
+}
+
+#[test]
 fn new_project_publishes_selected_template_and_dashboard_keeps_dirty_session() {
     let ctx = host_context();
     let dir = tempfile::tempdir().unwrap();

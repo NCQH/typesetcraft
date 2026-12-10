@@ -400,6 +400,11 @@ impl AppDialog {
                     // Read-only: picking the template is the only way it reaches a file.
                     ui.add(egui::Label::new(egui::RichText::new(preview).monospace().small()).wrap());
                 });
+                if !state.template.files().is_empty() {
+                    let files: Vec<&str> =
+                        std::iter::once(state.template.file()).chain(state.template.files().iter().map(|(path, _)| *path)).collect();
+                    ui.label(egui::RichText::new(tf("Template files: {files}", &[("files", &files.join(", "))])).small().weak());
+                }
                 ui.label(t("A new subfolder will be created. Compilers can be installed later; no build runs automatically."));
                 // Validation is read-only and shown as the user types; create waits for a valid target.
                 let target = state.target();

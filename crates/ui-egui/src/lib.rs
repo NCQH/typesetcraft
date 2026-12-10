@@ -158,9 +158,14 @@ const REPORT_TEMPLATE: &str = r"\documentclass{report}
 \maketitle
 \tableofcontents
 \chapter{Introduction}
-Start writing here.
+\input{sections/introduction}
+\chapter{Method}
+\input{sections/method}
 \end{document}
 ";
+/// Report files beyond the main document; the main `\input`s them.
+const REPORT_FILES: &[(&str, &str)] =
+    &[("sections/introduction.tex", "Start writing here.\n"), ("sections/method.tex", "Describe the method here.\n")];
 const LETTER_TEMPLATE: &str = r"\documentclass{letter}
 \signature{Your name}
 \address{Your address}
@@ -209,10 +214,13 @@ const BOOK_TEMPLATE: &str = r"\documentclass{book}
 
 \mainmatter
 \chapter{Introduction}
-Start writing here.
+\input{chapters/introduction}
+\chapter{Method}
+\input{chapters/method}
 
 \end{document}
 ";
+const BOOK_FILES: &[(&str, &str)] = &[("chapters/introduction.tex", "Start writing here.\n"), ("chapters/method.tex", "Describe the method.\n")];
 const TYPST_LETTER_TEMPLATE: &str = r#"#set page(paper: "a4", margin: 2.5cm)
 #set text(size: 11pt)
 
@@ -284,6 +292,15 @@ impl TemplateKind {
             Self::TypstNote => TYPST_TEMPLATE,
             Self::TypstReport => TYPST_REPORT_TEMPLATE,
             Self::TypstLetter => TYPST_LETTER_TEMPLATE,
+        }
+    }
+
+    /// Extra project-relative files a template writes beside its main document.
+    fn files(self) -> &'static [(&'static str, &'static str)] {
+        match self {
+            Self::Report => REPORT_FILES,
+            Self::Book => BOOK_FILES,
+            _ => &[],
         }
     }
 }
