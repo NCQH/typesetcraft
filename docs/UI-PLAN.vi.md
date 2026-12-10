@@ -201,53 +201,6 @@ merge, commit, push hay phát hành.
   Một lượt trước bị setup fixture `Text file busy`, retry pass; không bỏ test khỏi gate.
   Chưa thử GUI/IME thật hoặc native ba OS/máy sạch cho diff này; không coi headless là smoke install.
 
-### Preview 4 — kế hoạch Linux/feature tiếp theo (2026-12-10)
-
-Thứ tự theo rủi ro dữ liệu trước, polish sau:
-
-1. **Cached PDF có provenance (P0).** Triển khai thiết kế ở mục 6: `PdfSource::SessionBuilt`
-   so với `OnDisk { modified, fingerprint }`; nhãn “stale / last built”; chỉ bật Export và
-   SyncTeX inverse cho PDF khớp nguồn, nếu lệch thì xem read-only kèm banner. Test: mở lại sau
-   sửa nguồn, build lỗi, build thành công, export/synctex bị chặn đúng.
-2. **Command surface dùng chung (P1).** Một bảng lệnh duy nhất cho palette/menu/shortcut với
-   enable predicate và handler; bỏ các chuỗi `menu_item(..., true)` còn sót. Test bảng lệnh
-   khớp predicate với hành động thực tế, gồm zoom/export/main.
-3. **Workspace identity (P1).** Thêm token nhận dạng project (library record id hoặc marker
-   lúc tạo) vào snapshot; không restore snapshot của project cũ khi thư mục bị xoá/tạo lại và
-   prune snapshot mồ côi. Test: xoá rồi tạo lại cùng path, đổi main.
-4. **Bibliography từ buffer chưa lưu (P2).** Cho `typesetcraft-bib` nạp nội dung text đang mở
-   (như label completion) để `\cite` thấy entry vừa thêm trong draft/restore trước khi Save.
-5. **Linux packaging trong CI (P2).** Job Ubuntu build `.deb`, giải nén và chạy
-   `typesetcraft-cli --version`, `desktop-file-validate`; nâng action lên bản Node 24
-   (`actions/checkout@v5`, `upload-artifact`, cache) để hết cảnh báo deprecation.
-6. **Linux desktop/IME (P2, manual).** Checklist Wayland + fcitx5 + Orca cho wizard, recovery,
-   splitter; kiểm tra cửa sổ/dialog dưới fractional scaling; ghi kết quả thật vào plan.
-7. **Polish sau đo.** Main selector có search ✓; còn theo dõi source của main (config/remembered)
-   chính xác hơn và preview read-only đầy đủ cho gallery nếu cần.
-
-### Đối chiếu review cập nhật 10/12 (đã xác minh source tại `e300e5f`)
-
-Review ngoài (`TypesetCraft-Update-Review-2026-12-10.md`) đã được đọc và đối chiếu code; điểm số
-và thứ tự ưu tiên của reviewer là nhận định định tính, không dùng làm gate. Các finding dưới đây
-**đã xác nhận trong source**, cần regression trước khi đánh dấu xong:
-
-| ID | Xác minh | Việc cần làm |
-|---|---|---|
-| F01 PDF freshness | Đúng: `pdf_pane.rs` vẫn `last_good_pdf().or(main.pdf)`, Export chỉ gate `loaded_pdf`; không có provenance/stale label | P1, trùng mục 1 Preview 4 |
-| F02 Resume vs Back to editor | Đúng: `DashboardAction::Resume` chỉ đổi `screen`; đường click project đi `resume_project` có refresh/empty-tab logic | Chốt semantics, dùng chung một lệnh hoặc tách `ReturnToEditor`/`OpenProject` |
-| F03 Scan lặp | Đúng: `resume_project` gọi `Project::open_with_main` 2–3 lần; mở project còn preflight + refresh | Đo 100/1k/4k file trước khi tối ưu; không mặc định worker hóa |
-| F04 Trash active session | Đúng: `can_open` chặn record trashed, nhưng `screen = Editor` khi Back to editor bỏ qua record/session policy | P1: chặn hoặc guard khi Trash project đang mở; metadata-only |
-| F05 Bulk actions | Đúng: nút Archive selected/Trash selected hiện ở mọi section, không theo trạng thái record | P2: action theo section/record; mixed selection có chính sách |
-| F06 Global command registry | Đúng: Dashboard return trước shortcut handler; menu/palette/shortcut chưa chung bảng lệnh | P2; trùng mục 2 Preview 4, làm sau F01/F04 |
-| F07 PDF loader | Đúng: `std::fs::read` toàn bộ PDF, kể cả PDF adopt trên đĩa, không bound/identity | P2: xác minh regular file + bounded/worker, đo trước khi đặt budget |
-
-Ưu tiên Preview 4 cập nhật: **F01 → F04/F02 → QA-01/02 (smoke 3 OS + IME) → F06 → F07/F03 →
-F05 → WIZ/DASH/TPL**. Các mục QA trong review (native install, IME, HiDPI, screen reader) chưa
-được đánh dấu pass bởi bất kỳ test headless nào.
-
-Gate giữ nguyên: `cargo test --workspace`, clippy `-D warnings`, fmt, và
-`REQUIRE_SNAPSHOTS=1 sh scripts/ui-check.sh`; mọi thay đổi recovery/PDF phải có regression.
-
 ### Acceptance và kiểm chứng
 
 - [ ] Integration: diff main/release được review; CI trên commit tích hợp xanh; không mất thay
@@ -280,6 +233,58 @@ Gate giữ nguyên: `cargo test --workspace`, clippy `-D warnings`, fmt, và
 Chưa triển khai Table/Equation Designer, semantic completion, Git, plugin/MCP hay AI mới chỉ vì
 bảng roadmap của reviewer đề xuất. Đây là backlog cần chốt phạm vi riêng; không rewrite stack,
 không self-built typesetting engine, không mở rộng cloud/collaboration và không cam kết mốc v0.2.
+
+## 1.2. Preview 4 — backlog đã xác minh (2026-12-10)
+
+Đối chiếu báo cáo review cập nhật ngày 10/12 do người dùng cung cấp (bản cá nhân, không kèm
+trong repo) với source tại `e300e5f`. Điểm số/roadmap trong review là nhận định định tính; chỉ các finding dưới đây đã được
+xác nhận trong code và cần regression khi sửa. Một backlog duy nhất, ưu tiên rủi ro dữ liệu
+trước polish:
+
+1. **P0 — QA-01/02 (release gate).** Smoke cài đặt ba OS trên máy sạch + recovery/autosave qua
+   crash thật, gồm `v0.1.0-preview.3` đã publish. IME/accessibility là **QA-03 riêng (P1)**,
+   không gộp vào gate cài đặt.
+2. **P1 — F01 PDF freshness.** Theo đúng thiết kế ở §1.1 mục 6 (không phải mục 6 của tài liệu):
+   `SessionBuilt { build_revision }` và `OnDisk { modified, source_fingerprint }`; nhãn
+   Up-to-date/Outdated/Unverified; giữ last-good PDF khi build lỗi; Export PDF cũ vẫn được phép
+   nhưng có cảnh báo/xác nhận; SyncTeX chỉ dùng khi khớp fingerprint.
+3. **P1 — F04 Trash active session.** Chặn Trash project đang mở hoặc đi qua close guard; Cancel
+   không đổi metadata; Archive vẫn làm việc nếu giải thích rõ; mọi thao tác metadata-only.
+4. **P1 — F02 Resume vs Back to editor.** Một `OpenProject`/`ReturnToEditor` có semantics rõ,
+   refresh scan và empty-tab policy thống nhất; giữ buffer khi Cancel.
+5. **P1 — ED-01 external changes.** Phát hiện file đổi ngoài editor, không silent overwrite;
+   reload/merge policy và recovery tương tác đúng.
+6. **P1 — QA-03 IME/accessibility.** fcitx5/IBus Telex, Orca/NVDA/VoiceOver, HiDPI và
+   multi-monitor trên package thật.
+7. **P2 — F06 command registry.** Một bảng lệnh cho palette/menu/shortcut/toolbar với enable
+   predicate và handler; shortcut Dashboard/Editor nhất quán, không xuyên dialog.
+8. **P2 — F07 bounded PDF load.** Regular-file/identity check, bounded hoặc worker load, hủy và
+   stale-result guard; đo RGB/RAM trước khi đặt budget.
+9. **P2 — F03 scan performance.** Đo 100/1.000/4.000 file và I/O chậm; chỉ tối ưu sau khi có số.
+10. **P2 — F05 bulk actions.** Archive/Unarchive/Trash/Restore/Remove theo section và trạng thái
+    record; mixed selection có chính sách; đổi filter không tác động item ẩn.
+11. **P2 — Workspace identity + bibliography buffer.** Token nhận dạng project trong snapshot để
+    không khôi phục nhầm project tạo lại cùng path; `\cite` thấy entry trong `.bib` đang mở.
+12. **P2 — Linux packaging CI.** Build/extract `.deb`, `typesetcraft-cli --version`,
+    `desktop-file-validate`; nâng action Node 24 (checkout/upload-artifact/cache).
+13. **P3 — WIZ/DASH/TPL/ARCH/ED-02.** Inline wizard validation, Recent/Favorites, template nhiều
+    file/rendered preview có license, tách application lifecycle theo trách nhiệm, Equation/Table
+    Designer.
+
+Bảng xác minh F01–F07 (đã đọc code, không chỉ đọc review):
+
+| ID | Bằng chứng tại `e300e5f` |
+|---|---|
+| F01 | `pdf_pane.rs` dùng `last_good_pdf().or(main.pdf)`; Export gate `loaded_pdf`, không có provenance/stale |
+| F02 | `DashboardAction::Resume` chỉ đổi `screen`; click project đi `resume_project` có refresh/empty-tab |
+| F03 | `resume_project` gọi `Project::open_with_main` nhiều lần; mở project còn preflight + refresh |
+| F04 | `can_open` chặn record trashed nhưng Back to editor bỏ qua policy session/record |
+| F05 | Bulk Archive/Trash hiện ở mọi section, không theo trạng thái record |
+| F06 | Dashboard return trước shortcut handler; menu/palette/shortcut chưa chung bảng lệnh |
+| F07 | `std::fs::read` toàn bộ PDF, kể cả PDF adopt trên đĩa, không bound/identity |
+
+Gate: `cargo test --workspace`, clippy `-D warnings`, fmt,
+`REQUIRE_SNAPSHOTS=1 sh scripts/ui-check.sh`; mọi thay đổi PDF/recovery phải có regression.
 
 ## 2. Ngôn ngữ thiết kế đích
 
