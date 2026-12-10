@@ -273,6 +273,10 @@ trước polish:
    native manual QA còn mở.
 5. **P1 — ED-01 external changes.** Phát hiện file đổi ngoài editor, không silent overwrite;
    reload/merge policy và recovery tương tác đúng.
+   **Baseline đã kiểm (2026-12-10):** engine Save đã so nội dung disk với `original`/buffer,
+   từ chối external edit và deletion thay vì overwrite/recreate; thêm regression kiểm dirty
+   text/revision và disk giữ nguyên. Đây chưa phải ED-01 hoàn chỉnh: background detection,
+   clean reload, compare/keep mine/take theirs/save copy UI và save-race guarantees còn mở.
 6. **P1 — QA-03 IME/accessibility.** fcitx5/IBus Telex, Orca/NVDA/VoiceOver, HiDPI và
    multi-monitor trên package thật.
 7. **P2 — F06 command registry.** Một bảng lệnh cho palette/menu/shortcut/toolbar với enable

@@ -2580,6 +2580,28 @@ mod tests {
     }
 
     #[test]
+    fn external_changes_and_deletion_never_overwrite_dirty_source_on_save() {
+        let root = tempfile::tempdir().unwrap();
+        let main = root.path().join("main.tex");
+        fs::write(&main, "original").unwrap();
+        let mut session = Session::new();
+        session.open_project(root.path()).unwrap();
+        session.execute("file.insert", &json!({"text":"unsaved "})).unwrap();
+        let revision = session.revision();
+        fs::write(&main, "external").unwrap();
+        assert!(matches!(session.save_active(), Err(EngineError::SourceChanged(_))));
+        assert_eq!(fs::read_to_string(&main).unwrap(), "external");
+        assert_eq!(session.active_document().unwrap().text, "unsaved original");
+        assert!(session.active_document().unwrap().dirty);
+        assert_eq!(session.revision(), revision);
+        fs::remove_file(&main).unwrap();
+        assert!(session.save_all().is_err());
+        assert!(!main.exists());
+        assert_eq!(session.active_document().unwrap().text, "unsaved original");
+        assert!(session.active_document().unwrap().dirty);
+    }
+
+    #[test]
     fn save_failure_keeps_the_unsaved_buffer() {
         let root = tempfile::tempdir().unwrap();
         let main = root.path().join("main.tex");
