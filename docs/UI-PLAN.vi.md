@@ -276,7 +276,12 @@ trước polish:
    **Baseline đã kiểm (2026-12-10):** engine Save đã so nội dung disk với `original`/buffer,
    từ chối external edit và deletion thay vì overwrite/recreate; thêm regression kiểm dirty
    text/revision và disk giữ nguyên. Đây chưa phải ED-01 hoàn chỉnh: background detection,
-   clean reload, compare/keep mine/take theirs/save copy UI và save-race guarantees còn mở.
+   compare/keep mine/take theirs/save copy UI và save-race guarantees còn mở.
+   **Engine clean reload:** thêm `reload_clean_document(index)`; nội dung không đổi là no-op,
+   thay đổi cập nhật original/text/revision và indexes; dirty/deleted/unreadable giữ buffer.
+   Regression Unicode/dirty/deletion, workspace tests/clippy/fmt đạt, diff review không finding.
+   Chưa nối polling/UI: phải reset editor undo state đúng khi apply external reload để tránh
+   undo vô tình phục hồi nguồn cũ; không tự bật reload mỗi frame.
 6. **P1 — QA-03 IME/accessibility.** fcitx5/IBus Telex, Orca/NVDA/VoiceOver, HiDPI và
    multi-monitor trên package thật.
 7. **P2 — F06 command registry.** Một bảng lệnh cho palette/menu/shortcut/toolbar với enable

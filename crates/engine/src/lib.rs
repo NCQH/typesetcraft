@@ -1243,6 +1243,29 @@ impl Session {
         Ok(index)
     }
 
+    /// Reload a clean document after an external edit. Dirty buffers are never discarded.
+    /// Returns whether content changed; deletion/read failure preserves the existing buffer.
+    pub fn reload_clean_document(&mut self, index: usize) -> Result<bool> {
+        let document = self.documents.get(index).ok_or(EngineError::NoProject)?;
+        if document.dirty {
+            return Err(EngineError::SourceChanged(document.path.clone()));
+        }
+        if document.path.canonicalize().ok().as_deref() != Some(document.path.as_path()) {
+            return Err(EngineError::SourceChanged(document.path.clone()));
+        }
+        let text = self.project.as_ref().ok_or(EngineError::NoProject)?.read_text(&document.path)?;
+        if text == document.text {
+            return Ok(false);
+        }
+        let document = &mut self.documents[index];
+        document.original.clone_from(&text);
+        document.text = text;
+        self.revision = self.revision.wrapping_add(1);
+        self.refresh_labels();
+        self.refresh_bibliography();
+        Ok(true)
+    }
+
     pub fn save_active(&mut self) -> Result<()> {
         let index = self.active.ok_or(EngineError::NoProject)?;
         self.save_document(index)
@@ -2577,6 +2600,33 @@ mod tests {
         assert!(matches!(session.open_project(new.path()), Err(EngineError::UnsavedChanges)));
         assert!(session.execute("project.open", &json!({ "path": new.path(), "discard": true })).is_err());
         assert!(session.active_document().is_some_and(|document| document.dirty && document.text == "unsaved original"));
+    }
+
+    #[test]
+    fn clean_reload_tracks_external_content_without_discarding_dirty_or_deleted_buffers() {
+        let root = tempfile::tempdir().unwrap();
+        let main = root.path().join("main.tex");
+        fs::write(&main, "original").unwrap();
+        let mut session = Session::new();
+        session.open_project(root.path()).unwrap();
+        assert!(!session.reload_clean_document(0).unwrap());
+        let revision = session.revision();
+        fs::write(&main, "external tiếng Việt").unwrap();
+        assert!(session.reload_clean_document(0).unwrap());
+        assert_eq!(session.active_document().unwrap().text, "external tiếng Việt");
+        assert!(!session.active_document().unwrap().dirty);
+        assert_ne!(session.revision(), revision);
+        assert!(!session.reload_clean_document(0).unwrap());
+        fs::remove_file(&main).unwrap();
+        assert!(session.reload_clean_document(0).is_err());
+        assert_eq!(session.active_document().unwrap().text, "external tiếng Việt");
+        fs::write(&main, "external tiếng Việt").unwrap();
+        session.execute("file.insert", &json!({"text":"unsaved "})).unwrap();
+        fs::write(&main, "another external edit").unwrap();
+        assert!(matches!(session.reload_clean_document(0), Err(EngineError::SourceChanged(_))));
+        assert_eq!(session.active_document().unwrap().text, "unsaved external tiếng Việt");
+        assert!(session.active_document().unwrap().dirty);
+        assert_eq!(fs::read_to_string(main).unwrap(), "another external edit");
     }
 
     #[test]
