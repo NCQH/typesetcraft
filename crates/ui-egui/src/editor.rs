@@ -113,6 +113,37 @@ impl TypesetCraftApp {
         self.insert_text_at_cursor(source);
     }
 
+    /// Semantic details for the citation or reference under the caret.
+    pub(crate) fn open_semantic_info(&mut self) {
+        let result = match self.session.execute("semantic.hover", &serde_json::json!({ "offset": self.cursor_char })) {
+            Ok(value) => value,
+            Err(error) => {
+                self.notify_error(error.to_string());
+                return;
+            }
+        };
+        let text = match &result["result"] {
+            serde_json::Value::Null => i18n::t("Nothing under the caret.").to_owned(),
+            value if value["kind"] == "citation" => format!(
+                "{} ({})\n{}\n{}:{}",
+                value["title"].as_str().unwrap_or("Untitled"),
+                value["year"].as_str().unwrap_or(""),
+                value["author"].as_str().unwrap_or(""),
+                value["file"].as_str().unwrap_or(""),
+                value["line"].as_u64().unwrap_or(0)
+            ),
+            value => {
+                let key = value["key"].as_str().unwrap_or_default();
+                if value["defined"].as_bool() == Some(true) {
+                    i18n::tf("Label {key} is defined in the project.", &[("key", key)])
+                } else {
+                    i18n::tf("Label {key} is not defined in the project.", &[("key", key)])
+                }
+            }
+        };
+        self.dialogs.open(dialogs::AppDialog::SemanticInfo { text });
+    }
+
     /// Compile one built-in template in a throwaway folder and show its first page.
     pub(crate) fn render_template_preview(&mut self, ctx: &egui::Context, kind: TemplateKind) {
         let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |age| age.as_nanos());

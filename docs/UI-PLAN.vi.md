@@ -765,8 +765,9 @@ tích hợp GUI.
 
 **TC04 semantic v1 (2026-12-11):** dùng lại `nav::target` (LaTeX + Typst) và command
 `semantic.hover`/`semantic.definition` trả kết quả revision-tagged từ bibliography live và label
-index (citation → title/author/year/file/line, reference → defined). Chưa UI hover/tooltip, chưa
-hover cho macro khác, chưa provider ngoài (`retex-lsp`/Tinymist vẫn chờ quyết định dependency).
+index (citation → title/author/year/file/line, reference → defined); View → Symbol info hiển thị kết quả
+theo caret. Chưa tooltip theo chuột/hover cho macro khác, chưa provider ngoài
+(`retex-lsp`/Tinymist vẫn chờ quyết định dependency).
 
 **TC05 POC status (2026-12-11):** docs.rs `retex 2.10.4` xác nhận API `Retex::new().compile(&str)`
 → `Document::pdf()`/`errors()`, worker riêng qua `Worker`. POC isolated (`=2.10.4`,
@@ -807,7 +808,7 @@ toàn bộ acceptance hay native QA.
 | TC01 | Increment: shortcut dùng chung `run_command`/predicate với palette (F06). Chưa typed ID/JSON adapter, toolbar/menu chưa chung catalog |
 | TC02 | Increment: engine Save chặn overwrite; UI ED-01 detect/compare/conflict/clean reload. Three-way merge v2 chưa làm |
 | TC03 | Transaction lite: revision + before/after + undo một bước (rename dùng). Chưa Rope, marks, origin tags, UTF-16, migration editor |
-| TC04 | Cross-file completion/definition hiện có + semantic hover/definition command revision-tagged; chưa UI hover, chưa provider adapter ngoài |
+| TC04 | Cross-file completion/definition + semantic hover/definition + dialog Symbol info; chưa hover-theo-chuột/provider adapter ngoài |
 | TC05 | POC chưa chạy: permission chạy external code bị chặn và TeX Live local 2023 < yêu cầu 2025/2026; API/docs đã kiểm, chưa thêm dependency |
 | TC06 | Heading/table-cell structured edits theo byte range + transaction, randomized range/fuzz test; chưa roundtrip Visual, math/graphic structured edit |
 | TC07 | Insert-only Table designer + sửa cell bảng có sẵn theo byte range (v1); chưa thêm/xoá hàng/cột, alignment/booktabs editor |

@@ -112,6 +112,9 @@ pub(crate) enum AppDialog {
     TemplatePreview {
         texture: egui::TextureHandle,
     },
+    SemanticInfo {
+        text: String,
+    },
     Comments {
         list: Vec<crate::comments_store::Comment>,
         stale: Vec<bool>,
@@ -240,6 +243,7 @@ impl AppDialog {
             AppDialog::Snippets { .. } => "snippets",
             AppDialog::Comments { .. } => "comments",
             AppDialog::TemplatePreview { .. } => "template-preview",
+            AppDialog::SemanticInfo { .. } => "semantic-info",
             AppDialog::Template { .. } => TEMPLATE,
             AppDialog::Symbol { .. } => SYMBOL,
             AppDialog::Confirmation { .. } => CONFIRMATION,
@@ -279,6 +283,7 @@ impl AppDialog {
             AppDialog::Snippets { .. } => t("Snippets").to_owned(),
             AppDialog::Comments { .. } => t("Comments").to_owned(),
             AppDialog::TemplatePreview { .. } => t("Template preview").to_owned(),
+            AppDialog::SemanticInfo { .. } => t("Symbol info").to_owned(),
             AppDialog::Template { .. } => t("New from template").to_owned(),
             AppDialog::Symbol { .. } => t("Insert symbol").to_owned(),
             AppDialog::Confirmation { title, .. } => title.clone(),
@@ -1726,6 +1731,14 @@ impl AppDialog {
                 let size = texture.size_vec2();
                 let width = size.x.min(ui.available_width()).max(1.0);
                 ui.image((texture.id(), egui::vec2(width, size.y * width / size.x.max(1.0))));
+                if crate::components::button(ui, t("Close"), crate::components::Kind::Secondary).clicked() {
+                    cancelled = true;
+                }
+            }
+            AppDialog::SemanticInfo { text } => {
+                egui::ScrollArea::vertical().id_salt("semantic-info").max_height(200.0).show(ui, |ui| {
+                    ui.add(egui::Label::new(egui::RichText::new(text.as_str()).monospace()).wrap());
+                });
                 if crate::components::button(ui, t("Close"), crate::components::Kind::Secondary).clicked() {
                     cancelled = true;
                 }

@@ -719,3 +719,7 @@
 	Render	Kết xuất
 	First page of the compiled template.	Trang đầu của mẫu đã biên dịch.
 	Could not render the template: {error}	Không kết xuất được mẫu: {error}
+	Symbol info	Thông tin ký hiệu
+	Nothing under the caret.	Không có gì dưới con trỏ.
+	Label {key} is defined in the project.	Nhãn {key} có trong dự án.
+	Label {key} is not defined in the project.	Nhãn {key} không có trong dự án.

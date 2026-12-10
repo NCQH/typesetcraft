@@ -651,6 +651,10 @@ impl TypesetCraftApp {
             ui.close();
         }
         components::menu_separator(ui);
+        if components::menu_item(ui, i18n::t("Symbol info"), self.session.active_document().is_some()).clicked() {
+            self.open_semantic_info();
+            ui.close();
+        }
         if components::menu_item(ui, i18n::t("Comments…"), self.session.project().is_some()).clicked() {
             self.open_comments();
             ui.close();
