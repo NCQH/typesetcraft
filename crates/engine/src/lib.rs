@@ -1704,6 +1704,18 @@ impl Session {
                 self.write_recovery(Some(index), true)?;
                 Ok(json!({ "closed": self.close_document_with_discard(index, discard) }))
             }
+            "file.compare_disk" => {
+                let document = self.active_document().ok_or(EngineError::NoProject)?;
+                if document.path.canonicalize().ok().as_deref() != Some(document.path.as_path()) {
+                    return Err(EngineError::SourceChanged(document.path.clone()));
+                }
+                let disk = self.project.as_ref().ok_or(EngineError::NoProject)?.read_text(&document.path)?;
+                Ok(json!({
+                    "path": document.path, "revision": self.revision,
+                    "base": document.original, "ours": document.text, "theirs": disk,
+                    "dirty": document.dirty,
+                }))
+            }
             "file.reload_clean" => {
                 let index = self.active.ok_or(EngineError::NoProject)?;
                 let changed = self.reload_clean_document(index)?;
@@ -2523,6 +2535,7 @@ pub fn commands() -> &'static [(&'static str, &'static str)] {
         ("file.open", "Open File"),
         ("file.close", "Close File"),
         ("file.close_all", "Close All Files"),
+        ("file.compare_disk", "Compare File with Disk"),
         ("file.reload_clean", "Reload Clean File"),
         ("file.save", "Save"),
         ("file.save_all", "Save All"),
@@ -2663,6 +2676,11 @@ mod tests {
         session.execute("file.insert", &json!({"text":"unsaved "})).unwrap();
         let revision = session.revision();
         fs::write(&main, "external").unwrap();
+        let comparison = session.execute("file.compare_disk", &json!({})).unwrap();
+        assert_eq!(comparison["base"], "original");
+        assert_eq!(comparison["ours"], "unsaved original");
+        assert_eq!(comparison["theirs"], "external");
+        assert_eq!(session.revision(), revision);
         assert!(matches!(session.save_active(), Err(EngineError::SourceChanged(_))));
         assert_eq!(fs::read_to_string(&main).unwrap(), "external");
         assert_eq!(session.active_document().unwrap().text, "unsaved original");
