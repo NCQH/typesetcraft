@@ -722,9 +722,9 @@ trong `.bib` hay DOI/duplicate tooling.
 **TC06 structured heading v1 (2026-12-11):** View → Headings… liệt kê heading LaTeX với byte
 range chính xác của title (optional short title/nested braces/comment đều xử lý); rename chỉ
 thay range đó qua transaction, giữ nguyên mọi byte khác, chặn range stale/brace lệch/newline;
-có test engine + UI, disk chỉ đổi khi Save. Thêm regression 60 lượt rename giả lập kiểm mọi
-range sau mỗi edit. Chưa table/math/graphic structured edit, chưa fuzz/random document đầy đủ,
-chưa roundtrip Visual.
+có test engine + UI, disk chỉ đổi khi Save. Thêm regression 60 lượt rename giả lập kiểm mọi range sau mỗi edit, và fuzz 200 tài liệu ngẫu
+nhiên cho heading/table/preflight (range luôn trong biên và đúng UTF-8). Chưa table/math/
+graphic structured edit đầy đủ, chưa roundtrip Visual.
 
 **TC12 snippets v1 (2026-12-11):** Insert → Snippets… quản lý snippet local trong
 `snippets.json` ở thư mục recovery (bounded 256 KiB/200 mục, ghi atomic), chèn tại cursor với
@@ -789,7 +789,7 @@ toàn bộ acceptance hay native QA.
 | TC03 | Transaction lite: revision + before/after + undo một bước (rename dùng). Chưa Rope, marks, origin tags, UTF-16, migration editor |
 | TC04 | Chưa thêm provider/dependency; workspace completion/definition hiện có vẫn là fallback. Cần license/architecture quyết định cho retex-lsp/Tinymist |
 | TC05 | Chặn: cần POC external worker + toàn bộ dependency/NOTICE review; chưa thêm `retex` vào workspace |
-| TC06 | Heading rename theo byte range + transaction (v1); chưa table/math/graphic structured edit, chưa fuzz/property test |
+| TC06 | Heading/table-cell structured edits theo byte range + transaction, randomized range/fuzz test; chưa roundtrip Visual, math/graphic structured edit |
 | TC07 | Insert-only Table designer + sửa cell bảng có sẵn theo byte range (v1); chưa thêm/xoá hàng/cột, alignment/booktabs editor |
 | TC08 | Insert-only Equation designer (ED-02); chưa live preview trong dialog |
 | TC09 | Figure designer insert-only, path/existence guard, compile smoke |

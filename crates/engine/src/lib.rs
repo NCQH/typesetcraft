@@ -3692,6 +3692,50 @@ mod tests {
     }
 
     #[test]
+    fn scanners_never_return_out_of_bounds_ranges_on_random_documents() {
+        const TOKENS: [&str; 16] = [
+            "\\section{",
+            "\\subsection*{A \\textbf{b}",
+            "}",
+            "text ",
+            "$x & y$ ",
+            "% comment\n",
+            "\\begin{tabular}{ll}\n",
+            "\\end{tabular}\n",
+            "a & b \\\\ ",
+            "\\toprule ",
+            "\\cite{one, two} ",
+            "\\ref{fig:x} ",
+            "\\includegraphics[width=2cm]{a_b.png} ",
+            "the the ",
+            "\\begin{equation} ",
+            "\\end{equation} ",
+        ];
+        let mut seed = 0x2545f4914f6cdd1d_u64;
+        for _ in 0..200 {
+            let mut text = String::new();
+            for _ in 0..80 {
+                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                text.push_str(TOKENS[(seed as usize) % TOKENS.len()]);
+            }
+            let len = text.len();
+            for heading in headings::scan(&text) {
+                assert!(heading.start <= heading.end && heading.end <= len, "{heading:?}");
+                assert!(text.is_char_boundary(heading.start) && text.is_char_boundary(heading.end));
+            }
+            for table in tables::scan(&text) {
+                assert!(table.start <= table.end && table.end <= len);
+                for cell in table.cells {
+                    assert!(cell.start <= cell.end && cell.end <= len);
+                    assert!(text.is_char_boundary(cell.start) && text.is_char_boundary(cell.end));
+                }
+            }
+            let _ = preflight::findings(&text);
+            let _ = preflight::doubled_words(&text);
+        }
+    }
+
+    #[test]
     fn structured_edits_keep_scanned_ranges_valid_across_many_titles() {
         let root = tempfile::tempdir().unwrap();
         let mut source = String::from("\\documentclass{article}\n");

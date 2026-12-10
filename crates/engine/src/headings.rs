@@ -1,6 +1,7 @@
 //! LaTeX sectioning headings with the exact byte range of their title, for structured edits
 //! that change only the title and leave every other byte alone.
 
+#[derive(Debug)]
 pub struct Heading {
     pub line: u32,
     pub level: u8,
