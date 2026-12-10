@@ -1699,7 +1699,6 @@ impl TypesetCraftApp {
     fn run_build(&mut self) {
         // Capture before the compiler starts: a save during the build must leave the PDF Outdated.
         let fingerprint = self.session.project().map(pdf_pane::pdf_fingerprint);
-        self.pdf_build_fingerprint = None;
         match self.session.execute("build.run", &serde_json::json!({ "trusted": self.build_trusted })) {
             Ok(_) => {
                 self.pdf_build_fingerprint = fingerprint;

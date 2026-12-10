@@ -269,6 +269,14 @@ fn dashboard_same_project_selection_resumes_dirty_session_without_guard() {
 }
 
 #[test]
+fn rejected_build_keeps_existing_build_fingerprint() {
+    let mut app = TypesetCraftApp::empty();
+    app.pdf_build_fingerprint = Some("existing-build".to_string());
+    app.run_build();
+    assert_eq!(app.pdf_build_fingerprint, Some("existing-build".to_string()));
+}
+
+#[test]
 fn explicit_clean_reload_clears_source_undo_and_preserves_dirty_buffers() {
     let root = tempfile::tempdir().unwrap();
     let main = root.path().join("main.tex");
