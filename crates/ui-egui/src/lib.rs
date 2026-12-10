@@ -632,6 +632,8 @@ pub struct TypesetCraftApp {
     pane_layout: PaneLayout,
     /// Full-window PDF presentation; Escape returns to the previous layout.
     presenting: bool,
+    /// Presenter notes for the frame mapped to the visible PDF page, when available.
+    slide_notes: Option<String>,
     presenting_return: Option<(PaneLayout, RightTab)>,
     editor_font_size: f32,
     halt_on_error: bool,
@@ -840,6 +842,7 @@ impl TypesetCraftApp {
             math_preview: math_preview::MathPreview::default(),
             pane_layout: PaneLayout::Split,
             presenting: false,
+            slide_notes: None,
             presenting_return: None,
             editor_font_size: 13.0,
             halt_on_error: false,

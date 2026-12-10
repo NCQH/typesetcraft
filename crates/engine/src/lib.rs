@@ -40,6 +40,7 @@ mod recovery;
 mod rewrite;
 mod search;
 mod setup;
+mod slides;
 mod spell;
 mod tables;
 mod zipread;
@@ -2192,6 +2193,23 @@ impl Session {
                 self.apply_transaction(vec![BufferEdit { path, before, after }])?;
                 Ok(json!({ "text": text.trim() }))
             }
+            "slides.notes" => {
+                let page = params.get("page").and_then(Value::as_u64).and_then(|value| u32::try_from(value).ok()).unwrap_or(1);
+                let x = params.get("x").and_then(Value::as_f64).unwrap_or(0.0) as f32;
+                let y = params.get("y").and_then(Value::as_f64).unwrap_or(0.0) as f32;
+                let Some(point) = self.sync_inverse(page, x, y) else {
+                    return Ok(json!({ "line": Value::Null, "notes": [] }));
+                };
+                let text = self
+                    .documents
+                    .iter()
+                    .find(|document| document.path == point.file)
+                    .map(|document| document.text.clone())
+                    .or_else(|| self.project.as_ref().and_then(|project| project.read_text(&point.file).ok()));
+                let notes = text.map(|text| slides::notes_in_frame(&text, point.line)).unwrap_or_default();
+                let relative = self.project.as_ref().map(|project| project.relative(&point.file));
+                Ok(json!({ "file": relative, "line": point.line, "notes": notes }))
+            }
             "semantic.hover" | "semantic.definition" => {
                 let offset = params
                     .get("offset")
@@ -3085,6 +3103,7 @@ pub fn commands() -> &'static [(&'static str, &'static str)] {
         ("project.import_zip", "Import Project from ZIP"),
         ("tables.cells", "List Table Cells"),
         ("tables.set_cell", "Set Table Cell"),
+        ("slides.notes", "Presenter Notes for Page"),
         ("semantic.hover", "Semantic Hover"),
         ("semantic.definition", "Semantic Definition"),
         ("headings.list", "List Section Headings"),

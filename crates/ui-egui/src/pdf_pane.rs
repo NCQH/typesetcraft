@@ -206,6 +206,16 @@ impl TypesetCraftApp {
             }
             PdfFreshness::UpToDate | PdfFreshness::Unknown => {}
         }
+        if self.presenting
+            && let Some(notes) = self.slide_notes.clone()
+        {
+            Frame::new().fill(theme::tokens(ui).raised).inner_margin(Margin::symmetric(theme::spacing::SM as i8, theme::spacing::XS as i8)).show(
+                ui,
+                |ui| {
+                    ui.add(egui::Label::new(egui::RichText::new(notes).small().color(theme::tokens(ui).text_secondary)).wrap());
+                },
+            );
+        }
         self.pdf.body(ui, !self.is_typst());
         if let Some((page, x, y)) = self.pdf.take_click()
             && self.sync_ready()
@@ -481,6 +491,7 @@ impl TypesetCraftApp {
         self.right_tab = RightTab::Preview;
         self.presenting = true;
         ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
+        self.refresh_slide_notes();
     }
 
     pub(crate) fn stop_presenting(&mut self, ctx: &egui::Context) {
@@ -492,6 +503,7 @@ impl TypesetCraftApp {
             self.pane_layout = layout;
             self.right_tab = tab;
         }
+        self.slide_notes = None;
         ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
     }
 
@@ -509,7 +521,24 @@ impl TypesetCraftApp {
         } else if key(egui::Key::End) {
             self.pdf.go_to_page(self.pdf.page_count());
         }
+        self.refresh_slide_notes();
         ctx.request_repaint();
+    }
+
+    /// Notes for the frame SyncTeX maps to the visible page, if any.
+    fn refresh_slide_notes(&mut self) {
+        let Some((page, x, y)) = self.pdf.view_anchor() else {
+            self.slide_notes = None;
+            return;
+        };
+        let Ok(value) = self.session.execute("slides.notes", &serde_json::json!({ "page": page, "x": x, "y": y })) else {
+            self.slide_notes = None;
+            return;
+        };
+        self.slide_notes = value["notes"]
+            .as_array()
+            .map(|notes| notes.iter().filter_map(|note| note.as_str()).collect::<Vec<_>>().join("\n"))
+            .filter(|notes| !notes.is_empty());
     }
 
     pub(crate) fn sync_forward(&mut self) {

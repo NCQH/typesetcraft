@@ -747,8 +747,10 @@ chưa cache thumbnail/gallery.
 
 **TC14 presenter lite (2026-12-11):** View → Present (khi PDF đã nạp) chuyển fullscreen +
 PDF-only, giữ layout/tab cũ để Escape khôi phục; Arrow/Page/Space/Home/End điều hướng trang,
-Escape thoát. Thumbnail page overview đã có sẵn trong PDF pane. Chưa presenter notes,
-overlay/Beamer macro grouping hay mapping source↔slide.
+Escape thoát. Thumbnail page overview đã có sẵn trong PDF pane. **Notes v1:** khi present, dùng
+SyncTeX inverse từ page đang xem để tìm frame chứa dòng nguồn và hiện các `\note{...}` của frame
+đó ở dải trên cùng; không map được hoặc không có note thì ẩn. Chưa overlay grouping chính xác
+hay presenter cửa sổ riêng.
 
 **TC15 local Git v1 (2026-12-11):** File → Version control… chạy `git` CLI cục bộ
 (status/init/commit) với `GIT_TERMINAL_PROMPT=0`; không push/pull/credential. Init chỉ khi bấm
@@ -818,7 +820,7 @@ toàn bộ acceptance hay native QA.
 | TC11 | Rename key preview/confirm/apply trong buffer mở, transaction + undo; chưa rename file chưa mở/`.bib` entry |
 | TC12 | Line comment/folding/search, literal replace có preview/transaction, custom snippets local; chưa regex, multi-cursor/Vim |
 | TC13 | Multi-file Report/Book, provenance/license, ZIP import, rendered first-page preview; chưa gallery thumbnail cache |
-| TC14 | Presenter fullscreen + page keys, thumbnail overview có sẵn; chưa notes/overlay mapping/source↔slide |
+| TC14 | Presenter fullscreen + page keys + notes theo SyncTeX frame, thumbnail overview; chưa overlay grouping/cửa sổ presenter riêng |
 | TC15 | Local Git status/init/commit qua `git` CLI, opt-in, chặn repo cha; chưa diff/branch/history/ignore/remote |
 | TC16 | Comment local + quote anchor/stale marker, resolve/delete, jump tới line, lưu JSON; chưa anchor dời theo edit |
 | TC17 | MCP read-only stdio (project_info/list_files/search) + CLI; chưa write/build tool, permission roots/audit, GUI |
