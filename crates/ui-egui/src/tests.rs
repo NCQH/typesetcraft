@@ -126,6 +126,29 @@ fn new_project_conflicts_and_invalid_config_leave_files_untouched() {
 }
 
 #[test]
+fn table_cell_edit_from_the_dialog_changes_only_that_cell() {
+    let root = tempfile::tempdir().unwrap();
+    let source = "\\begin{tabular}{ll}\nName & A \\& B \\\\\n\\end{tabular}\n";
+    std::fs::write(root.path().join("main.tex"), source).unwrap();
+    let mut app = TypesetCraftApp::empty();
+    assert!(app.open_project(root.path().to_path_buf(), None, false));
+    let value = app.session.execute("tables.cells", &serde_json::json!({})).unwrap();
+    let cell = &value["tables"][0]["cells"][0];
+    app.apply_dialog(
+        &host_context(),
+        craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::SetTableCell {
+            start: cell["start"].as_u64().unwrap() as usize,
+            end: cell["end"].as_u64().unwrap() as usize,
+            original: "Name".into(),
+            text: "Title".into(),
+        }),
+        None,
+    );
+    assert_eq!(app.session.active_document().unwrap().text, "\\begin{tabular}{ll}\nTitle & A \\& B \\\\\n\\end{tabular}\n");
+    assert_eq!(std::fs::read_to_string(root.path().join("main.tex")).unwrap(), source);
+}
+
+#[test]
 fn heading_rename_from_the_dialog_changes_only_the_title() {
     let root = tempfile::tempdir().unwrap();
     std::fs::write(root.path().join("main.tex"), "\\documentclass{article}\n\\section{One}\nText\n").unwrap();

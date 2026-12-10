@@ -377,7 +377,13 @@ trước polish:
     mới** tại cursor qua `file.insert`; không sửa bảng/công thức có sẵn, không auto-apply.
     Có unit test source/escape/limit; Typst vẫn dùng snippet; chưa có live preview trong dialog
     và chưa edit cell của bảng đang có (cần TC06 roundtrip).
-    **TC09 Figure designer (2026-12-11):** Insert → Figure designer… (LaTeX): chọn ảnh qua
+    **TC07 table cell v1 (2026-12-11):** View → Table cells… liệt kê cell của `tabular`/
+`tabular*`/`tabularx`/`array` với byte range chính xác (tôn trọng `\&`, `$…$`, brace depth,
+rule rows; bỏ qua bảng lồng nhau). Sửa một cell chỉ thay range đó qua transaction; chặn
+newline/`&` chưa escape/brace lệch/stale; có test engine + UI. Chưa thêm/xoá hàng/cột, chưa
+alignment/booktabs editor, chưa Typst table.
+
+**TC09 Figure designer (2026-12-11):** Insert → Figure designer… (LaTeX): chọn ảnh qua
     file picker và lưu path project-relative, caption/label, width full/half/natural;
     `\includegraphics{\detokenize{…}}` để tên có `_`/space vẫn đọc được. Path tuyệt đối/`..`
     bị chặn trong dialog; app kiểm ảnh tồn tại và nằm trong root (canonicalize) trước khi chèn.

@@ -96,6 +96,12 @@ pub(crate) enum AppDialog {
         selected: Option<usize>,
         title: String,
     },
+    TableCells {
+        file: String,
+        cells: Vec<TableCellRow>,
+        selected: Option<usize>,
+        text: String,
+    },
     Template {
         focus: bool,
     },
@@ -212,6 +218,7 @@ impl AppDialog {
             AppDialog::RenameCitation { .. } => "rename-citation",
             AppDialog::ReplaceInProject { .. } => "replace-project",
             AppDialog::Headings { .. } => "headings",
+            AppDialog::TableCells { .. } => "table-cells",
             AppDialog::Template { .. } => TEMPLATE,
             AppDialog::Symbol { .. } => SYMBOL,
             AppDialog::Confirmation { .. } => CONFIRMATION,
@@ -247,6 +254,7 @@ impl AppDialog {
             AppDialog::RenameCitation { .. } => t("Rename citation key").to_owned(),
             AppDialog::ReplaceInProject { .. } => t("Replace in open files").to_owned(),
             AppDialog::Headings { .. } => t("Section headings").to_owned(),
+            AppDialog::TableCells { .. } => t("Table cells").to_owned(),
             AppDialog::Template { .. } => t("New from template").to_owned(),
             AppDialog::Symbol { .. } => t("Insert symbol").to_owned(),
             AppDialog::Confirmation { title, .. } => title.clone(),
@@ -279,6 +287,17 @@ pub(crate) struct HeadingRow {
     pub line: u32,
     pub level: u8,
     pub title: String,
+    pub start: usize,
+    pub end: usize,
+}
+
+/// One editable table cell with its exact source range.
+#[derive(Clone)]
+pub(crate) struct TableCellRow {
+    pub table: usize,
+    pub row: usize,
+    pub column: usize,
+    pub text: String,
     pub start: usize,
     pub end: usize,
 }
@@ -330,6 +349,7 @@ pub(crate) enum AppDialogResult {
     RenameCitation(String, String),
     ReplaceProject(String, String),
     RenameHeading { start: usize, end: usize, original: String, title: String },
+    SetTableCell { start: usize, end: usize, original: String, text: String },
     Setup(crate::setup_view::SetupAction),
 }
 
@@ -369,6 +389,7 @@ impl AppDialogResult {
             AppDialogResult::RenameCitation(..) => "rename-citation",
             AppDialogResult::ReplaceProject(..) => "replace-project",
             AppDialogResult::RenameHeading { .. } => "headings",
+            AppDialogResult::SetTableCell { .. } => "table-cells",
             AppDialogResult::Cite(_) => CITE,
             AppDialogResult::BibImport(_) => BIB_IMPORT,
             AppDialogResult::ZoteroFetch | AppDialogResult::Zotero(_) => ZOTERO,
@@ -1547,6 +1568,55 @@ impl AppDialog {
                     }
                 } else {
                     ui.label(egui::RichText::new(t("Choose a heading to rename its title.")).small().weak());
+                    if crate::components::button(ui, t("Close"), crate::components::Kind::Secondary).clicked() {
+                        cancelled = true;
+                    }
+                }
+            }
+            AppDialog::TableCells { file, cells, selected, text } => {
+                ui.label(tf("Table cells in {file}", &[("file", file)]));
+                egui::ScrollArea::vertical().id_salt("table-cell-list").max_height(240.0).show(ui, |ui| {
+                    for (index, cell) in cells.iter().enumerate() {
+                        let label = tf(
+                            "Table {table}, row {row}, column {column}: {text}",
+                            &[
+                                ("table", &cell.table.to_string()),
+                                ("row", &cell.row.to_string()),
+                                ("column", &cell.column.to_string()),
+                                ("text", &cell.text),
+                            ],
+                        );
+                        let chosen = *selected == Some(index);
+                        if crate::widgets::row(ui, crate::widgets::Row::new(&label).selected(chosen)).response.clicked() {
+                            *selected = Some(index);
+                            text.clone_from(&cell.text);
+                        }
+                    }
+                });
+                if let Some(index) = *selected {
+                    ui.label(t("Cell text"));
+                    crate::components::field(
+                        ui,
+                        t("Cell text"),
+                        text,
+                        crate::components::FieldOptions { mono: true, fill: true, ..Default::default() },
+                    );
+                    let cell = &cells[index];
+                    let ready = text.trim() != cell.text && !text.trim().is_empty();
+                    let (cancel, set) = crate::components::dialog_footer(ui, t("Cancel"), t("Apply"), crate::components::Confirm::Primary, ready);
+                    if cancel.clicked() {
+                        cancelled = true;
+                    }
+                    if set.clicked() && ready {
+                        result = Some(AppDialogResult::SetTableCell {
+                            start: cell.start,
+                            end: cell.end,
+                            original: cell.text.clone(),
+                            text: text.trim().to_owned(),
+                        });
+                    }
+                } else {
+                    ui.label(egui::RichText::new(t("Choose a cell to edit its text.")).small().weak());
                     if crate::components::button(ui, t("Close"), crate::components::Kind::Secondary).clicked() {
                         cancelled = true;
                     }

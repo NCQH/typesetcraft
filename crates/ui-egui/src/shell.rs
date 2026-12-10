@@ -643,6 +643,10 @@ impl TypesetCraftApp {
             ui.close();
         }
         components::menu_separator(ui);
+        if components::menu_item(ui, i18n::t("Table cells…"), self.session.active_document().is_some() && !self.is_typst()).clicked() {
+            self.open_table_cells();
+            ui.close();
+        }
         if components::menu_item(ui, i18n::t("Headings…"), self.session.active_document().is_some() && !self.is_typst()).clicked() {
             self.open_headings();
             ui.close();

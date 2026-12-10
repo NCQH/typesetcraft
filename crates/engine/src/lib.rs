@@ -41,6 +41,7 @@ mod rewrite;
 mod search;
 mod setup;
 mod spell;
+mod tables;
 mod zotero;
 use recovery::{Draft, Recovery};
 pub use search::{SearchHit, SearchReport};
@@ -2086,6 +2087,63 @@ impl Session {
                 self.restore_history(&id)
             }
             "project.outline" => self.project_outline(),
+            "tables.cells" => {
+                let document = self.active_document().ok_or(EngineError::NoProject)?;
+                let tables: Vec<Value> = tables::scan(&document.text)
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, table)| {
+                        let cells: Vec<Value> = table
+                            .cells
+                            .into_iter()
+                            .map(|cell| json!({ "row": cell.row + 1, "column": cell.column + 1, "text": cell.text, "start": cell.start, "end": cell.end }))
+                            .collect();
+                        json!({ "index": index + 1, "start": table.start, "end": table.end, "cells": cells })
+                    })
+                    .collect();
+                Ok(json!({ "tables": tables, "file": document.relative }))
+            }
+            "tables.set_cell" => {
+                let start = params
+                    .get("start")
+                    .and_then(Value::as_u64)
+                    .and_then(|value| usize::try_from(value).ok())
+                    .ok_or(EngineError::BadParams { cmd: id.into(), message: "missing cell range".into() })?;
+                let end = params
+                    .get("end")
+                    .and_then(Value::as_u64)
+                    .and_then(|value| usize::try_from(value).ok())
+                    .ok_or(EngineError::BadParams { cmd: id.into(), message: "missing cell range".into() })?;
+                let original = string_param(params, "original")?;
+                let text = string_param(params, "text")?;
+                if text.contains(['\n', '\r']) || text.contains('&') {
+                    return Err(EngineError::BadParams { cmd: id.into(), message: "a cell cannot contain a newline or an unescaped &".into() });
+                }
+                let mut depth = 0i32;
+                for ch in text.chars() {
+                    match ch {
+                        '{' => depth += 1,
+                        '}' => depth -= 1,
+                        _ => {}
+                    }
+                    if depth < 0 {
+                        break;
+                    }
+                }
+                if depth != 0 {
+                    return Err(EngineError::BadParams { cmd: id.into(), message: "the cell has unbalanced braces".into() });
+                }
+                let (path, before) = {
+                    let document = self.active_document().ok_or(EngineError::NoProject)?;
+                    (document.path.clone(), document.text.clone())
+                };
+                if before.get(start..end) != Some(original.as_str()) {
+                    return Err(EngineError::SourceChanged(path));
+                }
+                let after = format!("{}{}{}", &before[..start], text.trim(), &before[end..]);
+                self.apply_transaction(vec![BufferEdit { path, before, after }])?;
+                Ok(json!({ "text": text.trim() }))
+            }
             "headings.list" => {
                 let document = self.active_document().ok_or(EngineError::NoProject)?;
                 let entries: Vec<Value> = headings::scan(&document.text)
@@ -2943,6 +3001,8 @@ pub fn commands() -> &'static [(&'static str, &'static str)] {
         ("history.list", "Project History"),
         ("history.capture", "Save a History Snapshot"),
         ("history.files", "Read a History Snapshot"),
+        ("tables.cells", "List Table Cells"),
+        ("tables.set_cell", "Set Table Cell"),
         ("headings.list", "List Section Headings"),
         ("headings.rename", "Rename Section Heading"),
         ("project.replace_preview", "Preview Replace in Open Files"),
@@ -3580,6 +3640,28 @@ mod tests {
         );
         let openai = session.execute("ai.configure", &json!({ "provider": "openai", "model": "", "baseUrl": "" })).unwrap();
         assert_eq!(openai["model"], "gpt-5.2");
+    }
+
+    #[test]
+    fn table_cell_edit_changes_only_that_cell() {
+        let root = tempfile::tempdir().unwrap();
+        let source = "\\begin{tabular}{ll}\n\\toprule\nName & A \\& B \\\\\n$x & y$ & 50\\% \\\\\n\\bottomrule\n\\end{tabular}\n";
+        std::fs::write(root.path().join("main.tex"), source).unwrap();
+        let mut session = Session::new();
+        session.open_project(root.path()).unwrap();
+        let tables = session.execute("tables.cells", &json!({})).unwrap()["tables"].as_array().unwrap().clone();
+        let cells = tables[0]["cells"].as_array().unwrap().clone();
+        assert_eq!(cells.len(), 4);
+        let cell = cells.iter().find(|cell| cell["text"] == "Name").unwrap();
+        let (start, end) = (cell["start"].as_u64().unwrap(), cell["end"].as_u64().unwrap());
+        session.execute("tables.set_cell", &json!({"start":start, "end":end, "original":"Name", "text":"Title \\textbf{x}"})).unwrap();
+        let edited = session.active_document().unwrap().text.clone();
+        assert_eq!(edited, source.replacen("Name", "Title \\textbf{x}", 1));
+        assert!(edited.contains("A \\& B") && edited.contains("$x & y$"));
+        assert!(session.execute("tables.set_cell", &json!({"start":start, "end":end, "original":"Name", "text":"X"})).is_err());
+        assert!(session.execute("tables.set_cell", &json!({"start":start, "end":end, "original":"Title \\textbf{x}", "text":"a & b"})).is_err());
+        session.execute("edit.undo_transaction", &json!({})).unwrap();
+        assert_eq!(session.active_document().unwrap().text, source);
     }
 
     #[test]

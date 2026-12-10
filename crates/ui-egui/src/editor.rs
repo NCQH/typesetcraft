@@ -113,6 +113,37 @@ impl TypesetCraftApp {
         self.insert_text_at_cursor(source);
     }
 
+    /// Structured table-cell editor: only the chosen cell's bytes change.
+    pub(crate) fn open_table_cells(&mut self) {
+        let value = match self.session.execute("tables.cells", &serde_json::json!({})) {
+            Ok(value) => value,
+            Err(error) => {
+                self.notify_error(error.to_string());
+                return;
+            }
+        };
+        let file = value["file"].as_str().unwrap_or_default().to_owned();
+        let mut cells = Vec::new();
+        for table in value["tables"].as_array().into_iter().flatten() {
+            let number = table["index"].as_u64().unwrap_or(1) as usize;
+            for cell in table["cells"].as_array().into_iter().flatten() {
+                cells.push(dialogs::TableCellRow {
+                    table: number,
+                    row: cell["row"].as_u64().unwrap_or(1) as usize,
+                    column: cell["column"].as_u64().unwrap_or(1) as usize,
+                    text: cell["text"].as_str().unwrap_or_default().to_owned(),
+                    start: cell["start"].as_u64().unwrap_or(0) as usize,
+                    end: cell["end"].as_u64().unwrap_or(0) as usize,
+                });
+            }
+        }
+        if cells.is_empty() {
+            self.notify_error(i18n::t("No editable table cells found"));
+            return;
+        }
+        self.dialogs.open(dialogs::AppDialog::TableCells { file, cells, selected: None, text: String::new() });
+    }
+
     /// Structured section-title editor: only the heading's title bytes change.
     pub(crate) fn open_headings(&mut self) {
         let value = match self.session.execute("headings.list", &serde_json::json!({})) {

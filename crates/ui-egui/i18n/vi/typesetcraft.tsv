@@ -676,3 +676,11 @@
 	Choose a heading to rename its title.	Chọn một tiêu đề để đổi tên.
 	No section headings found	Không tìm thấy tiêu đề mục
 	Renamed heading	Đã đổi tiêu đề mục
+	Table cells…	Ô bảng…
+	Table cells	Ô bảng
+	Table cells in {file}	Ô bảng trong {file}
+	Table {table}, row {row}, column {column}: {text}	Bảng {table}, hàng {row}, cột {column}: {text}
+	Cell text	Nội dung ô
+	Choose a cell to edit its text.	Chọn một ô để sửa nội dung.
+	No editable table cells found	Không tìm thấy ô bảng có thể sửa
+	Updated table cell	Đã cập nhật ô bảng
