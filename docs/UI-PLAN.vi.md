@@ -763,6 +763,18 @@ network, không credential; unknown method/tool trả JSON-RPC error, notificati
 Có test handler + smoke CLI. Chưa write/build tools, chưa permission roots/audit log, chưa
 tích hợp GUI.
 
+**TC04 semantic v1 (2026-12-11):** dùng lại `nav::target` (LaTeX + Typst) và command
+`semantic.hover`/`semantic.definition` trả kết quả revision-tagged từ bibliography live và label
+index (citation → title/author/year/file/line, reference → defined). Chưa UI hover/tooltip, chưa
+hover cho macro khác, chưa provider ngoài (`retex-lsp`/Tinymist vẫn chờ quyết định dependency).
+
+**TC05 POC status (2026-12-11):** docs.rs `retex 2.10.4` xác nhận API `Retex::new().compile(&str)`
+→ `Document::pdf()`/`errors()`, worker riêng qua `Worker`. POC isolated (`=2.10.4`,
+`default-features=false`) đã chuẩn bị nhưng **chưa chạy được**: môi trường chặn chạy code
+external chưa được người dùng cho phép, và TeX Live local là **2023** trong khi retex yêu cầu
+TeX Live 2025/2026 (hoặc bundle bị loại theo policy). Không sửa repo/dependency; muốn tiếp cần
+user cho phép chạy POC và toolchain đủ phiên bản.
+
 **TC18 writing check v1 (2026-12-11):** preflight thêm kiểm tra local cho từ lặp liền kề
 trong prose (bỏ comment, `$…$`, tên lệnh); issue hiện trong dialog Check for submission với
 line link, không gửi mạng, không auto-apply. Có test scanner + preflight. Chưa grammar/spell
@@ -796,7 +808,7 @@ toàn bộ acceptance hay native QA.
 | TC02 | Increment: engine Save chặn overwrite; UI ED-01 detect/compare/conflict/clean reload. Three-way merge v2 chưa làm |
 | TC03 | Transaction lite: revision + before/after + undo một bước (rename dùng). Chưa Rope, marks, origin tags, UTF-16, migration editor |
 | TC04 | Cross-file completion/definition hiện có + semantic hover/definition command revision-tagged; chưa UI hover, chưa provider adapter ngoài |
-| TC05 | Chặn: cần POC external worker + toàn bộ dependency/NOTICE review; chưa thêm `retex` vào workspace |
+| TC05 | POC chưa chạy: permission chạy external code bị chặn và TeX Live local 2023 < yêu cầu 2025/2026; API/docs đã kiểm, chưa thêm dependency |
 | TC06 | Heading/table-cell structured edits theo byte range + transaction, randomized range/fuzz test; chưa roundtrip Visual, math/graphic structured edit |
 | TC07 | Insert-only Table designer + sửa cell bảng có sẵn theo byte range (v1); chưa thêm/xoá hàng/cột, alignment/booktabs editor |
 | TC08 | Insert-only Equation designer (ED-02); chưa live preview trong dialog |
