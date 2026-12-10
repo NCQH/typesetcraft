@@ -43,7 +43,7 @@ impl TypesetCraftApp {
                         ui.close();
                     }
                     if components::menu_item(ui, i18n::t("Export PDF…"), self.loaded_pdf.is_some()).clicked() {
-                        self.export_pdf();
+                        self.export_pdf(ui.ctx());
                         ui.close();
                     }
                     if components::menu_item(ui, i18n::t("Download source (.zip)…"), self.session.project().is_some()).clicked() {
@@ -628,7 +628,7 @@ impl TypesetCraftApp {
                 self.go_to_definition();
                 ui.close();
             }
-            if !self.is_typst() && components::menu_item(ui, i18n::t("Jump PDF to cursor"), true).clicked() {
+            if !self.is_typst() && components::menu_item(ui, i18n::t("Jump PDF to cursor"), self.pdf_freshness == PdfFreshness::UpToDate).clicked() {
                 self.sync_forward();
                 ui.close();
             }
@@ -722,7 +722,7 @@ impl TypesetCraftApp {
                 C::WordCount => self.open_word_count(),
                 C::CheckSpelling => self.check_spelling(),
                 C::DownloadSource => self.download_source(),
-                C::ExportPdf => self.export_pdf(),
+                C::ExportPdf => self.export_pdf(ctx),
                 C::ZoomIn => self.pdf.zoom_in(),
                 C::ZoomOut => self.pdf.zoom_out(),
                 C::FitWidth => self.pdf.fit_width(),
@@ -775,6 +775,24 @@ impl TypesetCraftApp {
     pub(crate) fn frame(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
         craft_ui::shell::embed::before_ui(ui.ctx(), frame);
         self.checkpoint_workspace(false);
+        // Typing bumps the revision on every key; wait until the burst settles before hashing.
+        let now = Instant::now();
+        if self.session.revision() != self.pdf_freshness_revision {
+            self.pdf_freshness_revision = self.session.revision();
+            self.pdf_freshness_due = Some(now + Duration::from_secs(1));
+        }
+        let changed = self.pdf_freshness_due.is_some_and(|due| now >= due);
+        if changed || self.pdf_freshness_checked.is_none_or(|at| at.elapsed() >= Duration::from_secs(5)) {
+            self.pdf_freshness_due = None;
+            self.pdf_freshness_checked = Some(now);
+            self.refresh_pdf_freshness();
+        }
+        if let Some(due) = self.pdf_freshness_due {
+            ui.ctx().request_repaint_after(due - now);
+        } else if self.pdf_session_built && self.loaded_pdf.is_some() {
+            // External edits must update the banner without waiting for the next mouse move.
+            ui.ctx().request_repaint_after(Duration::from_secs(5));
+        }
         if self.workspace_dir.is_some() && self.session.project().is_some() {
             // One settle frame after the last input reaches the next checkpoint without waking
             // an idle window every two seconds.

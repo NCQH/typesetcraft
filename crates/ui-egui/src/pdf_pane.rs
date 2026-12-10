@@ -2,6 +2,47 @@
 
 use super::*;
 
+/// Digest of every file a build can read plus the project config. Small text is hashed by
+/// content; large or binary files use size and mtime.
+pub(crate) fn pdf_fingerprint(project: &Project) -> String {
+    let artifacts = typesetcraft_build::artifact_paths(project).ok();
+    let is_artifact = |path: &Path| {
+        artifacts.as_ref().is_some_and(|artifacts| {
+            path == artifacts.pdf_path || path == artifacts.log_path || path == artifacts.bibliography_log_path || path == artifacts.synctex_path
+        })
+    };
+    // Every scanned input, including `.latexmkrc`/data files of kind Other, except the outputs.
+    let mut files: Vec<_> = project.files().iter().filter(|file| !is_artifact(&file.path)).collect();
+    files.sort_by(|a, b| a.path.cmp(&b.path));
+    let mut values = Vec::new();
+    for file in files {
+        values.push(digest(&file.path, file.kind.is_text() || file.kind == FileKind::Other));
+    }
+    values.push(digest(&project.root().join("typesetcraft.toml"), true));
+    values.join("|")
+}
+
+/// Where the build publishes its PDF (honours `output_dir`), with the old default as fallback.
+fn published_pdf(project: &Project) -> PathBuf {
+    typesetcraft_build::artifact_paths(project).map(|artifacts| artifacts.pdf_path).unwrap_or_else(|_| project.main().with_extension("pdf"))
+}
+
+fn digest(path: &Path, content: bool) -> String {
+    let Ok(meta) = std::fs::metadata(path) else { return format!("{}:missing", path.display()) };
+    let modified = meta.modified().ok().and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |age| age.as_nanos());
+    if content
+        && meta.len() <= 2 * 1024 * 1024
+        && let Ok(bytes) = std::fs::read(path)
+    {
+        let mut hash = 0xcbf29ce484222325_u64;
+        for byte in bytes {
+            hash = (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3);
+        }
+        return format!("{}:{hash:016x}", path.display());
+    }
+    format!("{}:{}:{modified}", path.display(), meta.len())
+}
+
 impl TypesetCraftApp {
     pub(crate) fn show_right_panel(&mut self, ui: &mut Ui) -> egui::Rect {
         let tokens = theme::tokens(ui);
@@ -107,7 +148,7 @@ impl TypesetCraftApp {
             }
             if self.right_tab == RightTab::Preview {
                 if icons::icon_button_enabled(ui, icons::EXPORT, i18n::t("Export PDF"), self.loaded_pdf.is_some()).clicked() {
-                    self.export_pdf();
+                    self.export_pdf(ui.ctx());
                 }
                 self.pdf.toolbar(ui);
             }
@@ -119,9 +160,28 @@ impl TypesetCraftApp {
             self.show_log_cards(ui);
             return;
         }
+        match self.pdf_freshness {
+            PdfFreshness::Outdated => {
+                let response =
+                    ui.label(RichText::new(i18n::t("The sources changed after this PDF was built. Compile again.")).color(theme::warning(ui)));
+                ui.ctx().accesskit_node_builder(response.id, |node| node.set_live(egui::accesskit::Live::Polite));
+            }
+            PdfFreshness::Unverified => {
+                let response = ui.label(
+                    RichText::new(i18n::t("This PDF was found on disk; compile to verify it matches the sources."))
+                        .small()
+                        .color(theme::tokens(ui).text_secondary),
+                );
+                ui.ctx().accesskit_node_builder(response.id, |node| node.set_live(egui::accesskit::Live::Polite));
+            }
+            PdfFreshness::UpToDate | PdfFreshness::Unknown => {}
+        }
         self.pdf.body(ui, !self.is_typst());
         if let Some((page, x, y)) = self.pdf.take_click() {
-            if let Some(point) = self.session.sync_inverse(page, x, y) {
+            self.refresh_pdf_freshness();
+            if self.pdf_freshness != PdfFreshness::UpToDate {
+                self.notify_error(i18n::t("SyncTeX is unavailable for a PDF that is not current"));
+            } else if let Some(point) = self.session.sync_inverse(page, x, y) {
                 self.open_file_at(&point.file, point.line);
             } else {
                 self.notify_error(i18n::t("No SyncTeX entry at this position"));
@@ -132,7 +192,12 @@ impl TypesetCraftApp {
     /// Overleaf's → / ← buttons on the divider: code to PDF, and PDF (the page in view) to code.
     pub(crate) fn show_sync_buttons(&mut self, ctx: &egui::Context, pdf: egui::Rect) {
         // Syncing needs this build's SyncTeX index, not just a PDF found on disk.
-        if self.is_typst() || self.loaded_pdf.is_none() || self.session.synctex().is_none() || self.right_tab != RightTab::Preview {
+        if self.is_typst()
+            || self.loaded_pdf.is_none()
+            || self.pdf_freshness != PdfFreshness::UpToDate
+            || self.session.synctex().is_none()
+            || self.right_tab != RightTab::Preview
+        {
             return;
         }
         let tokens = theme::tokens_ctx(ctx);
@@ -276,26 +341,71 @@ impl TypesetCraftApp {
 
     pub(crate) fn load_pdf(&mut self) {
         let built = self.session.last_good_pdf().map(Path::to_path_buf);
-        let existing = self.session.project().map(|project| project.main().with_extension("pdf")).filter(|path| path.is_file());
+        let existing = self.session.project().map(published_pdf).filter(|path| path.is_file());
         let Some(path) = built.or(existing) else {
             self.pdf.clear();
             self.loaded_pdf = None;
+            self.pdf_freshness = PdfFreshness::Unknown;
+            self.pdf_session_built = false;
+            self.pdf_fingerprint = None;
             return;
         };
+        let session_built = self.session.last_good_pdf().is_some();
+        let current = self.session.project().map(pdf_fingerprint);
+        // Only a session build consumes the build-start fingerprint; a history restore must not.
+        let fingerprint = if session_built { self.pdf_build_fingerprint.take() } else { None };
         match std::fs::read(&path) {
             Ok(bytes) => {
                 self.pdf.load(bytes);
                 self.loaded_pdf = Some(path);
+                self.pdf_session_built = session_built;
+                self.pdf_fingerprint = fingerprint.clone();
+                // A PDF adopted from disk has no provenance: never claim it is current.
+                self.pdf_freshness = if !session_built {
+                    PdfFreshness::Unverified
+                } else if fingerprint.is_some() && fingerprint == current {
+                    PdfFreshness::UpToDate
+                } else {
+                    PdfFreshness::Outdated
+                };
+                self.pdf_freshness_revision = self.session.revision();
             }
             Err(error) => {
                 self.pdf.clear();
                 self.loaded_pdf = None;
+                self.pdf_freshness = PdfFreshness::Unknown;
+                self.pdf_session_built = false;
+                self.pdf_fingerprint = None;
                 self.notify_error(i18n::tf("Could not read {path}: {error}", &[("path", &path.display().to_string()), ("error", &error.to_string())]))
             }
         }
     }
 
-    pub(crate) fn export_pdf(&mut self) {
+    /// A build this session is current until the sources or config change; an adopted PDF stays
+    /// unverified even if its file is newer.
+    pub(crate) fn refresh_pdf_freshness(&mut self) {
+        if self.loaded_pdf.is_none() {
+            self.pdf_freshness = PdfFreshness::Unknown;
+        } else if !self.pdf_session_built {
+            self.pdf_freshness = PdfFreshness::Unverified;
+        } else {
+            let current = self.session.project().map(pdf_fingerprint);
+            self.pdf_freshness = if current == self.pdf_fingerprint { PdfFreshness::UpToDate } else { PdfFreshness::Outdated };
+        }
+    }
+
+    pub(crate) fn export_pdf(&mut self, ctx: &egui::Context) {
+        // The cached value can be up to a second old; decide on current metadata.
+        self.refresh_pdf_freshness();
+        if self.pdf_freshness != PdfFreshness::UpToDate {
+            // An older PDF may still be exported deliberately, but not silently.
+            self.confirm(ctx, Confirmation::ExportStalePdf);
+            return;
+        }
+        self.export_pdf_now();
+    }
+
+    pub(crate) fn export_pdf_now(&mut self) {
         let Some(source) = self.loaded_pdf.clone() else {
             self.notify_error(i18n::t("Compile the project before exporting a PDF"));
             return;

@@ -5,6 +5,12 @@
 	Archived	Đã lưu trữ
 	Search templates	Tìm mẫu
 	Search templates…	Tìm mẫu…
+	The sources changed after this PDF was built. Compile again.	Nguồn đã thay đổi sau khi PDF này được build. Hãy compile lại.
+	This PDF was found on disk; compile to verify it matches the sources.	PDF này được tìm thấy trên đĩa; hãy compile để xác minh khớp với nguồn.
+	SyncTeX is unavailable for a PDF that is not current	SyncTeX không khả dụng cho PDF không phải bản hiện tại
+	Export a PDF that may be outdated?	Xuất PDF có thể đã cũ?
+	The preview did not come from a successful build in this session, or the sources changed after it. Export the file anyway?	Bản xem trước không đến từ một lần build thành công trong phiên này, hoặc nguồn đã thay đổi sau đó. Vẫn xuất tệp?
+	Export anyway	Vẫn xuất
 	Search source files	Tìm tệp nguồn
 	Filter by path…	Lọc theo đường dẫn…
 	No source files match your search.	Không có tệp nguồn nào khớp tìm kiếm.

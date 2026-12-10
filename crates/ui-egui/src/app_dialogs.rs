@@ -279,6 +279,13 @@ impl TypesetCraftApp {
                     if *save { i18n::t("Trust, save and compile") } else { i18n::t("Trust and compile") },
                 )
             }
+            Confirmation::ExportStalePdf => (
+                i18n::t("Export a PDF that may be outdated?"),
+                i18n::t("The preview did not come from a successful build in this session, or the sources changed after it. Export the file anyway?")
+                    .to_string(),
+                None,
+                i18n::t("Export anyway"),
+            ),
         };
         self.dialogs.open(dialogs::AppDialog::Confirmation {
             confirmation: pending.confirmation.clone(),
@@ -377,6 +384,7 @@ impl TypesetCraftApp {
                     }
                 }
             }
+            Confirmation::ExportStalePdf => self.export_pdf_now(),
             Confirmation::BuildDirty => self.request_build(ctx, choice == dialogs::ConfirmChoice::Save),
             Confirmation::BuildTrust { save } => {
                 self.build_trusted = true;

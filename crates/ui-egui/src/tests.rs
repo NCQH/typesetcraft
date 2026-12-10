@@ -1757,6 +1757,71 @@ fn discarding_a_restored_tab_clears_its_autosave_exclusion() {
 }
 
 #[test]
+fn an_adopted_pdf_is_unverified_and_export_asks_first() {
+    let Some(sample) = checkout_sample() else { return };
+    let copy = sample_copy();
+    std::fs::copy(sample.join("main.pdf"), copy.path().join("main.pdf")).unwrap();
+    let ctx = host_context();
+    let mut app = TypesetCraftApp::empty();
+    app.open_project(copy.path().into(), None, false);
+    app.load_pdf();
+    assert_eq!(app.pdf_freshness, PdfFreshness::Unverified);
+    assert!(!app.host_has_dialog(dialogs::CONFIRMATION));
+    app.export_pdf(&ctx);
+    assert!(matches!(app.pending.as_ref().map(|pending| &pending.confirmation), Some(Confirmation::ExportStalePdf)));
+    app.apply_confirmation(&ctx, dialogs::ConfirmChoice::Cancel);
+    assert!(app.pending.is_none());
+}
+
+#[test]
+fn a_session_pdf_becomes_outdated_when_its_source_changes() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("main.tex"), "disk").unwrap();
+    let mut app = TypesetCraftApp::empty();
+    app.open_project(root.path().into(), None, false);
+    let path = app.session.project().unwrap().main().to_path_buf();
+    app.loaded_pdf = Some(path);
+    app.pdf_session_built = true;
+    app.pdf_fingerprint = app.session.project().map(crate::pdf_pane::pdf_fingerprint);
+    app.refresh_pdf_freshness();
+    assert_eq!(app.pdf_freshness, PdfFreshness::UpToDate);
+    std::fs::write(root.path().join("main.tex"), "changed source").unwrap();
+    app.refresh_pdf_freshness();
+    assert_eq!(app.pdf_freshness, PdfFreshness::Outdated);
+
+    // Any included source counts, and a same-length edit still changes the digest.
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("main.tex"), "\\input{section}").unwrap();
+    std::fs::write(root.path().join("section.tex"), "AAAA").unwrap();
+    let mut app = TypesetCraftApp::empty();
+    app.open_project(root.path().into(), None, false);
+    app.loaded_pdf = Some(root.path().join("main.pdf"));
+    app.pdf_session_built = true;
+    app.pdf_fingerprint = app.session.project().map(crate::pdf_pane::pdf_fingerprint);
+    app.refresh_pdf_freshness();
+    assert_eq!(app.pdf_freshness, PdfFreshness::UpToDate);
+    std::fs::write(root.path().join("section.tex"), "BBBB").unwrap();
+    app.refresh_pdf_freshness();
+    assert_eq!(app.pdf_freshness, PdfFreshness::Outdated);
+
+    // Other inputs count, while the published artifact (here under output_dir) never does.
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("main.tex"), "main").unwrap();
+    std::fs::write(root.path().join("typesetcraft.toml"), "output_dir = 'out'\n").unwrap();
+    std::fs::write(root.path().join(".latexmkrc"), "a").unwrap();
+    std::fs::create_dir(root.path().join("out")).unwrap();
+    std::fs::write(root.path().join("out/main.pdf"), "old").unwrap();
+    let mut app = TypesetCraftApp::empty();
+    app.open_project(root.path().into(), None, false);
+    let project = app.session.project().unwrap();
+    let before = crate::pdf_pane::pdf_fingerprint(project);
+    std::fs::write(root.path().join("out/main.pdf"), "new output").unwrap();
+    assert_eq!(crate::pdf_pane::pdf_fingerprint(app.session.project().unwrap()), before);
+    std::fs::write(root.path().join(".latexmkrc"), "b").unwrap();
+    assert_ne!(crate::pdf_pane::pdf_fingerprint(app.session.project().unwrap()), before);
+}
+
+#[test]
 fn checkpoint_retries_a_failing_state_folder_without_a_repeating_toast() {
     let root = tempfile::tempdir().unwrap();
     let state = tempfile::tempdir().unwrap();
