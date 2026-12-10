@@ -109,6 +109,9 @@ pub(crate) enum AppDialog {
         selected: Option<usize>,
         focus: bool,
     },
+    TemplatePreview {
+        texture: egui::TextureHandle,
+    },
     Comments {
         list: Vec<crate::comments_store::Comment>,
         stale: Vec<bool>,
@@ -236,6 +239,7 @@ impl AppDialog {
             AppDialog::TableCells { .. } => "table-cells",
             AppDialog::Snippets { .. } => "snippets",
             AppDialog::Comments { .. } => "comments",
+            AppDialog::TemplatePreview { .. } => "template-preview",
             AppDialog::Template { .. } => TEMPLATE,
             AppDialog::Symbol { .. } => SYMBOL,
             AppDialog::Confirmation { .. } => CONFIRMATION,
@@ -274,6 +278,7 @@ impl AppDialog {
             AppDialog::TableCells { .. } => t("Table cells").to_owned(),
             AppDialog::Snippets { .. } => t("Snippets").to_owned(),
             AppDialog::Comments { .. } => t("Comments").to_owned(),
+            AppDialog::TemplatePreview { .. } => t("Template preview").to_owned(),
             AppDialog::Template { .. } => t("New from template").to_owned(),
             AppDialog::Symbol { .. } => t("Insert symbol").to_owned(),
             AppDialog::Confirmation { title, .. } => title.clone(),
@@ -372,6 +377,7 @@ pub(crate) enum AppDialogResult {
     Snippets(Vec<crate::snippets_store::Snippet>, Option<String>),
     Comments(Vec<crate::comments_store::Comment>),
     CommentJump(String, usize),
+    PreviewTemplate(crate::TemplateKind),
     Setup(crate::setup_view::SetupAction),
 }
 
@@ -415,6 +421,7 @@ impl AppDialogResult {
             AppDialogResult::Snippets(..) => "snippets",
             AppDialogResult::Comments(_) => "comments",
             AppDialogResult::CommentJump(..) => "comments",
+            AppDialogResult::PreviewTemplate(_) => "template-preview",
             AppDialogResult::Cite(_) => CITE,
             AppDialogResult::BibImport(_) => BIB_IMPORT,
             AppDialogResult::ZoteroFetch | AppDialogResult::Zotero(_) => ZOTERO,
@@ -535,6 +542,9 @@ impl AppDialog {
                 if let Some(error) = inline_error.or(state.error.as_ref()) {
                     let response = ui.label(egui::RichText::new(error).color(crate::theme::error(ui)));
                     ui.ctx().accesskit_node_builder(response.id, |node| node.set_live(egui::accesskit::Live::Polite));
+                }
+                if crate::components::button(ui, t("Render preview…"), crate::components::Kind::Secondary).clicked() {
+                    result = Some(AppDialogResult::PreviewTemplate(state.template));
                 }
                 let (cancel, create) =
                     crate::components::dialog_footer(ui, t("Cancel"), t("Create"), crate::components::Confirm::Primary, target.is_ok());
@@ -664,7 +674,8 @@ impl AppDialog {
                     | Confirmation::BuildTrust { .. }
                     | Confirmation::ExportStalePdf
                     | Confirmation::RenameCitation { .. }
-                    | Confirmation::ReplaceInProject { .. } => (false, false),
+                    | Confirmation::ReplaceInProject { .. }
+                    | Confirmation::PreviewTemplate(_) => (false, false),
                 };
                 ui.horizontal(|ui| {
                     let cancel = crate::components::secondary_button(
@@ -1708,6 +1719,15 @@ impl AppDialog {
                     && let Some(snippet) = selected.and_then(|index| list.get(index))
                 {
                     result = Some(AppDialogResult::Snippets(list.clone(), Some(snippet.body.clone())));
+                }
+            }
+            AppDialog::TemplatePreview { texture } => {
+                ui.label(t("First page of the compiled template."));
+                let size = texture.size_vec2();
+                let width = size.x.min(ui.available_width()).max(1.0);
+                ui.image((texture.id(), egui::vec2(width, size.y * width / size.x.max(1.0))));
+                if crate::components::button(ui, t("Close"), crate::components::Kind::Secondary).clicked() {
+                    cancelled = true;
                 }
             }
             AppDialog::Comments { list, stale, selected, text, anchor, focus } => {

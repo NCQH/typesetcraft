@@ -577,6 +577,7 @@ enum Confirmation {
     ExportStalePdf,
     RenameCitation { from: String, to: String, files: String, total: usize },
     ReplaceInProject { query: String, replacement: String, files: String, total: usize },
+    PreviewTemplate(TemplateKind),
 }
 
 struct Pending {

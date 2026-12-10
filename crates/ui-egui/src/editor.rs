@@ -113,6 +113,41 @@ impl TypesetCraftApp {
         self.insert_text_at_cursor(source);
     }
 
+    /// Compile one built-in template in a throwaway folder and show its first page.
+    pub(crate) fn render_template_preview(&mut self, ctx: &egui::Context, kind: TemplateKind) {
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |age| age.as_nanos());
+        let dir = std::env::temp_dir().join(format!("typesetcraft-template-{}-{stamp}", std::process::id()));
+        let build = (|| -> Result<egui::TextureHandle, String> {
+            std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+            std::fs::write(dir.join(kind.file()), kind.content()).map_err(|error| error.to_string())?;
+            for (relative, body) in kind.files() {
+                let path = dir.join(relative);
+                if let Some(parent) = path.parent() {
+                    std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+                }
+                std::fs::write(path, body).map_err(|error| error.to_string())?;
+            }
+            let project = typesetcraft_project::Project::open(&dir).map_err(|error| error.to_string())?;
+            let toolchain = typesetcraft_build::Toolchain::detect();
+            let plan = typesetcraft_build::plan_trusted(&project, &toolchain, None).map_err(|error| error.to_string())?;
+            let outcome =
+                typesetcraft_build::run(&plan, std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false))).map_err(|error| error.to_string())?;
+            if !outcome.success || !outcome.pdf_ready {
+                return Err("the template did not compile; check the compiler is installed".into());
+            }
+            let bytes = std::fs::read(&plan.pdf_path).map_err(|error| error.to_string())?;
+            let image = crate::math_preview::rasterize_width(&bytes, 480.0)?;
+            Ok(ctx.load_texture("template-preview", image, egui::TextureOptions::LINEAR))
+        })();
+        let _ = std::fs::remove_dir_all(&dir);
+        match build {
+            Ok(texture) => {
+                self.dialogs.open(dialogs::AppDialog::TemplatePreview { texture });
+            }
+            Err(error) => self.notify_error(i18n::tf("Could not render the template: {error}", &[("error", &error)])),
+        }
+    }
+
     /// Import a ZIP as a new project folder, then open it through the normal close guard.
     pub(crate) fn import_zip_project(&mut self, ctx: &egui::Context) {
         let Some(zip) = rfd::FileDialog::new().add_filter(i18n::t("ZIP archive"), &["zip"]).pick_file() else { return };

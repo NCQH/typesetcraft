@@ -713,3 +713,9 @@
 	ZIP archive	Tệp ZIP
 	Choose where to create the project	Chọn nơi tạo dự án
 	Imported {count} file(s)	Đã nhập {count} tệp
+	Render preview…	Kết xuất xem trước…
+	Preview template	Xem trước mẫu
+	Compile this template once to render its first page? The external compiler runs locally and nothing is installed.	Biên dịch mẫu một lần để xem trang đầu? Trình biên dịch bên ngoài chạy cục bộ và không cài gì thêm.
+	Render	Kết xuất
+	First page of the compiled template.	Trang đầu của mẫu đã biên dịch.
+	Could not render the template: {error}	Không kết xuất được mẫu: {error}

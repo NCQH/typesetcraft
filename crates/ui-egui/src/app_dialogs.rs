@@ -123,6 +123,13 @@ impl TypesetCraftApp {
                 None,
                 i18n::t("Replace"),
             ),
+            Confirmation::PreviewTemplate(_) => (
+                i18n::t("Preview template"),
+                i18n::t("Compile this template once to render its first page? The external compiler runs locally and nothing is installed.")
+                    .to_string(),
+                None,
+                i18n::t("Render"),
+            ),
             Confirmation::ExportStalePdf => (
                 i18n::t("Export a PDF that may be outdated?"),
                 i18n::t("The preview did not come from a successful build in this session, or the sources changed after it. Export the file anyway?")
@@ -300,6 +307,11 @@ impl TypesetCraftApp {
                         }
                         Err(error) => self.notify_error(error.to_string()),
                     }
+                }
+            }
+            Confirmation::PreviewTemplate(kind) => {
+                if choice == dialogs::ConfirmChoice::Continue {
+                    self.render_template_preview(ctx, kind);
                 }
             }
             Confirmation::ExportStalePdf => self.export_pdf_now(),
@@ -671,6 +683,9 @@ impl TypesetCraftApp {
             craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::RenameCitation(from, to)) => self.preview_rename_citation(ctx, &from, &to),
             craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::ReplaceProject(query, replacement)) => {
                 self.preview_replace_in_project(ctx, &query, &replacement)
+            }
+            craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::PreviewTemplate(kind)) => {
+                self.confirm(ctx, Confirmation::PreviewTemplate(kind));
             }
             craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::CommentJump(file, start)) => {
                 if let Some(root) = self.session.project().map(|project| project.root().to_path_buf()) {
