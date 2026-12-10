@@ -400,15 +400,22 @@ impl DashboardState {
             *action = Some(DashboardAction::Open { root: rows[0].root.clone() });
         }
 
-        let mut bulk_archive = false;
-        let mut bulk_trash = false;
+        let mut bulk = None;
         if !self.selected.is_empty() {
             ui.horizontal_wrapped(|ui| {
                 ui.label(crate::i18n::tf("{count} selected", &[("count", &self.selected.len().to_string())]));
                 let density = components::Density::Compact;
-                bulk_archive =
-                    components::button_with(ui, crate::i18n::t("Archive selected"), components::Kind::Secondary, None, density, true).clicked();
-                bulk_trash = components::button_with(ui, crate::i18n::t("Trash selected"), components::Kind::Danger, None, density, true).clicked();
+                for action in bulk_actions(self.section, &rows, &self.selected) {
+                    let (label, kind) = match action {
+                        BulkAction::Archive => ("Archive selected", components::Kind::Secondary),
+                        BulkAction::Unarchive => ("Unarchive selected", components::Kind::Secondary),
+                        BulkAction::Trash => ("Trash selected", components::Kind::Danger),
+                        BulkAction::Restore => ("Restore selected", components::Kind::Secondary),
+                    };
+                    if components::button_with(ui, crate::i18n::t(label), kind, None, density, true).clicked() {
+                        bulk = Some(action);
+                    }
+                }
                 if components::button_with(ui, crate::i18n::t("Clear selection"), components::Kind::Ghost, None, density, true).clicked() {
                     self.selected.clear();
                 }
@@ -495,7 +502,7 @@ impl DashboardState {
                         let y = ui.cursor().top();
                         separators.push(y);
 
-                        for record in rows {
+                        for record in &rows {
                             let mut checked = self.selected.contains(&record.id);
                             let mut row_action = None;
                             let row_top = ui.cursor().top();
@@ -550,19 +557,19 @@ impl DashboardState {
                                     ui.add_space((row_height - 18.0 - 2.0 - 16.0) / 2.0);
                                     ui.horizontal_wrapped(|ui| {
                                         let title = ui.add_enabled(
-                                            can_open(&record),
+                                            can_open(record),
                                             egui::Label::new(
                                                 RichText::new(&record.title).strong().family(semibold.clone()).color(tokens.text_primary),
                                             )
                                             .sense(egui::Sense::click()),
                                         );
-                                        title.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, can_open(&record), &record.title));
+                                        title.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, can_open(record), &record.title));
                                         ui.ctx().accesskit_node_builder(title.id, |node| {
                                             node.set_label(crate::i18n::tf("Open {title}", &[("title", &record.title)]))
                                         });
                                         title.clone().on_hover_text(record.root.display().to_string());
                                         let enter = title.has_focus() && ui.input(|input| input.key_pressed(Key::Enter));
-                                        if can_open(&record) && (title.clicked() || enter) {
+                                        if can_open(record) && (title.clicked() || enter) {
                                             row_action = Some(RowAction::Open(record.root.clone()));
                                         }
                                         for tag in &record.tags {
@@ -603,7 +610,7 @@ impl DashboardState {
                                 );
                                 let menu = crate::components::menu_for(&actions_button).show(|ui| {
                                     let mut chosen = None;
-                                    if components::menu_item(ui, crate::i18n::t("Open"), can_open(&record)).clicked() {
+                                    if components::menu_item(ui, crate::i18n::t("Open"), can_open(record)).clicked() {
                                         chosen = Some(RowAction::Open(record.root.clone()));
                                         ui.close();
                                     }
@@ -711,21 +718,24 @@ impl DashboardState {
             }
         }
 
-        if bulk_archive || bulk_trash {
-            let ids: Vec<String> = self.selected.iter().cloned().collect();
-            let count = ids.len();
-            let saved = if bulk_archive {
-                format!("Archived {count} selected project(s). Files were not changed.")
-            } else {
-                format!("Moved {count} selected project(s) to Trash. Files were not deleted.")
+        if let Some(bulk) = bulk {
+            let applicable: Vec<String> =
+                rows.iter().filter(|record| self.selected.contains(&record.id) && bulk.applies(record)).map(|record| record.id.clone()).collect();
+            let count = applicable.len();
+            let saved = match bulk {
+                BulkAction::Archive => format!("Archived {count} selected project(s). Files were not changed."),
+                BulkAction::Unarchive => format!("Unarchived {count} selected project(s). Files were not changed."),
+                BulkAction::Trash => format!("Moved {count} selected project(s) to Trash. Files were not deleted."),
+                BulkAction::Restore => format!("Restored {count} selected project(s) from Trash."),
             };
             self.mutate(store, &saved, move |store| {
-                guard_active_trash(store, ids.iter().map(String::as_str), !bulk_archive, active_root)?;
-                for id in &ids {
-                    if bulk_archive {
-                        store.set_archived(id, true)?;
-                    } else {
-                        store.set_trashed(id, true)?;
+                guard_active_trash(store, applicable.iter().map(String::as_str), bulk == BulkAction::Trash, active_root)?;
+                for id in &applicable {
+                    match bulk {
+                        BulkAction::Archive => store.set_archived(id, true)?,
+                        BulkAction::Unarchive => store.set_archived(id, false)?,
+                        BulkAction::Trash => store.set_trashed(id, true)?,
+                        BulkAction::Restore => store.set_trashed(id, false)?,
                     }
                 }
                 Ok(())
@@ -880,6 +890,48 @@ fn can_open(record: &ProjectRecord) -> bool {
     !record.missing && !record.trashed
 }
 
+/// A bulk action the current section offers for the selected records.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BulkAction {
+    Archive,
+    Unarchive,
+    Trash,
+    Restore,
+}
+
+impl BulkAction {
+    /// Mixed selections only change the records the action applies to.
+    fn applies(self, record: &ProjectRecord) -> bool {
+        match self {
+            BulkAction::Archive => !record.archived && !record.trashed,
+            BulkAction::Unarchive => record.archived,
+            BulkAction::Trash => !record.trashed,
+            BulkAction::Restore => record.trashed,
+        }
+    }
+}
+
+fn bulk_actions(section: Section, rows: &[ProjectRecord], selected: &BTreeSet<String>) -> Vec<BulkAction> {
+    let records: Vec<&ProjectRecord> = rows.iter().filter(|record| selected.contains(&record.id)).collect();
+    match section {
+        Section::Trash => records.iter().any(|record| record.trashed).then_some(BulkAction::Restore).into_iter().collect(),
+        Section::Archive => records.iter().any(|record| record.archived).then_some(BulkAction::Unarchive).into_iter().collect(),
+        _ => {
+            let mut actions = Vec::new();
+            if records.iter().any(|record| BulkAction::Archive.applies(record)) {
+                actions.push(BulkAction::Archive);
+            }
+            if records.iter().any(|record| BulkAction::Unarchive.applies(record)) {
+                actions.push(BulkAction::Unarchive);
+            }
+            if records.iter().any(|record| BulkAction::Trash.applies(record)) {
+                actions.push(BulkAction::Trash);
+            }
+            actions
+        }
+    }
+}
+
 fn record_matches(record: &ProjectRecord, section: Section, tag: Option<&str>, query: &str) -> bool {
     let in_section = match section {
         // All is the library minus the trash; Archive is the archived subset of it.
@@ -1017,6 +1069,24 @@ mod tests {
             trashed,
             missing,
         }
+    }
+
+    #[test]
+    fn bulk_actions_follow_section_and_record_state() {
+        let paper = record("Paper", &[], false, false, false);
+        let archived = record("Archived", &[], true, false, false);
+        let trashed = record("Trashed", &[], false, true, false);
+        let rows = vec![paper.clone(), archived.clone()];
+        let selected: BTreeSet<String> = rows.iter().map(|record| record.id.clone()).collect();
+        assert_eq!(bulk_actions(Section::All, &rows, &selected), vec![BulkAction::Archive, BulkAction::Unarchive, BulkAction::Trash]);
+        assert_eq!(bulk_actions(Section::Archive, &rows, &selected), vec![BulkAction::Unarchive]);
+        let only_trashed: BTreeSet<String> = [trashed.id.clone()].into_iter().collect();
+        assert_eq!(bulk_actions(Section::Trash, std::slice::from_ref(&trashed), &only_trashed), vec![BulkAction::Restore]);
+        // Mixed selections skip records the action would not change.
+        assert!(!BulkAction::Archive.applies(&archived));
+        assert!(!BulkAction::Unarchive.applies(&paper));
+        assert!(!BulkAction::Trash.applies(&trashed));
+        assert!(!BulkAction::Restore.applies(&paper));
     }
 
     #[test]

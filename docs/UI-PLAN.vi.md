@@ -324,6 +324,10 @@ trước polish:
 9. **P2 — F03 scan performance.** Đo 100/1.000/4.000 file và I/O chậm; chỉ tối ưu sau khi có số.
 10. **P2 — F05 bulk actions.** Archive/Unarchive/Trash/Restore/Remove theo section và trạng thái
     record; mixed selection có chính sách; đổi filter không tác động item ẩn.
+    **Increment local (2026-12-10):** nút bulk theo section — Archive/Unarchive/Trash ở
+    All/Workspace, Unarchive ở Archive, Restore ở Trash; mixed selection chỉ đổi record mà action
+    áp dụng, count báo đúng số đổi; guard active-project chỉ chạy trên danh sách áp dụng. Có
+    unit test cho policy. Bulk Remove và hành vi trên tab bị ẩn vẫn mở.
 11. **P2 — Workspace identity + bibliography buffer.** Token nhận dạng project trong snapshot để
     không khôi phục nhầm project tạo lại cùng path; `\cite` thấy entry trong `.bib` đang mở.
 12. **P2 — Linux packaging CI.** Build/extract `.deb`, `typesetcraft-cli --version`,

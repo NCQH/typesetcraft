@@ -227,6 +227,8 @@
 	This file has an unsaved draft. Use File → Restore Unsaved Changes to continue editing.	Tệp này có bản nháp chưa lưu. Dùng Tệp → Khôi phục thay đổi chưa lưu để tiếp tục soạn.
 	Trash	Thùng rác
 	Trash selected	Chuyển mục đã chọn vào thùng rác
+	Unarchive selected	Bỏ lưu trữ mục đã chọn
+	Restore selected	Khôi phục mục đã chọn
 	Unarchive	Bỏ lưu trữ
 	Use a path inside the project, for example sections/new.tex.	Dùng đường dẫn bên trong dự án, ví dụ sections/new.tex.
 	Waiting for the provider…	Đang chờ nhà cung cấp…
