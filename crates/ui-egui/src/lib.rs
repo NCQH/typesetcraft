@@ -1712,7 +1712,13 @@ impl TypesetCraftApp {
                     typesetcraft_engine::EngineError::Build(typesetcraft_build::BuildError::NoEngine) => Some("tinytex"),
                     _ => None,
                 };
-                self.notify_error(error.to_string());
+                let message = match &error {
+                    typesetcraft_engine::EngineError::Io(message) if message == "wait until the cancelled compiler install finishes stopping" => {
+                        i18n::t("Wait until the cancelled compiler install finishes stopping.").to_string()
+                    }
+                    _ => error.to_string(),
+                };
+                self.notify_error(message);
                 if let Some(component) = missing {
                     self.open_setup(Some(component));
                 }

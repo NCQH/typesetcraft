@@ -1528,6 +1528,9 @@ impl Session {
     }
 
     pub fn start_build(&mut self, trusted: bool) -> Result<u64> {
+        if !self.setup_stopped() {
+            return Err(EngineError::Io("wait until the cancelled compiler install finishes stopping".into()));
+        }
         let project = self.project.as_ref().ok_or(EngineError::NoProject)?;
         if !trusted {
             return Err(EngineError::UntrustedProject);
