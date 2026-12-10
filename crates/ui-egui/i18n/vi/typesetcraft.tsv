@@ -322,6 +322,10 @@
 	YOUR TAGS	THẺ CỦA BẠN
 	Back to editor	Quay lại trình soạn thảo
 	Close the open project before moving it to Trash.	Hãy đóng dự án đang mở trước khi chuyển vào thùng rác.
+	Compare file with disk	So sánh tệp với ổ đĩa
+	Read-only snapshot. Nothing is saved or applied.	Bản chụp chỉ đọc. Không lưu hoặc áp dụng thay đổi nào.
+	Editor buffer	Nội dung trong trình soạn thảo
+	File on disk	Tệp trên ổ đĩa
 	Reload clean file from disk	Nạp lại tệp chưa chỉnh sửa từ ổ đĩa
 	Wait until the cancelled compiler install finishes stopping.	Hãy đợi tiến trình cài trình biên dịch đã hủy dừng hoàn toàn.
 	Search projects	Tìm dự án

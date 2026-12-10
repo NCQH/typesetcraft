@@ -86,6 +86,18 @@ impl TypesetCraftApp {
                         self.save(ui.ctx(), true);
                         ui.close();
                     }
+                    if components::menu_item(ui, i18n::t("Compare file with disk"), self.session.active_document().is_some()).clicked() {
+                        match self.session.execute("file.compare_disk", &serde_json::json!({})) {
+                            Ok(snapshot) => {
+                                self.dialogs.open(dialogs::AppDialog::FileComparison {
+                                    ours: snapshot["ours"].as_str().unwrap_or_default().to_owned(),
+                                    theirs: snapshot["theirs"].as_str().unwrap_or_default().to_owned(),
+                                });
+                            }
+                            Err(error) => self.notify_error(error.to_string()),
+                        }
+                        ui.close();
+                    }
                     let can_reload =
                         self.session.active_document().is_some_and(|document| !document.dirty && !self.session.has_pending_draft(&document.path));
                     if components::menu_item(ui, i18n::t("Reload clean file from disk"), can_reload).clicked() {

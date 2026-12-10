@@ -55,6 +55,10 @@ pub(crate) enum AppDialog {
         query: String,
         focus: bool,
     },
+    FileComparison {
+        ours: String,
+        theirs: String,
+    },
     Template {
         focus: bool,
     },
@@ -162,6 +166,7 @@ impl AppDialog {
             AppDialog::NewProject { .. } => NEW_PROJECT,
             AppDialog::MainResolver { .. } => MAIN_RESOLVER,
             AppDialog::MainSelector { .. } => MAIN_SELECTOR,
+            AppDialog::FileComparison { .. } => "file-comparison",
             AppDialog::Template { .. } => TEMPLATE,
             AppDialog::Symbol { .. } => SYMBOL,
             AppDialog::Confirmation { .. } => CONFIRMATION,
@@ -188,6 +193,7 @@ impl AppDialog {
             AppDialog::NewProject { .. } => t("New project").to_owned(),
             AppDialog::MainResolver { .. } => t("Choose main document").to_owned(),
             AppDialog::MainSelector { .. } => t("Main document").to_owned(),
+            AppDialog::FileComparison { .. } => t("Compare file with disk").to_owned(),
             AppDialog::Template { .. } => t("New from template").to_owned(),
             AppDialog::Symbol { .. } => t("Insert symbol").to_owned(),
             AppDialog::Confirmation { title, .. } => title.clone(),
@@ -1129,6 +1135,15 @@ impl AppDialog {
                 }
                 if (rename.clicked() || (enter && valid)) && result.is_none() {
                     result = Some(AppDialogResult::RenameProject(id.clone(), title.trim().to_owned()));
+                }
+            }
+            AppDialog::FileComparison { ours, theirs } => {
+                crate::components::section_title(ui, t("Read-only snapshot. Nothing is saved or applied."));
+                for (label, text) in [("Editor buffer", ours), ("File on disk", theirs)] {
+                    crate::components::source_snapshot(ui, t(label), text);
+                }
+                if crate::components::button(ui, t("Close"), crate::components::Kind::Secondary).clicked() {
+                    cancelled = true;
                 }
             }
             AppDialog::WordCount { stats } => {

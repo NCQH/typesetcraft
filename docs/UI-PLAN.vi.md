@@ -286,6 +286,10 @@ trước polish:
    Đã sửa findings stale Find/PDF-only undo và test path canonicalization; review lại sạch,
    workspace/clippy/fmt/UI snapshots bắt buộc đạt. Detection nền và dirty conflict UI còn mở.
    Ngoài ra đã sửa Replace/Replace All tăng revision để autosave không bỏ sót edit, có regression.
+   **Read-only compare:** `file.compare_disk` trả base/ours/theirs nhưng không mutate; File →
+   Compare file with disk mở `AppDialog::FileComparison`, `source_snapshot` trong component kit
+   cho phép Tab tới vùng, cuộn Arrow/PageUp/PageDown, AccessKit role Group. Không có nút apply/
+   save/overwrite: keep mine / take theirs / save copy và detection nền vẫn là bước sau.
 6. **P1 — QA-03 IME/accessibility.** fcitx5/IBus Telex, Orca/NVDA/VoiceOver, HiDPI và
    multi-monitor trên package thật.
 7. **P2 — F06 command registry.** Một bảng lệnh cho palette/menu/shortcut/toolbar với enable
