@@ -656,3 +656,10 @@
 	Install cancelled	Đã huỷ cài
 	Install cancelled; nothing was installed.	Đã huỷ; không có gì được cài.
 	The install stopped unexpectedly.	Việc cài dừng bất ngờ.
+	Rename citation key	Đổi khóa trích dẫn
+	New citation key	Khóa trích dẫn mới
+	Rename {key} in open files only.	Chỉ đổi {key} trong các tệp đang mở.
+	Use letters, digits, ':', '-', '_' or '.' only, and a new name.	Chỉ dùng chữ, số, ':', '-', '_' hoặc '.' và phải là tên mới.
+	Only open files change now; saving writes them.	Chỉ các tệp đang mở thay đổi; lưu mới ghi ra đĩa.
+	Renamed in {count} place(s)	Đã đổi tại {count} vị trí
+	Rename {from} to {to} in {count} place(s)? Open files become unsaved; disk files change only when you save. Files: {files}	Đổi {from} thành {to} tại {count} vị trí? Các tệp đang mở sẽ thành chưa lưu; tệp trên đĩa chỉ đổi khi bạn lưu. Tệp: {files}

@@ -2006,6 +2006,41 @@ impl Session {
                 self.restore_history(&id)
             }
             "project.outline" => self.project_outline(),
+            "bib.rename.preview" | "bib.rename.apply" => {
+                let from = string_param(params, "from")?;
+                let to = string_param(params, "to")?;
+                if from == to || to.is_empty() || to.chars().any(|ch| ch.is_whitespace() || matches!(ch, ',' | '{' | '}' | '%' | '#')) {
+                    return Err(EngineError::BadParams { cmd: id.into(), message: "citation keys cannot contain spaces, commas or braces".into() });
+                }
+                if self.live_bibliography().citation_keys().iter().any(|key| *key == to) {
+                    return Err(EngineError::Io(format!("citation key {to} already exists")));
+                }
+                let mut planned: Vec<(usize, String, usize)> = Vec::new();
+                for (index, document) in self.documents.iter().enumerate() {
+                    let (text, count) = preflight::rename_citations(&document.text, &from, &to);
+                    if count > 0 {
+                        planned.push((index, text, count));
+                    }
+                }
+                if planned.is_empty() {
+                    return Err(EngineError::Io(format!("{from} is not cited in an open file")));
+                }
+                let total: usize = planned.iter().map(|(_, _, count)| count).sum();
+                let files: Vec<Value> =
+                    planned.iter().map(|(index, _, count)| json!({ "file": self.documents[*index].relative, "count": count })).collect();
+                if id == "bib.rename.apply" {
+                    for (index, text, _) in &planned {
+                        let document = &mut self.documents[*index];
+                        document.text = text.clone();
+                        document.dirty = true;
+                    }
+                    self.revision = self.revision.wrapping_add(1);
+                    self.recovery_dirty = true;
+                    self.refresh_labels();
+                    self.refresh_bibliography();
+                }
+                Ok(json!({ "files": files, "total": total }))
+            }
             "git.status" => {
                 let root = self.project.as_ref().ok_or(EngineError::NoProject)?.root().to_path_buf();
                 let available = git::available();
@@ -2745,6 +2780,8 @@ pub fn commands() -> &'static [(&'static str, &'static str)] {
         ("history.list", "Project History"),
         ("history.capture", "Save a History Snapshot"),
         ("history.files", "Read a History Snapshot"),
+        ("bib.rename.preview", "Preview Citation Key Rename"),
+        ("bib.rename.apply", "Rename Citation Key in Open Files"),
         ("git.status", "Git Status"),
         ("git.init", "Initialise Git Repository"),
         ("git.commit", "Git Commit"),
@@ -3375,6 +3412,27 @@ mod tests {
         );
         let openai = session.execute("ai.configure", &json!({ "provider": "openai", "model": "", "baseUrl": "" })).unwrap();
         assert_eq!(openai["model"], "gpt-5.2");
+    }
+
+    #[test]
+    fn citation_key_rename_previews_then_applies_to_open_files_only() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("main.tex"), "\\documentclass{article}\\begin{document}\\cite{old}\\end{document}\n").unwrap();
+        std::fs::write(root.path().join("extra.tex"), "\\cite{old}\n").unwrap();
+        std::fs::write(root.path().join("refs.bib"), "@article{old,\n title = {Old}\n}\n").unwrap();
+        let mut session = Session::new();
+        session.open_project(root.path()).unwrap();
+        let preview = session.execute("bib.rename.preview", &json!({"from":"old","to":"newkey"})).unwrap();
+        assert_eq!(preview["total"], 1);
+        assert_eq!(preview["files"][0]["file"], "main.tex");
+        assert!(session.active_document().unwrap().text.contains("\\cite{old}"));
+        assert!(session.execute("bib.rename.apply", &json!({"from":"old","to":"newkey"})).is_ok());
+        assert!(session.active_document().unwrap().text.contains("\\cite{newkey}"));
+        assert!(session.active_document().unwrap().dirty);
+        assert!(std::fs::read_to_string(root.path().join("main.tex")).unwrap().contains("\\cite{old}"));
+        assert!(std::fs::read_to_string(root.path().join("extra.tex")).unwrap().contains("\\cite{old}"));
+        assert!(session.execute("bib.rename.apply", &json!({"from":"old","to":"newkey"})).is_err());
+        assert!(session.execute("bib.rename.preview", &json!({"from":"newkey","to":"old"})).is_err());
     }
 
     #[test]

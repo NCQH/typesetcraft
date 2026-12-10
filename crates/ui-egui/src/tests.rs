@@ -126,6 +126,22 @@ fn new_project_conflicts_and_invalid_config_leave_files_untouched() {
 }
 
 #[test]
+fn citation_rename_previews_then_requires_confirmation() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("main.tex"), "\\documentclass{article}\\begin{document}\\cite{old}\\end{document}\n").unwrap();
+    std::fs::write(root.path().join("refs.bib"), "@article{old,\n title = {Old}\n}\n").unwrap();
+    let mut app = TypesetCraftApp::empty();
+    assert!(app.open_project(root.path().to_path_buf(), None, false));
+    let ctx = host_context();
+    app.apply_dialog(&ctx, craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::RenameCitation("old".into(), "newkey".into())), None);
+    assert!(matches!(app.pending.as_ref().map(|pending| &pending.confirmation), Some(Confirmation::RenameCitation { .. })));
+    assert!(app.session.active_document().unwrap().text.contains("\\cite{old}"));
+    app.apply_dialog(&ctx, craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::Confirmation(dialogs::ConfirmChoice::Continue)), None);
+    assert!(app.session.active_document().unwrap().text.contains("\\cite{newkey}"));
+    assert!(app.session.active_document().unwrap().dirty);
+}
+
+#[test]
 fn submission_check_lists_unresolved_items_and_a_stale_pdf() {
     let root = tempfile::tempdir().unwrap();
     std::fs::write(

@@ -80,6 +80,11 @@ pub(crate) enum AppDialog {
         message: String,
         focus: bool,
     },
+    RenameCitation {
+        from: String,
+        to: String,
+        focus: bool,
+    },
     Template {
         focus: bool,
     },
@@ -193,6 +198,7 @@ impl AppDialog {
             AppDialog::FigureDesigner { .. } => "figure-designer",
             AppDialog::Preflight { .. } => "preflight",
             AppDialog::Git { .. } => "git",
+            AppDialog::RenameCitation { .. } => "rename-citation",
             AppDialog::Template { .. } => TEMPLATE,
             AppDialog::Symbol { .. } => SYMBOL,
             AppDialog::Confirmation { .. } => CONFIRMATION,
@@ -225,6 +231,7 @@ impl AppDialog {
             AppDialog::FigureDesigner { .. } => t("Figure designer").to_owned(),
             AppDialog::Preflight { .. } => t("Submission check").to_owned(),
             AppDialog::Git { .. } => t("Version control").to_owned(),
+            AppDialog::RenameCitation { .. } => t("Rename citation key").to_owned(),
             AppDialog::Template { .. } => t("New from template").to_owned(),
             AppDialog::Symbol { .. } => t("Insert symbol").to_owned(),
             AppDialog::Confirmation { title, .. } => title.clone(),
@@ -295,6 +302,7 @@ pub(crate) enum AppDialogResult {
     PreflightOpen(std::path::PathBuf, u32),
     GitInit,
     GitCommit(String),
+    RenameCitation(String, String),
     Setup(crate::setup_view::SetupAction),
 }
 
@@ -331,6 +339,7 @@ impl AppDialogResult {
             AppDialogResult::FigureSnippet(..) => "figure-designer",
             AppDialogResult::PreflightOpen(..) => "preflight",
             AppDialogResult::GitInit | AppDialogResult::GitCommit(_) => "git",
+            AppDialogResult::RenameCitation(..) => "rename-citation",
             AppDialogResult::Cite(_) => CITE,
             AppDialogResult::BibImport(_) => BIB_IMPORT,
             AppDialogResult::ZoteroFetch | AppDialogResult::Zotero(_) => ZOTERO,
@@ -576,7 +585,10 @@ impl AppDialog {
                 let (save_danger, continue_danger) = match confirmation {
                     Confirmation::Release(_) | Confirmation::RestoreHistory(_) => (false, true),
                     Confirmation::RecoverDrafts => (true, false),
-                    Confirmation::BuildDirty | Confirmation::BuildTrust { .. } | Confirmation::ExportStalePdf => (false, false),
+                    Confirmation::BuildDirty
+                    | Confirmation::BuildTrust { .. }
+                    | Confirmation::ExportStalePdf
+                    | Confirmation::RenameCitation { .. } => (false, false),
                 };
                 ui.horizontal(|ui| {
                     let cancel = crate::components::secondary_button(
@@ -1412,6 +1424,34 @@ impl AppDialog {
                 }
                 if crate::components::button(ui, t("Close"), crate::components::Kind::Secondary).clicked() {
                     cancelled = true;
+                }
+            }
+            AppDialog::RenameCitation { from, to, focus } => {
+                ui.label(tf("Rename {key} in open files only.", &[("key", from)]));
+                ui.label(t("New citation key"));
+                crate::components::field(
+                    ui,
+                    t("New citation key"),
+                    to,
+                    crate::components::FieldOptions { focus: std::mem::take(focus), mono: true, ..Default::default() },
+                );
+                let trimmed = to.trim();
+                let valid = !trimmed.is_empty()
+                    && trimmed != from
+                    && !trimmed.chars().any(|ch| ch.is_whitespace() || matches!(ch, ',' | '{' | '}' | '%' | '#'));
+                if !trimmed.is_empty() && !valid {
+                    let response = ui.label(
+                        egui::RichText::new(t("Use letters, digits, ':', '-', '_' or '.' only, and a new name.")).color(crate::theme::error(ui)),
+                    );
+                    ui.ctx().accesskit_node_builder(response.id, |node| node.set_live(egui::accesskit::Live::Polite));
+                }
+                ui.label(egui::RichText::new(t("Only open files change now; saving writes them.")).small().weak());
+                let (cancel, rename) = crate::components::dialog_footer(ui, t("Cancel"), t("Rename"), crate::components::Confirm::Primary, valid);
+                if cancel.clicked() {
+                    cancelled = true;
+                }
+                if rename.clicked() && valid {
+                    result = Some(AppDialogResult::RenameCitation(from.clone(), trimmed.to_owned()));
                 }
             }
             AppDialog::WordCount { stats } => {

@@ -573,6 +573,7 @@ enum Confirmation {
     BuildDirty,
     BuildTrust { save: bool },
     ExportStalePdf,
+    RenameCitation { from: String, to: String, files: String, total: usize },
 }
 
 struct Pending {

@@ -105,6 +105,15 @@ impl TypesetCraftApp {
                     if *save { i18n::t("Trust, save and compile") } else { i18n::t("Trust and compile") },
                 )
             }
+            Confirmation::RenameCitation { from, to, files, total } => (
+                i18n::t("Rename citation key"),
+                i18n::tf(
+                    "Rename {from} to {to} in {count} place(s)? Open files become unsaved; disk files change only when you save. Files: {files}",
+                    &[("from", from), ("to", to), ("count", &total.to_string()), ("files", files)],
+                ),
+                None,
+                i18n::t("Rename"),
+            ),
             Confirmation::ExportStalePdf => (
                 i18n::t("Export a PDF that may be outdated?"),
                 i18n::t("The preview did not come from a successful build in this session, or the sources changed after it. Export the file anyway?")
@@ -121,6 +130,23 @@ impl TypesetCraftApp {
             continue_label,
             focus: pending.focus_cancel,
         });
+    }
+
+    fn preview_rename_citation(&mut self, ctx: &egui::Context, from: &str, to: &str) {
+        match self.session.execute("bib.rename.preview", &serde_json::json!({ "from": from, "to": to })) {
+            Ok(value) => {
+                let files = value["files"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|file| Some(format!("{} ({})", file["file"].as_str()?, file["count"].as_u64()?)))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let total = value["total"].as_u64().unwrap_or(0) as usize;
+                self.confirm(ctx, Confirmation::RenameCitation { from: from.to_owned(), to: to.to_owned(), files, total });
+            }
+            Err(error) => self.notify_error(error.to_string()),
+        }
     }
 
     pub(crate) fn apply_confirmation(&mut self, ctx: &egui::Context, choice: dialogs::ConfirmChoice) {
@@ -183,6 +209,26 @@ impl TypesetCraftApp {
                 }
                 // The prompt is answered even if the command failed; persistence must resume.
                 self.finish_workspace_recovery();
+            }
+            Confirmation::RenameCitation { from, to, .. } => {
+                if choice == dialogs::ConfirmChoice::Continue {
+                    match self.session.execute("bib.rename.apply", &serde_json::json!({ "from": from, "to": to })) {
+                        Ok(value) => {
+                            // The buffer text changed outside the editor: its old undo must not
+                            // bring back the previous key together with later edits.
+                            if let Some(root) = self.session.project().map(|project| project.root().to_path_buf())
+                                && let Some(files) = value["files"].as_array()
+                            {
+                                let paths: Vec<PathBuf> = files.iter().filter_map(|file| Some(root.join(file["file"].as_str()?))).collect();
+                                for path in paths {
+                                    self.reset_editor_after_disk_change(ctx, path);
+                                }
+                            }
+                            self.notify(i18n::tf("Renamed in {count} place(s)", &[("count", &value["total"].to_string())]));
+                        }
+                        Err(error) => self.notify_error(error.to_string()),
+                    }
+                }
             }
             Confirmation::RestoreHistory(id) => {
                 if choice == dialogs::ConfirmChoice::Continue {
@@ -576,6 +622,7 @@ impl TypesetCraftApp {
                 self.insert_figure_snippet(&path, &source);
             }
             craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::PreflightOpen(path, line)) => self.open_file_at(&path, line),
+            craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::RenameCitation(from, to)) => self.preview_rename_citation(ctx, &from, &to),
             craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::GitInit) => {
                 match self.session.execute("git.init", &serde_json::json!({ "confirmed": true })) {
                     Ok(_) => {

@@ -59,6 +59,7 @@ impl TypesetCraftApp {
             Cite(String),
             Edit(String),
             CopyKey(String),
+            Rename(String),
             Open(PathBuf, u32),
         }
         let mut action = None;
@@ -193,6 +194,11 @@ impl TypesetCraftApp {
                             {
                                 action = Some(Action::CopyKey(key.clone()));
                             }
+                            if components::button_with(ui, i18n::t("Rename…"), components::Kind::Ghost, None, components::Density::Compact, true)
+                                .clicked()
+                            {
+                                action = Some(Action::Rename(key.clone()));
+                            }
                         });
                     });
                 ui.add_space(theme::spacing::XS);
@@ -201,6 +207,9 @@ impl TypesetCraftApp {
         match action {
             Some(Action::Cite(key)) => self.insert_citation(&key),
             Some(Action::Edit(key)) => self.open_bib_editor(&key),
+            Some(Action::Rename(key)) => {
+                self.dialogs.open(dialogs::AppDialog::RenameCitation { from: key, to: String::new(), focus: true });
+            }
             Some(Action::CopyKey(key)) => {
                 ui.ctx().copy_text(key.clone());
                 self.notify(i18n::tf("Copied {key}", &[("key", &key)]));

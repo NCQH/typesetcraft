@@ -700,6 +700,13 @@ hoặc hứa tăng tốc trước khi đo. Không thêm abstraction/crate riêng
    frame gõ p95 ≤ 4 ms và native QA. Nếu bridge/layout ăn hết lợi ích thì giữ thử nghiệm,
    tối ưu bottleneck hoặc hoãn migration; công bố kết quả thay vì mặc định Rope nhanh hơn.
 
+**TC11 rename v1 (2026-12-11):** panel Bibliography có Rename… cho từng key; engine
+`bib.rename.preview/apply` chỉ đổi token trong lệnh cite của **buffer đang mở** (bỏ comment,
+giữ `\ref` và text khác), chặn key mới trùng hoặc chứa space/comma/brace, preview trước và
+confirmation liệt kê file/count; apply đánh dấu buffer dirty, disk đổi khi Save; có test engine
+và UI flow. Chưa quét/rename file chưa mở, chưa undo một bước (chờ TC03), chưa đổi entry key
+trong `.bib` hay DOI/duplicate tooling.
+
 **TC15 local Git v1 (2026-12-11):** File → Version control… chạy `git` CLI cục bộ
 (status/init/commit) với `GIT_TERMINAL_PROMPT=0`; không push/pull/credential. Init chỉ khi bấm
 nút và engine đòi `confirmed: true`; commit chỉ commit những gì user đã stage, không `git add`

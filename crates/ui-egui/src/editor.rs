@@ -4,7 +4,7 @@ use super::*;
 
 impl TypesetCraftApp {
     /// The buffer was replaced or kept after an external change: old undo must not restore it.
-    fn reset_editor_after_disk_change(&mut self, ctx: &egui::Context, path: PathBuf) {
+    pub(crate) fn reset_editor_after_disk_change(&mut self, ctx: &egui::Context, path: PathBuf) {
         ctx.data_mut(|data| data.insert_temp(egui::Id::unique(("external-reload", &path)), true));
         if let Some((editor_path, id)) = &self.editor_id
             && *editor_path == path

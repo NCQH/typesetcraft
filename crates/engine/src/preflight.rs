@@ -19,7 +19,8 @@ pub fn findings(text: &str) -> Vec<Finding> {
     let mut found = Vec::new();
     for (index, raw) in text.lines().enumerate() {
         let line = strip_comment(raw);
-        for (name, argument) in commands(line) {
+        for command in commands(line) {
+            let (name, argument) = (&command.name, &command.argument);
             let line = index as u32 + 1;
             match name.as_str() {
                 "includegraphics" => {
@@ -46,6 +47,60 @@ pub fn findings(text: &str) -> Vec<Finding> {
     found
 }
 
+/// Replace `from` with `to` inside citation commands (any command whose name contains
+/// `cite`), leaving comments and every other occurrence untouched. Returns the new text and
+/// the number of keys changed.
+pub fn rename_citations(text: &str, from: &str, to: &str) -> (String, usize) {
+    let mut out = String::with_capacity(text.len());
+    let mut changed = 0;
+    for raw in text.split_inclusive('\n') {
+        let (line, newline) = match raw.strip_suffix('\n') {
+            Some(line) => (line, true),
+            None => (raw, false),
+        };
+        let visible = strip_comment(line);
+        let mut edits: Vec<(usize, usize)> = Vec::new();
+        for command in commands(visible) {
+            if !command.name.contains("cite") {
+                continue;
+            }
+            for (offset, key) in keys(&command.argument) {
+                if key == from {
+                    let start = command.start + offset;
+                    edits.push((start, start + key.len()));
+                }
+            }
+        }
+        edits.sort_unstable();
+        let mut next = 0;
+        for (start, end) in edits {
+            out.push_str(&line[next..start]);
+            out.push_str(to);
+            next = end;
+            changed += 1;
+        }
+        out.push_str(&line[next..]);
+        if newline {
+            out.push('\n');
+        }
+    }
+    (out, changed)
+}
+
+/// Comma-separated citation keys with the byte offset of each trimmed key.
+fn keys(argument: &str) -> Vec<(usize, &str)> {
+    let mut found = Vec::new();
+    let mut start = 0;
+    for part in argument.split(',') {
+        let trimmed = part.trim();
+        if !trimmed.is_empty() {
+            found.push((start + part.len() - part.trim_start().len(), trimmed));
+        }
+        start += part.len() + 1;
+    }
+    found
+}
+
 /// The line up to an unescaped `%`.
 fn strip_comment(line: &str) -> &str {
     let mut escaped = false;
@@ -59,8 +114,16 @@ fn strip_comment(line: &str) -> &str {
     line
 }
 
+/// One command and where its argument starts in the scanned text.
+pub struct Command {
+    pub name: String,
+    pub argument: String,
+    /// Byte offset of the argument's first character in the scanned text.
+    pub start: usize,
+}
+
 /// `\name` followed by optional `[...]` groups and one `{...}` argument.
-fn commands(line: &str) -> Vec<(String, String)> {
+pub fn commands(line: &str) -> Vec<Command> {
     let mut found = Vec::new();
     let mut rest = line;
     while let Some(start) = rest.find('\\') {
@@ -87,7 +150,9 @@ fn commands(line: &str) -> Vec<(String, String)> {
         }
         let Some(argument) = rest.strip_prefix('{') else { continue };
         let Some(end) = argument.find('}') else { continue };
-        found.push((name, argument[..end].to_owned()));
+        // Offset of the argument inside the original line: everything before `argument`.
+        let start = line.len() - rest.len() + 1;
+        found.push(Command { name, argument: argument[..end].to_owned(), start });
         rest = &argument[end + 1..];
     }
     found
@@ -113,6 +178,15 @@ mod tests {
                 Finding::Citation { line: 5, key: "shown".into() },
             ]
         );
+    }
+
+    #[test]
+    fn rename_changes_only_citation_keys_and_keeps_other_text() {
+        let source = "See \\cite{old, other} and \\citep[see][p.~2]{ old }.\n% \\cite{old} in a comment\n\\ref{old}\n";
+        let (renamed, count) = rename_citations(source, "old", "new");
+        assert_eq!(count, 2);
+        assert_eq!(renamed, "See \\cite{new, other} and \\citep[see][p.~2]{ new }.\n% \\cite{old} in a comment\n\\ref{old}\n");
+        assert_eq!(rename_citations(&renamed, "old", "new"), (renamed, 0));
     }
 
     #[test]
