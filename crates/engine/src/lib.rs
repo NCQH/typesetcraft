@@ -1789,8 +1789,36 @@ impl Session {
                 let index = self.active.ok_or(EngineError::NoProject)?;
                 Ok(json!({ "path": self.save_conflict_copy(index)? }))
             }
+            "file.external_status" => {
+                let project = self.project.as_ref().ok_or(EngineError::NoProject)?;
+                let documents: Vec<Value> = self
+                    .documents
+                    .iter()
+                    .enumerate()
+                    .map(|(index, document)| {
+                        let exists = document.path.is_file();
+                        let disk = (exists && document.path.canonicalize().ok().as_deref() == Some(document.path.as_path()))
+                            .then(|| project.read_text(&document.path).ok())
+                            .flatten();
+                        json!({
+                            "index": index,
+                            "path": document.path,
+                            "dirty": document.dirty,
+                            "deleted": !exists,
+                            "unreadable": exists && disk.is_none(),
+                            "changed": disk.as_deref().is_some_and(|text| text != document.text),
+                        })
+                    })
+                    .collect();
+                Ok(json!({ "documents": documents }))
+            }
             "file.reload_clean" => {
-                let index = self.active.ok_or(EngineError::NoProject)?;
+                let index = params
+                    .get("index")
+                    .and_then(Value::as_u64)
+                    .and_then(|index| usize::try_from(index).ok())
+                    .or(self.active)
+                    .ok_or(EngineError::NoProject)?;
                 let changed = self.reload_clean_document(index)?;
                 Ok(json!({ "changed": changed, "revision": self.revision }))
             }
@@ -2609,6 +2637,7 @@ pub fn commands() -> &'static [(&'static str, &'static str)] {
         ("file.close", "Close File"),
         ("file.close_all", "Close All Files"),
         ("file.compare_disk", "Compare File with Disk"),
+        ("file.external_status", "Check Files Changed Outside the App"),
         ("file.take_disk", "Take Disk Version"),
         ("file.keep_mine", "Keep My Version"),
         ("file.save_conflict_copy", "Save Conflict Copy"),

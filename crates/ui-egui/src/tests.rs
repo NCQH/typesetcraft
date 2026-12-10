@@ -277,6 +277,34 @@ fn rejected_build_keeps_existing_build_fingerprint() {
 }
 
 #[test]
+fn background_poll_reloads_clean_files_and_announces_dirty_conflicts_once() {
+    let root = tempfile::tempdir().unwrap();
+    let main = root.path().join("main.tex");
+    std::fs::write(&main, "disk").unwrap();
+    let mut app = TypesetCraftApp::empty();
+    assert!(app.open_project(root.path().to_path_buf(), None, false));
+    let ctx = host_context();
+    let path = app.session.active_document().unwrap().path.clone();
+    std::fs::write(&main, "external").unwrap();
+    app.poll_external_changes(&ctx);
+    assert_eq!(app.session.active_document().unwrap().text, "external");
+    assert!(!app.session.active_document().unwrap().dirty);
+    app.session.execute("file.insert", &serde_json::json!({"text":"mine "})).unwrap();
+    std::fs::write(&main, "newer external").unwrap();
+    app.external_check_due = None;
+    app.poll_external_changes(&ctx);
+    assert_eq!(app.session.active_document().unwrap().text, "mine external");
+    assert!(app.session.active_document().unwrap().dirty);
+    assert_eq!(std::fs::read_to_string(&main).unwrap(), "newer external");
+    assert!(app.external_notified.contains(&path));
+    assert!(app.toast.as_ref().is_some_and(|toast| toast.error && toast.message.contains("changed on disk")));
+    app.toast = None;
+    app.external_check_due = None;
+    app.poll_external_changes(&ctx);
+    assert!(app.toast.is_none());
+}
+
+#[test]
 fn conflict_actions_apply_only_the_chosen_side() {
     let root = tempfile::tempdir().unwrap();
     let main = root.path().join("main.tex");

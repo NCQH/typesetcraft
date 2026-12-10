@@ -295,7 +295,12 @@ trước polish:
    `Save my version as copy` (`file.save_conflict_copy`, tạo sibling `*.conflict.*` với
    `create_new`, không đụng cả hai file). Cả take/keep nhận đúng `theirs` đã xem và trả
    `SourceChanged` nếu disk đổi tiếp; take/keep reset undo/Search như reload. Có regression
-   stale-snapshot và bảo toàn hai phía ở engine. Detection nền tự động vẫn chưa làm.
+   stale-snapshot và bảo toàn hai phía ở engine.
+   **Detection nền:** `file.external_status` so text buffer với disk cho mọi tab; app poll
+   bounded mỗi 2 giây khi ở Editor và không có dialog/pending (không I/O mỗi frame). Clean tab
+   tự `file.reload_clean` (kể cả tab ẩn, reset undo tương ứng); dirty/deleted chỉ toast một lần
+   cho mỗi đường dẫn, không tự ghi/không tự đổi buffer. Load lỗi/quá lớn hoặc path đổi loại
+   được báo `unreadable`, không bị coi là deleted. Merger ba chiều vẫn là v2.
 6. **P1 — QA-03 IME/accessibility.** fcitx5/IBus Telex, Orca/NVDA/VoiceOver, HiDPI và
    multi-monitor trên package thật.
 7. **P2 — F06 command registry.** Một bảng lệnh cho palette/menu/shortcut/toolbar với enable

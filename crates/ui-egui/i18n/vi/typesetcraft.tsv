@@ -331,6 +331,8 @@
 	Loaded the disk version.	Đã tải bản trên ổ đĩa.
 	Saved your version over the disk file.	Đã lưu bản của bạn đè lên tệp trên ổ đĩa.
 	Saved your version as {path}.	Đã lưu bản của bạn tại {path}.
+	A source file was deleted on disk: {path}. Your unsaved edits are kept.	Một tệp nguồn đã bị xóa trên ổ đĩa: {path}. Nội dung chưa lưu của bạn vẫn được giữ.
+	A source file changed on disk: {path}. Use File → Compare file with disk.	Một tệp nguồn đã thay đổi trên ổ đĩa: {path}. Hãy dùng Tệp → So sánh tệp với ổ đĩa.
 	Editor buffer	Nội dung trong trình soạn thảo
 	File on disk	Tệp trên ổ đĩa
 	Reload clean file from disk	Nạp lại tệp chưa chỉnh sửa từ ổ đĩa

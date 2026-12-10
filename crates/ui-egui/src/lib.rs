@@ -663,6 +663,10 @@ pub struct TypesetCraftApp {
     recovery_autosave: std::collections::HashSet<PathBuf>,
     /// The last failed save and when it was reported, so a hidden toast is reported later.
     workspace_error: Option<(String, Instant)>,
+    /// Background poll for source files changed outside the app; bounded, not per frame.
+    external_check_due: Option<Instant>,
+    /// Dirty files whose disk change was already announced, so one change is one toast.
+    external_notified: std::collections::HashSet<PathBuf>,
     /// Recent input, so the one settle checkpoint is scheduled without an idle wake loop.
     workspace_active: Option<Instant>,
     /// An unreadable snapshot is preserved by not writing over it this session.
@@ -857,6 +861,8 @@ impl TypesetCraftApp {
             recovery_tabs: Default::default(),
             recovery_autosave: Default::default(),
             workspace_error: None,
+            external_check_due: None,
+            external_notified: std::collections::HashSet::new(),
             workspace_active: None,
             workspace_write_blocked: false,
             workspace_pdf_pending: None,
@@ -1986,6 +1992,7 @@ impl eframe::App for TypesetCraftApp {
 
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_build(ctx);
+        self.poll_external_changes(ctx);
         self.checkpoint_recovery(ctx);
         if ctx.input(|input| input.viewport().close_requested()) {
             self.request_release(ctx, Release::Quit);

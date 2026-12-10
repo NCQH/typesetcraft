@@ -46,6 +46,58 @@ impl TypesetCraftApp {
         }
     }
 
+    /// Bounded background poll: reload clean files, announce a dirty conflict once.
+    pub(crate) fn poll_external_changes(&mut self, ctx: &egui::Context) {
+        if self.screen != Screen::Editor || self.pending.is_some() || self.quit_approved || !self.dialogs.open_dialogs().is_empty() {
+            return;
+        }
+        let now = Instant::now();
+        if self.external_check_due.is_some_and(|due| now < due) {
+            return;
+        }
+        self.external_check_due = Some(now + Duration::from_secs(2));
+        ctx.request_repaint_after(Duration::from_secs(2));
+        let Ok(status) = self.session.execute("file.external_status", &serde_json::json!({})) else { return };
+        let Some(rows) = status["documents"].as_array() else { return };
+        let mut still_changed = std::collections::HashSet::new();
+        for row in rows {
+            let Some(path) = row["path"].as_str().map(PathBuf::from) else { continue };
+            let Some(index) = row["index"].as_u64().and_then(|index| usize::try_from(index).ok()) else { continue };
+            if row["deleted"] == true && row["dirty"] == true {
+                still_changed.insert(path.clone());
+                if self.external_notified.insert(path.clone()) {
+                    self.notify_error(i18n::tf(
+                        "A source file was deleted on disk: {path}. Your unsaved edits are kept.",
+                        &[("path", &path.display().to_string())],
+                    ));
+                }
+                continue;
+            }
+            if row["changed"] != true {
+                continue;
+            }
+            if row["dirty"] == true {
+                still_changed.insert(path.clone());
+                if self.external_notified.insert(path.clone()) {
+                    self.notify_error(i18n::tf(
+                        "A source file changed on disk: {path}. Use File → Compare file with disk.",
+                        &[("path", &path.display().to_string())],
+                    ));
+                }
+            } else if self.session.execute("file.reload_clean", &serde_json::json!({ "index": index })).is_ok() {
+                if self.session.active_index() == Some(index) {
+                    self.reset_editor_after_disk_change(ctx, path.clone());
+                } else {
+                    self.visual_editor.forget_document(&path);
+                    if let Some(editor) = self.line_editor.as_mut() {
+                        editor.forget_document(&path);
+                    }
+                }
+            }
+        }
+        self.external_notified.retain(|path| still_changed.contains(path));
+    }
+
     pub(crate) fn reload_clean_file(&mut self, ctx: &egui::Context) {
         let Some(path) = self.session.active_document().map(|document| document.path.clone()) else { return };
         match self.session.execute("file.reload_clean", &serde_json::json!({})) {
