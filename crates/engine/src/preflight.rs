@@ -101,6 +101,64 @@ fn keys(argument: &str) -> Vec<(usize, &str)> {
     found
 }
 
+/// Adjacent repeated words in prose lines, ignoring comments, inline `$…$` and command names.
+/// A repeat only counts when real whitespace separates the two words, so two command
+/// arguments (`\ref{none}\includegraphics{none.png}`) are not reported.
+pub fn doubled_words(text: &str) -> Vec<(u32, String)> {
+    let mut found = Vec::new();
+    for (index, raw) in text.lines().enumerate() {
+        let line = strip_comment(raw);
+        let mut words: Vec<(String, String)> = Vec::new();
+        let mut current = String::new();
+        let mut separator = String::new();
+        let mut math = false;
+        let mut chars = line.chars().peekable();
+        let flush = |words: &mut Vec<(String, String)>, current: &mut String, separator: &mut String| {
+            if current.chars().count() > 1 {
+                words.push((current.to_lowercase(), separator.clone()));
+            }
+            current.clear();
+            separator.clear();
+        };
+        while let Some(ch) = chars.next() {
+            if math {
+                if ch == '$' {
+                    math = false;
+                    flush(&mut words, &mut current, &mut separator);
+                    separator.push('\u{1}');
+                }
+                continue;
+            }
+            match ch {
+                '$' => {
+                    math = true;
+                    flush(&mut words, &mut current, &mut separator);
+                    separator.push('\u{1}');
+                }
+                '\\' => {
+                    flush(&mut words, &mut current, &mut separator);
+                    while chars.peek().is_some_and(|next| next.is_alphabetic() || *next == '@') {
+                        chars.next();
+                    }
+                    separator.push('\u{1}');
+                }
+                _ if ch.is_alphanumeric() || ch == '\'' => current.push(ch),
+                _ => {
+                    flush(&mut words, &mut current, &mut separator);
+                    separator.push(ch);
+                }
+            }
+        }
+        flush(&mut words, &mut current, &mut separator);
+        for pair in words.windows(2) {
+            if pair[0].0 == pair[1].0 && !pair[1].1.is_empty() && pair[1].1.chars().all(char::is_whitespace) {
+                found.push((index as u32 + 1, pair[1].0.clone()));
+            }
+        }
+    }
+    found
+}
+
 /// The line up to an unescaped `%`.
 fn strip_comment(line: &str) -> &str {
     let mut escaped = false;
@@ -187,6 +245,15 @@ mod tests {
         assert_eq!(count, 2);
         assert_eq!(renamed, "See \\cite{new, other} and \\citep[see][p.~2]{ new }.\n% \\cite{old} in a comment\n\\ref{old}\n");
         assert_eq!(rename_citations(&renamed, "old", "new"), (renamed, 0));
+    }
+
+    #[test]
+    fn doubled_words_ignore_math_comments_and_commands() {
+        let text = "The the result.\n% and and comment\n$x x$ in math and \\textbf{word word}\n";
+        let found = doubled_words(text);
+        assert!(found.contains(&(1, "the".to_string())), "{found:?}");
+        assert!(found.iter().any(|(line, word)| *line == 3 && word == "word"));
+        assert!(found.iter().all(|(line, _)| *line != 2));
     }
 
     #[test]

@@ -209,6 +209,7 @@ impl TypesetCraftApp {
             let message = match issue["kind"].as_str() {
                 Some("citation") => i18n::tf("Citation {key} is not in the bibliography", &[("key", key)]),
                 Some("reference") => i18n::tf("Reference {key} has no label", &[("key", key)]),
+                Some("writing") => i18n::tf("Repeated word “{key}”", &[("key", key)]),
                 _ => i18n::tf("Image {path} does not exist", &[("path", key)]),
             };
             let file = issue["file"].as_str().map(|relative| root.join(relative));

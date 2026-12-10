@@ -741,6 +741,11 @@ nút và engine đòi `confirmed: true`; commit chỉ commit những gì user đ
 tự động. Có engine test tạo repo tạm (bỏ qua khi máy không có git). Chưa có diff viewer,
 branch/history UI, ignore build artifacts hay remote.
 
+**TC18 writing check v1 (2026-12-11):** preflight thêm kiểm tra local cho từ lặp liền kề
+trong prose (bỏ comment, `$…$`, tên lệnh); issue hiện trong dialog Check for submission với
+line link, không gửi mạng, không auto-apply. Có test scanner + preflight. Chưa grammar/spell
+đầy đủ, chưa per-rule ignore hay provider ngoài.
+
 **TC19 preflight v1 (2026-12-11):** File → Check for submission… chạy
 `project.preflight` trong engine: quét buffer mở/nguồn dự án, bỏ dòng comment, tìm `\cite*`
 thiếu key trong bibliography live, `\ref/\eqref/\autoref/\pageref/\cref` thiếu label, và
@@ -760,19 +765,19 @@ toàn bộ acceptance hay native QA.
 | TC03 | Transaction lite: revision + before/after + undo một bước (rename dùng). Chưa Rope, marks, origin tags, UTF-16, migration editor |
 | TC04 | Chưa thêm provider/dependency; workspace completion/definition hiện có vẫn là fallback. Cần license/architecture quyết định cho retex-lsp/Tinymist |
 | TC05 | Chặn: cần POC external worker + toàn bộ dependency/NOTICE review; chưa thêm `retex` vào workspace |
-| TC06 | Chưa làm: structured model/fuzz cần parser + source mapping, là việc lớn nhiều phiên |
-| TC07 | Insert-only Table designer (ED-02); **chưa sửa bảng có sẵn** (chờ TC06) |
+| TC06 | Heading rename theo byte range + transaction (v1); chưa table/math/graphic structured edit, chưa fuzz/property test |
+| TC07 | Insert-only Table designer + sửa cell bảng có sẵn theo byte range (v1); chưa thêm/xoá hàng/cột, alignment/booktabs editor |
 | TC08 | Insert-only Equation designer (ED-02); chưa live preview trong dialog |
 | TC09 | Figure designer insert-only, path/existence guard, compile smoke |
 | TC10 | Panel live từ buffer, search/sort, copy key, source jump; chưa usage count |
 | TC11 | Rename key preview/confirm/apply trong buffer mở, transaction + undo; chưa rename file chưa mở/`.bib` entry |
-| TC12 | Line comment/folding/search có sẵn; custom snippets, regex project replace preview, multi-cursor/Vim chưa làm |
+| TC12 | Line comment/folding/search có sẵn; literal replace trong buffer mở có preview/transaction; chưa regex, custom snippets, multi-cursor/Vim |
 | TC13 | Multi-file Report/Book + provenance/license; rendered preview, gallery metadata, ZIP import chưa làm (ZIP cần quyết định dependency) |
-| TC14 | Chưa làm: slide/overlay mapping cần PDF renderer + navigation, việc lớn |
+| TC14 | Presenter fullscreen + page keys, thumbnail overview có sẵn; chưa notes/overlay mapping/source↔slide |
 | TC15 | Local Git status/init/commit qua `git` CLI, opt-in, chặn repo cha; chưa diff/branch/history/ignore/remote |
 | TC16 | Chưa làm: review comments/anchors cần transaction marks, việc lớn |
 | TC17 | Chưa làm: `crates/mcp` chưa tồn tại; cần schema/permission boundary |
-| TC18 | Chưa làm: grammar ngoài scope AI mặc định; spell local hiện có |
+| TC18 | Writing check local (từ lặp trong prose) trong preflight; spell local hiện có; chưa grammar/provider ngoài |
 | TC19 | Preflight conservative (cite/ref/image) + stale-PDF row; chưa overfull/font/PDF-UA/X/validator thật |
 
 Các mục “chưa làm” ở trên là việc lớn hoặc phụ thuộc quyết định dependency/policy; chúng không

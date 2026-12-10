@@ -1498,6 +1498,9 @@ impl Session {
                     _ => {}
                 }
             }
+            for (line, word) in preflight::doubled_words(text) {
+                issues.push(json!({ "kind": "writing", "file": relative, "line": line, "key": word }));
+            }
         }
         Ok(json!({ "issues": issues }))
     }
@@ -3737,7 +3740,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         std::fs::write(
             root.path().join("main.tex"),
-            "\\documentclass{article}\n\\begin{document}\n\\cite{known,missing}\n\\ref{fig:known}\\ref{fig:missing}\n% \\cite{commented}\n\\includegraphics[width=3cm]{figs/none.png}\n\\end{document}\n",
+            "\\documentclass{article}\n\\begin{document}\n\\cite{known,missing}\n\\ref{fig:known}\\ref{fig:missing}\n% \\cite{commented}\n\\includegraphics[width=3cm]{figs/none.png}\nThe the result.\n\\end{document}\n",
         )
         .unwrap();
         std::fs::write(root.path().join("refs.bib"), "@article{known,\n title = {Known}\n}\n").unwrap();
@@ -3746,8 +3749,8 @@ mod tests {
         session.open_project(root.path()).unwrap();
         let issues = session.execute("project.preflight", &json!({})).unwrap()["issues"].as_array().unwrap().clone();
         let kinds: Vec<(&str, &str)> = issues.iter().map(|issue| (issue["kind"].as_str().unwrap(), issue["key"].as_str().unwrap())).collect();
-        assert_eq!(kinds, vec![("citation", "missing"), ("reference", "fig:missing"), ("image", "figs/none.png")]);
-        assert!(issues.iter().all(|issue| issue["line"] == 3 || issue["line"] == 4 || issue["line"] == 6));
+        assert_eq!(kinds, vec![("citation", "missing"), ("reference", "fig:missing"), ("image", "figs/none.png"), ("writing", "the")]);
+        assert!(issues.iter().all(|issue| matches!(issue["line"].as_u64(), Some(3 | 4 | 6 | 7))));
     }
 
     #[test]
