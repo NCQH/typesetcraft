@@ -277,6 +277,33 @@ fn rejected_build_keeps_existing_build_fingerprint() {
 }
 
 #[test]
+fn conflict_actions_apply_only_the_chosen_side() {
+    let root = tempfile::tempdir().unwrap();
+    let main = root.path().join("main.tex");
+    std::fs::write(&main, "disk").unwrap();
+    let mut app = TypesetCraftApp::empty();
+    assert!(app.open_project(root.path().to_path_buf(), None, false));
+    app.session.execute("file.insert", &serde_json::json!({"text":"mine "})).unwrap();
+    let ctx = host_context();
+    let snapshot = app.session.execute("file.compare_disk", &serde_json::json!({})).unwrap();
+    let theirs = snapshot["theirs"].as_str().unwrap().to_owned();
+    assert_eq!(theirs, "disk");
+    app.resolve_conflict(&ctx, &theirs, dialogs::ConflictAction::TakeDisk);
+    assert_eq!(app.session.active_document().unwrap().text, "disk");
+    assert!(!app.session.active_document().unwrap().dirty);
+    assert_eq!(std::fs::read_to_string(&main).unwrap(), "disk");
+    app.session.execute("file.insert", &serde_json::json!({"text":"mine "})).unwrap();
+    std::fs::write(&main, "newer external").unwrap();
+    app.resolve_conflict(&ctx, &theirs, dialogs::ConflictAction::KeepMine);
+    assert_eq!(std::fs::read_to_string(&main).unwrap(), "newer external");
+    assert_eq!(app.session.active_document().unwrap().text, "mine disk");
+    assert!(app.session.active_document().unwrap().dirty);
+    app.resolve_conflict(&ctx, &theirs, dialogs::ConflictAction::SaveCopy);
+    assert_eq!(std::fs::read_to_string(root.path().join("main.tex.conflict")).unwrap(), "mine disk");
+    assert_eq!(std::fs::read_to_string(&main).unwrap(), "newer external");
+}
+
+#[test]
 fn explicit_clean_reload_clears_source_undo_and_preserves_dirty_buffers() {
     let root = tempfile::tempdir().unwrap();
     let main = root.path().join("main.tex");

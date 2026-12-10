@@ -58,6 +58,7 @@ pub(crate) enum AppDialog {
     FileComparison {
         ours: String,
         theirs: String,
+        dirty: bool,
     },
     Template {
         focus: bool,
@@ -220,6 +221,13 @@ impl AppDialog {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ConflictAction {
+    TakeDisk,
+    KeepMine,
+    SaveCopy,
+}
+
 pub(crate) enum AppDialogResult {
     NewProject(crate::project_flow::NewProject),
     NewProjectCancelled(crate::project_flow::NewProject),
@@ -242,6 +250,7 @@ pub(crate) enum AppDialogResult {
     Spelling(SpellAction),
     Settings(Box<Preferences>),
     RenameProject(String, String),
+    Conflict(String, ConflictAction),
     Setup(crate::setup_view::SetupAction),
 }
 
@@ -272,6 +281,7 @@ impl AppDialogResult {
             AppDialogResult::Template(_) => TEMPLATE,
             AppDialogResult::Symbol(_) => SYMBOL,
             AppDialogResult::Confirmation(_) => CONFIRMATION,
+            AppDialogResult::Conflict(..) => "file-comparison",
             AppDialogResult::Cite(_) => CITE,
             AppDialogResult::BibImport(_) => BIB_IMPORT,
             AppDialogResult::ZoteroFetch | AppDialogResult::Zotero(_) => ZOTERO,
@@ -1137,10 +1147,27 @@ impl AppDialog {
                     result = Some(AppDialogResult::RenameProject(id.clone(), title.trim().to_owned()));
                 }
             }
-            AppDialog::FileComparison { ours, theirs } => {
-                crate::components::section_title(ui, t("Read-only snapshot. Nothing is saved or applied."));
+            AppDialog::FileComparison { ours, theirs, dirty } => {
+                if *dirty {
+                    crate::components::section_title(ui, t("The file changed on disk. Choose what to keep; a newer disk edit is refused."));
+                } else {
+                    crate::components::section_title(ui, t("Read-only snapshot. Nothing is saved or applied."));
+                }
                 for (label, text) in [("Editor buffer", ours), ("File on disk", theirs)] {
                     crate::components::source_snapshot(ui, t(label), text);
+                }
+                if *dirty {
+                    ui.horizontal_wrapped(|ui| {
+                        if crate::components::button(ui, t("Keep my version"), crate::components::Kind::Primary).clicked() {
+                            result = Some(AppDialogResult::Conflict(theirs.clone(), ConflictAction::KeepMine));
+                        }
+                        if crate::components::button(ui, t("Save my version as copy"), crate::components::Kind::Secondary).clicked() {
+                            result = Some(AppDialogResult::Conflict(theirs.clone(), ConflictAction::SaveCopy));
+                        }
+                        if crate::components::button(ui, t("Use disk version"), crate::components::Kind::Danger).clicked() {
+                            result = Some(AppDialogResult::Conflict(theirs.clone(), ConflictAction::TakeDisk));
+                        }
+                    });
                 }
                 if crate::components::button(ui, t("Close"), crate::components::Kind::Secondary).clicked() {
                     cancelled = true;

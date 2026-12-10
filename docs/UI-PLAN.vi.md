@@ -288,8 +288,14 @@ trước polish:
    Ngoài ra đã sửa Replace/Replace All tăng revision để autosave không bỏ sót edit, có regression.
    **Read-only compare:** `file.compare_disk` trả base/ours/theirs nhưng không mutate; File →
    Compare file with disk mở `AppDialog::FileComparison`, `source_snapshot` trong component kit
-   cho phép Tab tới vùng, cuộn Arrow/PageUp/PageDown, AccessKit role Group. Không có nút apply/
-   save/overwrite: keep mine / take theirs / save copy và detection nền vẫn là bước sau.
+   cho phép Tab tới vùng, cuộn Arrow/PageUp/PageDown, AccessKit role Group. Khi buffer sạch,
+   dialog chỉ đọc; detection nền chưa tự động.
+   **Conflict v1 (dirty):** dialog compare hiện ba lựa chọn rõ: `Use disk version`
+   (`file.take_disk`, discard buffer), `Keep my version` (`file.keep_mine`, ghi đè disk),
+   `Save my version as copy` (`file.save_conflict_copy`, tạo sibling `*.conflict.*` với
+   `create_new`, không đụng cả hai file). Cả take/keep nhận đúng `theirs` đã xem và trả
+   `SourceChanged` nếu disk đổi tiếp; take/keep reset undo/Search như reload. Có regression
+   stale-snapshot và bảo toàn hai phía ở engine. Detection nền tự động vẫn chưa làm.
 6. **P1 — QA-03 IME/accessibility.** fcitx5/IBus Telex, Orca/NVDA/VoiceOver, HiDPI và
    multi-monitor trên package thật.
 7. **P2 — F06 command registry.** Một bảng lệnh cho palette/menu/shortcut/toolbar với enable

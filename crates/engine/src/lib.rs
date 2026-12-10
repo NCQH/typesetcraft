@@ -1266,6 +1266,66 @@ impl Session {
         Ok(true)
     }
 
+    /// Dirty conflict, take theirs: replace the buffer with disk content the user saw.
+    /// `theirs` is the snapshot from `file.compare_disk`; a newer disk edit invalidates it.
+    pub fn take_disk(&mut self, index: usize, theirs: &str) -> Result<bool> {
+        let document = self.documents.get(index).ok_or(EngineError::NoProject)?;
+        if !document.dirty {
+            return Ok(false);
+        }
+        if document.path.canonicalize().ok().as_deref() != Some(document.path.as_path()) {
+            return Err(EngineError::SourceChanged(document.path.clone()));
+        }
+        let disk = self.project.as_ref().ok_or(EngineError::NoProject)?.read_text(&document.path)?;
+        if disk != theirs {
+            return Err(EngineError::SourceChanged(document.path.clone()));
+        }
+        let document = &mut self.documents[index];
+        document.original.clone_from(&disk);
+        document.text = disk;
+        document.dirty = false;
+        self.revision = self.revision.wrapping_add(1);
+        self.recovery_dirty = true;
+        self.refresh_labels();
+        self.refresh_bibliography();
+        Ok(true)
+    }
+
+    /// Dirty conflict, keep mine: write the buffer over the disk only after the user chose it,
+    /// and only while disk still matches the snapshot they chose against.
+    pub fn keep_mine(&mut self, index: usize, theirs: &str) -> Result<bool> {
+        let document = self.documents.get(index).ok_or(EngineError::NoProject)?;
+        if !document.dirty {
+            return Ok(false);
+        }
+        if document.path.canonicalize().ok().as_deref() != Some(document.path.as_path()) {
+            return Err(EngineError::SourceChanged(document.path.clone()));
+        }
+        let disk = self.project.as_ref().ok_or(EngineError::NoProject)?.read_text(&document.path)?;
+        if disk != theirs {
+            return Err(EngineError::SourceChanged(document.path.clone()));
+        }
+        self.write_dirty_document(index)?;
+        self.capture_history();
+        Ok(true)
+    }
+
+    /// Dirty conflict, save copy: write the buffer beside the file without touching either side.
+    /// The `.conflict` suffix keeps the copy out of project scans and builds.
+    pub fn save_conflict_copy(&self, index: usize) -> Result<PathBuf> {
+        use std::io::Write as _;
+        let document = self.documents.get(index).ok_or(EngineError::NoProject)?;
+        let name = document.path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+        let path = document.path.with_file_name(format!("{name}.conflict"));
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .map_err(|error| EngineError::Io(format!("{}: {error}", path.display())))?;
+        file.write_all(document.text.as_bytes()).map_err(|error| EngineError::Io(format!("{}: {error}", path.display())))?;
+        Ok(path)
+    }
+
     pub fn save_active(&mut self) -> Result<()> {
         let index = self.active.ok_or(EngineError::NoProject)?;
         self.save_document(index)
@@ -1718,6 +1778,16 @@ impl Session {
                     "base": document.original, "ours": document.text, "theirs": disk,
                     "dirty": document.dirty,
                 }))
+            }
+            "file.take_disk" | "file.keep_mine" => {
+                let theirs = string_param(params, "theirs")?;
+                let index = self.active.ok_or(EngineError::NoProject)?;
+                let changed = if id == "file.take_disk" { self.take_disk(index, &theirs)? } else { self.keep_mine(index, &theirs)? };
+                Ok(json!({ "changed": changed, "revision": self.revision }))
+            }
+            "file.save_conflict_copy" => {
+                let index = self.active.ok_or(EngineError::NoProject)?;
+                Ok(json!({ "path": self.save_conflict_copy(index)? }))
             }
             "file.reload_clean" => {
                 let index = self.active.ok_or(EngineError::NoProject)?;
@@ -2539,6 +2609,9 @@ pub fn commands() -> &'static [(&'static str, &'static str)] {
         ("file.close", "Close File"),
         ("file.close_all", "Close All Files"),
         ("file.compare_disk", "Compare File with Disk"),
+        ("file.take_disk", "Take Disk Version"),
+        ("file.keep_mine", "Keep My Version"),
+        ("file.save_conflict_copy", "Save Conflict Copy"),
         ("file.reload_clean", "Reload Clean File"),
         ("file.save", "Save"),
         ("file.save_all", "Save All"),
@@ -2640,6 +2713,39 @@ mod tests {
         let revision = session.revision();
         session.execute("editor.replace_all", &json!({"query":"new", "replacement":"new"})).unwrap();
         assert_eq!(session.revision(), revision);
+    }
+
+    #[test]
+    fn conflict_resolution_rejects_stale_snapshots_and_preserves_both_sides() {
+        let root = tempfile::tempdir().unwrap();
+        let main = root.path().join("main.tex");
+        fs::write(&main, "original").unwrap();
+        let mut session = Session::new();
+        session.open_project(root.path()).unwrap();
+        session.execute("file.insert", &json!({"text":"unsaved "})).unwrap();
+        fs::write(&main, "external").unwrap();
+        // A newer external edit invalidates the snapshot the user saw.
+        fs::write(&main, "newer external").unwrap();
+        assert!(matches!(session.execute("file.take_disk", &json!({"theirs":"external"})), Err(EngineError::SourceChanged(_))));
+        assert!(matches!(session.execute("file.keep_mine", &json!({"theirs":"external"})), Err(EngineError::SourceChanged(_))));
+        assert_eq!(fs::read_to_string(&main).unwrap(), "newer external");
+        assert_eq!(session.active_document().unwrap().text, "unsaved original");
+        assert!(session.active_document().unwrap().dirty);
+        fs::write(&main, "external").unwrap();
+        assert_eq!(session.execute("file.take_disk", &json!({"theirs":"external"})).unwrap()["changed"], true);
+        assert_eq!(session.active_document().unwrap().text, "external");
+        assert!(!session.active_document().unwrap().dirty);
+        assert_eq!(fs::read_to_string(&main).unwrap(), "external");
+        session.execute("file.insert", &json!({"text":"mine "})).unwrap();
+        assert_eq!(session.execute("file.keep_mine", &json!({"theirs":"external"})).unwrap()["changed"], true);
+        assert_eq!(fs::read_to_string(&main).unwrap(), "mine external");
+        assert!(!session.active_document().unwrap().dirty);
+        session.execute("file.insert", &json!({"text":"copy "})).unwrap();
+        let copy = session.execute("file.save_conflict_copy", &json!({})).unwrap()["path"].as_str().unwrap().to_owned();
+        assert_eq!(fs::read_to_string(&copy).unwrap(), "copy mine external");
+        assert_eq!(fs::read_to_string(&main).unwrap(), "mine external");
+        assert!(session.execute("file.save_conflict_copy", &json!({})).is_err());
+        assert!(session.active_document().unwrap().dirty);
     }
 
     #[test]

@@ -3,24 +3,53 @@
 use super::*;
 
 impl TypesetCraftApp {
+    /// The buffer was replaced or kept after an external change: old undo must not restore it.
+    fn reset_editor_after_disk_change(&mut self, ctx: &egui::Context, path: PathBuf) {
+        ctx.data_mut(|data| data.insert_temp(egui::Id::unique(("external-reload", &path)), true));
+        if let Some((editor_path, id)) = &self.editor_id
+            && *editor_path == path
+        {
+            egui::text_edit::TextEditState::default().store(ctx, *id);
+        }
+        self.visual_editor.forget_document(&path);
+        if let Some(editor) = self.line_editor.as_mut() {
+            editor.forget_document(&path);
+        }
+        self.selection = None;
+        self.search.invalidate_match();
+        self.activate_document();
+    }
+
+    pub(crate) fn resolve_conflict(&mut self, ctx: &egui::Context, theirs: &str, action: dialogs::ConflictAction) {
+        let Some(path) = self.session.active_document().map(|document| document.path.clone()) else { return };
+        let command = match action {
+            dialogs::ConflictAction::TakeDisk => "file.take_disk",
+            dialogs::ConflictAction::KeepMine => "file.keep_mine",
+            dialogs::ConflictAction::SaveCopy => "file.save_conflict_copy",
+        };
+        match self.session.execute(command, &serde_json::json!({ "theirs": theirs })) {
+            Ok(result) => match action {
+                dialogs::ConflictAction::TakeDisk if result["changed"] == true => {
+                    self.reset_editor_after_disk_change(ctx, path);
+                    self.notify(i18n::t("Loaded the disk version."));
+                }
+                dialogs::ConflictAction::KeepMine if result["changed"] == true => {
+                    self.reset_editor_after_disk_change(ctx, path);
+                    self.notify(i18n::t("Saved your version over the disk file."));
+                }
+                dialogs::ConflictAction::SaveCopy => {
+                    self.notify(i18n::tf("Saved your version as {path}.", &[("path", result["path"].as_str().unwrap_or_default())]));
+                }
+                _ => {}
+            },
+            Err(error) => self.notify_error(error.to_string()),
+        }
+    }
+
     pub(crate) fn reload_clean_file(&mut self, ctx: &egui::Context) {
         let Some(path) = self.session.active_document().map(|document| document.path.clone()) else { return };
         match self.session.execute("file.reload_clean", &serde_json::json!({})) {
-            Ok(result) if result["changed"] == true => {
-                ctx.data_mut(|data| data.insert_temp(egui::Id::unique(("external-reload", &path)), true));
-                if let Some((editor_path, id)) = &self.editor_id
-                    && *editor_path == path
-                {
-                    egui::text_edit::TextEditState::default().store(ctx, *id);
-                }
-                self.visual_editor.forget_document(&path);
-                if let Some(editor) = self.line_editor.as_mut() {
-                    editor.forget_document(&path);
-                }
-                self.selection = None;
-                self.search.invalidate_match();
-                self.activate_document();
-            }
+            Ok(result) if result["changed"] == true => self.reset_editor_after_disk_change(ctx, path),
             Ok(_) => {}
             Err(error) => self.notify_error(error.to_string()),
         }

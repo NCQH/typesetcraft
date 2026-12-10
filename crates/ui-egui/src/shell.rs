@@ -92,6 +92,7 @@ impl TypesetCraftApp {
                                 self.dialogs.open(dialogs::AppDialog::FileComparison {
                                     ours: snapshot["ours"].as_str().unwrap_or_default().to_owned(),
                                     theirs: snapshot["theirs"].as_str().unwrap_or_default().to_owned(),
+                                    dirty: snapshot["dirty"] == true,
                                 });
                             }
                             Err(error) => self.notify_error(error.to_string()),
