@@ -467,6 +467,51 @@ impl TypesetCraftApp {
         false
     }
 
+    /// Full-window presentation of the current PDF; Escape restores the previous layout.
+    pub(crate) fn start_presenting(&mut self, ctx: &egui::Context) {
+        if self.loaded_pdf.is_none() || self.pdf.page_count() == 0 {
+            self.notify_error(i18n::t("Compile the project before presenting"));
+            return;
+        }
+        if self.presenting {
+            return;
+        }
+        self.presenting_return = Some((self.pane_layout, self.right_tab));
+        self.pane_layout = PaneLayout::PdfOnly;
+        self.right_tab = RightTab::Preview;
+        self.presenting = true;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
+    }
+
+    pub(crate) fn stop_presenting(&mut self, ctx: &egui::Context) {
+        if !self.presenting {
+            return;
+        }
+        self.presenting = false;
+        if let Some((layout, tab)) = self.presenting_return.take() {
+            self.pane_layout = layout;
+            self.right_tab = tab;
+        }
+        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+    }
+
+    /// Slide keys while presenting: arrows/Page keys/Space move, Home/End jump, Escape exits.
+    pub(crate) fn presenter_keys(&mut self, ctx: &egui::Context) {
+        let key = |key: egui::Key| ctx.input(|input| input.key_pressed(key));
+        if key(egui::Key::Escape) {
+            self.stop_presenting(ctx);
+        } else if key(egui::Key::ArrowRight) || key(egui::Key::PageDown) || key(egui::Key::Space) {
+            self.pdf.next_page();
+        } else if key(egui::Key::ArrowLeft) || key(egui::Key::PageUp) {
+            self.pdf.previous_page();
+        } else if key(egui::Key::Home) {
+            self.pdf.go_to_page(1);
+        } else if key(egui::Key::End) {
+            self.pdf.go_to_page(self.pdf.page_count());
+        }
+        ctx.request_repaint();
+    }
+
     pub(crate) fn sync_forward(&mut self) {
         if !self.sync_ready() {
             return;

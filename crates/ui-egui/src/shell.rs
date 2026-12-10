@@ -663,6 +663,10 @@ impl TypesetCraftApp {
             self.pdf.zoom_out();
             ui.close();
         }
+        if components::menu_item(ui, i18n::t("Present"), pdf && self.pdf.page_count() > 0).clicked() {
+            self.start_presenting(ui.ctx());
+            ui.close();
+        }
         if components::menu_item(ui, i18n::t("Fit width"), pdf).clicked() {
             self.pdf.fit_width();
             ui.close();
@@ -879,7 +883,9 @@ impl TypesetCraftApp {
             self.show_history_screen(ui);
             return;
         }
-        if !self.lifecycle_blocked() && self.dialogs.open_dialogs().is_empty() {
+        if self.presenting {
+            self.presenter_keys(ui.ctx());
+        } else if !self.lifecycle_blocked() && self.dialogs.open_dialogs().is_empty() {
             let command = ui.ctx().input(|input| input.modifiers.command);
             if command && ui.ctx().input(|input| input.modifiers.shift && input.key_pressed(egui::Key::G)) {
                 if self.command_enabled(palette::Command::FindInProject) {

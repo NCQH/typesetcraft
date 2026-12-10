@@ -713,6 +713,11 @@ confirmation liệt kê file/count; apply đánh dấu buffer dirty, disk đổi
 và UI flow. Chưa quét/rename file chưa mở, chưa undo một bước (chờ TC03), chưa đổi entry key
 trong `.bib` hay DOI/duplicate tooling.
 
+**TC14 presenter lite (2026-12-11):** View → Present (khi PDF đã nạp) chuyển fullscreen +
+PDF-only, giữ layout/tab cũ để Escape khôi phục; Arrow/Page/Space/Home/End điều hướng trang,
+Escape thoát. Thumbnail page overview đã có sẵn trong PDF pane. Chưa presenter notes,
+overlay/Beamer macro grouping hay mapping source↔slide.
+
 **TC15 local Git v1 (2026-12-11):** File → Version control… chạy `git` CLI cục bộ
 (status/init/commit) với `GIT_TERMINAL_PROMPT=0`; không push/pull/credential. Init chỉ khi bấm
 nút và engine đòi `confirmed: true`; commit chỉ commit những gì user đã stage, không `git add`

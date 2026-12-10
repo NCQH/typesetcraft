@@ -663,3 +663,5 @@
 	Only open files change now; saving writes them.	Chỉ các tệp đang mở thay đổi; lưu mới ghi ra đĩa.
 	Renamed in {count} place(s)	Đã đổi tại {count} vị trí
 	Rename {from} to {to} in {count} place(s)? Open files become unsaved; disk files change only when you save. Files: {files}	Đổi {from} thành {to} tại {count} vị trí? Các tệp đang mở sẽ thành chưa lưu; tệp trên đĩa chỉ đổi khi bạn lưu. Tệp: {files}
+	Present	Trình chiếu
+	Compile the project before presenting	Hãy biên dịch dự án trước khi trình chiếu

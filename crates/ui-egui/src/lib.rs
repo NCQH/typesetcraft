@@ -626,6 +626,9 @@ pub struct TypesetCraftApp {
     equation_preview: bool,
     math_preview: math_preview::MathPreview,
     pane_layout: PaneLayout,
+    /// Full-window PDF presentation; Escape returns to the previous layout.
+    presenting: bool,
+    presenting_return: Option<(PaneLayout, RightTab)>,
     editor_font_size: f32,
     halt_on_error: bool,
     draft_mode: bool,
@@ -832,6 +835,8 @@ impl TypesetCraftApp {
             equation_preview: true,
             math_preview: math_preview::MathPreview::default(),
             pane_layout: PaneLayout::Split,
+            presenting: false,
+            presenting_return: None,
             editor_font_size: 13.0,
             halt_on_error: false,
             draft_mode: false,
