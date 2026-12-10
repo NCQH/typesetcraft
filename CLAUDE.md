@@ -37,7 +37,9 @@ Layout:
 - `crates/engine` — session, build scheduler, recovery drafts, editor search/completion and the
   command surface.
 - `crates/ui-egui` — panels, editor, find/replace, project search and PDF preview.
-- `crates/mcp` — planned, not present yet. There is no `crates/tex` yet.
+- `crates/mcp` — read-only MCP server over stdio (`typesetcraft-cli mcp <project>`): project
+  info, file list and literal search; no write, shell or network tool. There is no `crates/tex`
+  yet.
 
 Checks for the crates you change:
 

@@ -76,6 +76,7 @@ fn run() -> Result<Outcome, String> {
         "build" => build(args),
         "diagnose" => diagnose(args).map(Outcome::from),
         "bib" => bibliography(args).map(Outcome::from),
+        "mcp" => mcp(args),
         other => Err(format!("unknown command `{other}`; try `typesetcraft-cli help`")),
     }
 }
@@ -140,6 +141,15 @@ fn project_from(args: &Args) -> Result<Project, String> {
         Project::open_with_main(&args.path, args.main.as_deref())
     }
     .map_err(|error| error.to_string())
+}
+
+/// Read-only MCP server over stdio; no write, shell or network tool is exposed.
+fn mcp(args: Args) -> Result<Outcome, String> {
+    let project = project_from(&args)?;
+    let stdin = std::io::stdin();
+    let stdout = std::io::stdout();
+    typesetcraft_mcp::serve(&project, stdin.lock(), stdout.lock()).map_err(|error| format!("mcp: {error}"))?;
+    Ok(Outcome::Success)
 }
 
 fn build(args: Args) -> Result<Outcome, String> {
@@ -453,6 +463,7 @@ fn print_help() {
     println!("  typesetcraft-cli build <project-or-file> --trust-project [--main FILE] [--engine ENGINE] [--timeout SECONDS] [--json]");
     println!("  typesetcraft-cli diagnose <project-or-file> [--main FILE] [--json]");
     println!("  typesetcraft-cli bib <project-or-file> [--json]");
+    println!("  typesetcraft-cli mcp <project-or-file>   (read-only MCP server over stdio)");
     println!("  typesetcraft-cli setup [typst|tinytex|biber] [--yes] [--json]");
     println!("  typesetcraft-cli version");
     println!();

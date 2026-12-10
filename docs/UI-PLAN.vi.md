@@ -752,6 +752,13 @@ nút và engine đòi `confirmed: true`; commit chỉ commit những gì user đ
 tự động. Có engine test tạo repo tạm (bỏ qua khi máy không có git). Chưa có diff viewer,
 branch/history UI, ignore build artifacts hay remote.
 
+**TC17 MCP read-only v1 (2026-12-11):** crate `crates/mcp` + `typesetcraft-cli mcp <project>`
+phục vụ JSON-RPC newline-delimited: `initialize`/`ping`/`tools/list`/`tools/call` với ba tool
+read-only `project_info`, `list_files`, `search` (literal, 200 hit cap). Không tool ghi/shell/
+network, không credential; unknown method/tool trả JSON-RPC error, notification không phản hồi.
+Có test handler + smoke CLI. Chưa write/build tools, chưa permission roots/audit log, chưa
+tích hợp GUI.
+
 **TC18 writing check v1 (2026-12-11):** preflight thêm kiểm tra local cho từ lặp liền kề
 trong prose (bỏ comment, `$…$`, tên lệnh); issue hiện trong dialog Check for submission với
 line link, không gửi mạng, không auto-apply. Có test scanner + preflight. Chưa grammar/spell
@@ -793,7 +800,7 @@ toàn bộ acceptance hay native QA.
 | TC14 | Presenter fullscreen + page keys, thumbnail overview có sẵn; chưa notes/overlay mapping/source↔slide |
 | TC15 | Local Git status/init/commit qua `git` CLI, opt-in, chặn repo cha; chưa diff/branch/history/ignore/remote |
 | TC16 | Comment local + quote anchor/stale marker, resolve/delete, lưu JSON; chưa anchor dời theo edit, chưa jump |
-| TC17 | Chưa làm: `crates/mcp` chưa tồn tại; cần schema/permission boundary |
+| TC17 | MCP read-only stdio (project_info/list_files/search) + CLI; chưa write/build tool, permission roots/audit, GUI |
 | TC18 | Writing check local (từ lặp trong prose) trong preflight; spell local hiện có; chưa grammar/provider ngoài |
 | TC19 | Preflight conservative (cite/ref/image) + stale-PDF row; chưa overfull/font/PDF-UA/X/validator thật |
 
