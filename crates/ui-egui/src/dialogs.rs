@@ -85,6 +85,11 @@ pub(crate) enum AppDialog {
         to: String,
         focus: bool,
     },
+    ReplaceInProject {
+        query: String,
+        replacement: String,
+        focus: bool,
+    },
     Template {
         focus: bool,
     },
@@ -199,6 +204,7 @@ impl AppDialog {
             AppDialog::Preflight { .. } => "preflight",
             AppDialog::Git { .. } => "git",
             AppDialog::RenameCitation { .. } => "rename-citation",
+            AppDialog::ReplaceInProject { .. } => "replace-project",
             AppDialog::Template { .. } => TEMPLATE,
             AppDialog::Symbol { .. } => SYMBOL,
             AppDialog::Confirmation { .. } => CONFIRMATION,
@@ -232,6 +238,7 @@ impl AppDialog {
             AppDialog::Preflight { .. } => t("Submission check").to_owned(),
             AppDialog::Git { .. } => t("Version control").to_owned(),
             AppDialog::RenameCitation { .. } => t("Rename citation key").to_owned(),
+            AppDialog::ReplaceInProject { .. } => t("Replace in open files").to_owned(),
             AppDialog::Template { .. } => t("New from template").to_owned(),
             AppDialog::Symbol { .. } => t("Insert symbol").to_owned(),
             AppDialog::Confirmation { title, .. } => title.clone(),
@@ -303,6 +310,7 @@ pub(crate) enum AppDialogResult {
     GitInit,
     GitCommit(String),
     RenameCitation(String, String),
+    ReplaceProject(String, String),
     Setup(crate::setup_view::SetupAction),
 }
 
@@ -340,6 +348,7 @@ impl AppDialogResult {
             AppDialogResult::PreflightOpen(..) => "preflight",
             AppDialogResult::GitInit | AppDialogResult::GitCommit(_) => "git",
             AppDialogResult::RenameCitation(..) => "rename-citation",
+            AppDialogResult::ReplaceProject(..) => "replace-project",
             AppDialogResult::Cite(_) => CITE,
             AppDialogResult::BibImport(_) => BIB_IMPORT,
             AppDialogResult::ZoteroFetch | AppDialogResult::Zotero(_) => ZOTERO,
@@ -588,7 +597,8 @@ impl AppDialog {
                     Confirmation::BuildDirty
                     | Confirmation::BuildTrust { .. }
                     | Confirmation::ExportStalePdf
-                    | Confirmation::RenameCitation { .. } => (false, false),
+                    | Confirmation::RenameCitation { .. }
+                    | Confirmation::ReplaceInProject { .. } => (false, false),
                 };
                 ui.horizontal(|ui| {
                     let cancel = crate::components::secondary_button(
@@ -1452,6 +1462,31 @@ impl AppDialog {
                 }
                 if rename.clicked() && valid {
                     result = Some(AppDialogResult::RenameCitation(from.clone(), trimmed.to_owned()));
+                }
+            }
+            AppDialog::ReplaceInProject { query, replacement, focus } => {
+                ui.label(t("Find"));
+                crate::components::field(
+                    ui,
+                    t("Find"),
+                    query,
+                    crate::components::FieldOptions { focus: std::mem::take(focus), mono: true, fill: true, ..Default::default() },
+                );
+                ui.label(t("Replace with"));
+                crate::components::field(
+                    ui,
+                    t("Replace with"),
+                    replacement,
+                    crate::components::FieldOptions { mono: true, fill: true, ..Default::default() },
+                );
+                let ready = !query.trim().is_empty();
+                ui.label(egui::RichText::new(t("Only open files change now; saving writes them.")).small().weak());
+                let (cancel, replace) = crate::components::dialog_footer(ui, t("Cancel"), t("Replace"), crate::components::Confirm::Primary, ready);
+                if cancel.clicked() {
+                    cancelled = true;
+                }
+                if replace.clicked() && ready {
+                    result = Some(AppDialogResult::ReplaceProject(query.clone(), replacement.clone()));
                 }
             }
             AppDialog::WordCount { stats } => {

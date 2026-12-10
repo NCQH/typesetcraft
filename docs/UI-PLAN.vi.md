@@ -713,6 +713,11 @@ confirmation liệt kê file/count; apply đánh dấu buffer dirty, disk đổi
 và UI flow. Chưa quét/rename file chưa mở, chưa undo một bước (chờ TC03), chưa đổi entry key
 trong `.bib` hay DOI/duplicate tooling.
 
+**TC12 replace v1 (2026-12-11):** Edit → Replace in open files… tìm/thay **literal** trong
+buffer đang mở, preview file/count, confirmation rồi apply qua transaction (undo một bước);
+Save mới ghi disk; chặn kết quả rỗng và giới hạn kích thước. Chưa regex, chưa file chưa mở,
+chưa per-match checkbox; custom snippets/multi-cursor/Vim vẫn mở.
+
 **TC14 presenter lite (2026-12-11):** View → Present (khi PDF đã nạp) chuyển fullscreen +
 PDF-only, giữ layout/tab cũ để Escape khôi phục; Arrow/Page/Space/Home/End điều hướng trang,
 Escape thoát. Thumbnail page overview đã có sẵn trong PDF pane. Chưa presenter notes,

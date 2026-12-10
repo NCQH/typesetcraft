@@ -2085,6 +2085,39 @@ impl Session {
                 self.restore_history(&id)
             }
             "project.outline" => self.project_outline(),
+            "project.replace_preview" | "project.replace_apply" => {
+                let query = string_param(params, "query")?;
+                let replacement = params.get("replacement").and_then(Value::as_str).unwrap_or("");
+                if query.is_empty() {
+                    return Err(EngineError::BadParams { cmd: id.into(), message: "enter text to replace".into() });
+                }
+                let mut planned: Vec<(usize, String, usize)> = Vec::new();
+                for (index, document) in self.documents.iter().enumerate() {
+                    let count = document.text.matches(query.as_str()).count();
+                    if count > 0 {
+                        search::size_check(&document.text, query.as_str(), replacement, count)?;
+                        planned.push((index, document.text.replace(query.as_str(), replacement), count));
+                    }
+                }
+                if planned.is_empty() {
+                    return Err(EngineError::Io(format!("{query} was not found in an open file")));
+                }
+                let total: usize = planned.iter().map(|(_, _, count)| count).sum();
+                let files: Vec<Value> =
+                    planned.iter().map(|(index, _, count)| json!({ "file": self.documents[*index].relative, "count": count })).collect();
+                if id == "project.replace_apply" {
+                    let edits: Vec<BufferEdit> = planned
+                        .iter()
+                        .map(|(index, text, _)| BufferEdit {
+                            path: self.documents[*index].path.clone(),
+                            before: self.documents[*index].text.clone(),
+                            after: text.clone(),
+                        })
+                        .collect();
+                    self.apply_transaction(edits)?;
+                }
+                Ok(json!({ "files": files, "total": total }))
+            }
             "edit.undo_transaction" => Ok(json!({ "restored": self.undo_last_transaction()? })),
             "bib.rename.preview" | "bib.rename.apply" => {
                 let from = string_param(params, "from")?;
@@ -2860,6 +2893,8 @@ pub fn commands() -> &'static [(&'static str, &'static str)] {
         ("history.list", "Project History"),
         ("history.capture", "Save a History Snapshot"),
         ("history.files", "Read a History Snapshot"),
+        ("project.replace_preview", "Preview Replace in Open Files"),
+        ("project.replace_apply", "Replace in Open Files"),
         ("edit.undo_transaction", "Undo Last Transaction"),
         ("bib.rename.preview", "Preview Citation Key Rename"),
         ("bib.rename.apply", "Rename Citation Key in Open Files"),
@@ -3493,6 +3528,25 @@ mod tests {
         );
         let openai = session.execute("ai.configure", &json!({ "provider": "openai", "model": "", "baseUrl": "" })).unwrap();
         assert_eq!(openai["model"], "gpt-5.2");
+    }
+
+    #[test]
+    fn project_replace_previews_and_applies_literal_text_in_open_buffers() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("main.tex"), "TODO one TODO two\n").unwrap();
+        std::fs::write(root.path().join("section.tex"), "TODO three\n").unwrap();
+        let mut session = Session::new();
+        session.open_project(root.path()).unwrap();
+        session.open_file(root.path().join("section.tex")).unwrap();
+        let preview = session.execute("project.replace_preview", &json!({"query":"TODO","replacement":"DONE"})).unwrap();
+        assert_eq!(preview["total"], 3);
+        assert_eq!(preview["files"].as_array().unwrap().len(), 2);
+        assert!(session.active_document().unwrap().text.contains("TODO three"));
+        session.execute("project.replace_apply", &json!({"query":"TODO","replacement":"DONE"})).unwrap();
+        assert_eq!(session.active_document().unwrap().text, "DONE three\n");
+        assert_eq!(std::fs::read_to_string(root.path().join("section.tex")).unwrap(), "TODO three\n");
+        session.execute("edit.undo_transaction", &json!({})).unwrap();
+        assert_eq!(session.active_document().unwrap().text, "TODO three\n");
     }
 
     #[test]

@@ -665,3 +665,7 @@
 	Rename {from} to {to} in {count} place(s)? Open files become unsaved; disk files change only when you save. Files: {files}	Đổi {from} thành {to} tại {count} vị trí? Các tệp đang mở sẽ thành chưa lưu; tệp trên đĩa chỉ đổi khi bạn lưu. Tệp: {files}
 	Present	Trình chiếu
 	Compile the project before presenting	Hãy biên dịch dự án trước khi trình chiếu
+	Replace in open files…	Thay trong các tệp đang mở…
+	Replace in open files	Thay trong các tệp đang mở
+	Replaced {count} occurrence(s)	Đã thay {count} lần
+	Replace {count} occurrence(s) of “{query}” with “{replacement}”? Open files become unsaved; disk files change only when you save. Files: {files}	Thay {count} lần “{query}” bằng “{replacement}”? Các tệp đang mở sẽ thành chưa lưu; tệp trên đĩa chỉ đổi khi bạn lưu. Tệp: {files}

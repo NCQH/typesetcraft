@@ -147,6 +147,10 @@ impl TypesetCraftApp {
                         self.search.open(true);
                         ui.close();
                     }
+                    if components::menu_item(ui, i18n::t("Replace in open files…"), enabled).clicked() {
+                        self.dialogs.open(dialogs::AppDialog::ReplaceInProject { query: String::new(), replacement: String::new(), focus: true });
+                        ui.close();
+                    }
                     if components::menu_item_key(ui, i18n::t("Find in project…"), &components::chord("Shift+G"), self.session.project().is_some())
                         .clicked()
                     {

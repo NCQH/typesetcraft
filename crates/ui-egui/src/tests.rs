@@ -126,6 +126,21 @@ fn new_project_conflicts_and_invalid_config_leave_files_untouched() {
 }
 
 #[test]
+fn replace_in_open_files_previews_then_requires_confirmation() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("main.tex"), "TODO one TODO two\n").unwrap();
+    let mut app = TypesetCraftApp::empty();
+    assert!(app.open_project(root.path().to_path_buf(), None, false));
+    let ctx = host_context();
+    app.apply_dialog(&ctx, craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::ReplaceProject("TODO".into(), "DONE".into())), None);
+    assert!(matches!(app.pending.as_ref().map(|pending| &pending.confirmation), Some(Confirmation::ReplaceInProject { .. })));
+    assert!(app.session.active_document().unwrap().text.contains("TODO one"));
+    app.apply_dialog(&ctx, craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::Confirmation(dialogs::ConfirmChoice::Continue)), None);
+    assert_eq!(app.session.active_document().unwrap().text, "DONE one DONE two\n");
+    assert_eq!(std::fs::read_to_string(root.path().join("main.tex")).unwrap(), "TODO one TODO two\n");
+}
+
+#[test]
 fn citation_rename_previews_then_requires_confirmation() {
     let root = tempfile::tempdir().unwrap();
     std::fs::write(root.path().join("main.tex"), "\\documentclass{article}\\begin{document}\\cite{old}\\end{document}\n").unwrap();
