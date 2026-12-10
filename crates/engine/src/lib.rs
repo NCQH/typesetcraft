@@ -1704,6 +1704,11 @@ impl Session {
                 self.write_recovery(Some(index), true)?;
                 Ok(json!({ "closed": self.close_document_with_discard(index, discard) }))
             }
+            "file.reload_clean" => {
+                let index = self.active.ok_or(EngineError::NoProject)?;
+                let changed = self.reload_clean_document(index)?;
+                Ok(json!({ "changed": changed, "revision": self.revision }))
+            }
             "file.save" => {
                 self.save_active()?;
                 Ok(json!({ "ok": true }))
@@ -2517,6 +2522,7 @@ pub fn commands() -> &'static [(&'static str, &'static str)] {
         ("file.open", "Open File"),
         ("file.close", "Close File"),
         ("file.close_all", "Close All Files"),
+        ("file.reload_clean", "Reload Clean File"),
         ("file.save", "Save"),
         ("file.save_all", "Save All"),
         ("file.autosave", "Autosave"),
@@ -2609,7 +2615,7 @@ mod tests {
         fs::write(&main, "original").unwrap();
         let mut session = Session::new();
         session.open_project(root.path()).unwrap();
-        assert!(!session.reload_clean_document(0).unwrap());
+        assert_eq!(session.execute("file.reload_clean", &json!({})).unwrap()["changed"], false);
         let revision = session.revision();
         fs::write(&main, "external tiếng Việt").unwrap();
         assert!(session.reload_clean_document(0).unwrap());
