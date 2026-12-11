@@ -25,7 +25,7 @@ fn rope_edits_match_the_string_oracle() {
         let at = random.below(len + 1);
         match random.below(3) {
             0 if len < 200 => {
-                text.insert_str(at, "x");
+                text.insert(at, 'x');
                 rope.insert(at, "x");
             }
             1 if len > 0 => {
