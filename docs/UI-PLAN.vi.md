@@ -670,6 +670,8 @@ và [retex-lsp 2.9.0](https://crates.io/api/v1/crates/retex-lsp/2.9.0) khai báo
 version cụ thể đã kiểm, **không phải xác nhận version thực tế trong lockfile TeXCraft**:
 `"2.9"`/`"1.6"` là semver requirements, không exact pins. Chưa chọn dependency version cho
 TypesetCraft hoặc kiểm hết closure. Không dùng license của retex `main` để suy ra mọi bản phát hành.
+**Cập nhật 2026-12-12:** khi pin `retex = "=2.10.4"`, cargo chọn `retex-lsp 2.10.5` (không phải
+2.9.0) vì umbrella yêu cầu `^2.10.4`; pin 2.9.0 cùng lúc sẽ xung đột.
 
 **Tách mục tiêu:** TC03 là storage/transactions; TC04 là language services; TC05 là build
 engine. TC04 không cần TC05 được đưa vào production, TC03 không cần retex. Hiện TypesetCraft
@@ -815,6 +817,14 @@ network, không credential; unknown method/tool trả JSON-RPC error, notificati
 Có test handler + smoke CLI. Chưa write/build tools, chưa permission roots/audit log, chưa
 tích hợp GUI.
 
+**TC04 retex-lsp spike (2026-12-12):** API đọc từ source: `retex-lsp 2.10.5` là server **I/O-free**
+(`Server::handle(Input)` nhận LSP message và build record `symbols`/`diagnostic`, trả
+Message/Build/Cancel; host tự chạy retex và nạp record; không thread, không đọc file). Pin
+`retex-lsp = "=2.9.0"` **xung đột** với umbrella `retex = "=2.10.4"` (crate này yêu cầu
+`retex-lsp ^2.10.4`) nên phải dùng 2.10.5 cùng lock. POC `/tmp/retex-lsp-poc` đã viết luồng
+initialize → didOpen → start_build → Records/Finished → hover/completion trên project demo, nhưng
+**chưa build/chạy được** vì permission nguồn ngoài; chưa thêm dependency vào repo.
+
 **TC04 semantic v1 (2026-12-11):** dùng lại `nav::target` (LaTeX + Typst) và command
 `semantic.hover`/`semantic.definition` trả kết quả revision-tagged từ bibliography live và label
 index (citation → title/author/year/file/line, reference → defined); View → Symbol info hiển thị kết quả
@@ -849,6 +859,14 @@ process từ chính binary (`worker_entry` đầu `main`). Sandbox **Landlock fu
 `typesetcraft-log`. Đo trên `sample/hello` (TeX Live 2023): build **0.4–0.6 s**, PDF **143,826 B**,
 `.synctex.gz` **3,501 B** (gzip hợp lệ), chỉ một warning TL 2023 ngoài danh sách hỗ trợ; PDF chỉ
 ghi khi không có Error, log luôn ghi.
+
+**TC05 corpus benchmark (2026-12-12, Linux):** corpus sinh tại `/tmp` gồm **150 section, 2.105
+dòng, 220 KB** (TOC, equation, itemize, 150 label/ref) → **91 trang**. Lần đầu: **1,95 s** (wall
+2,34 s), PDF **301.799 B**, `.synctex.gz` **545.739 B**, RSS tối đa **88.236 KB**, **1.243
+diagnostic** (0 error, 52 warning, 1.191 info; phần lớn là overfull 2,5pt trong TOC). Lần hai khi
+worker/snapshot còn: **751 ms** (wall 1,07 s), RSS **87.784 KB**. Sandbox `full`, downloads off.
+Quan sát: retex tạo thư mục `.retex/` trong project (tự chứa `.gitignore`; project scanner đã bỏ
+thư mục ẩn nên file tree/ZIP không thấy), và diagnostic có thể trỏ `.retex/worker-main/*.toc`.
 
 **TC05 engine/UI opt-in (2026-12-12, Linux):** engine thêm `Backend::Retex` + `build.run`
 `{"backend":"retex"}`, worker thường trú trong `Session` (huỷ khi mở project khác vì sandbox gắn
@@ -898,8 +916,8 @@ toàn bộ acceptance hay native QA.
 | TC01 | Increment: shortcut dùng chung `run_command`/predicate với palette (F06). Chưa typed ID/JSON adapter, toolbar/menu chưa chung catalog |
 | TC02 | Engine Save chặn overwrite; UI ED-01 detect/compare/conflict/clean reload; three-way merge v2 (`diffy`) preview/apply, conflict/stale chặn. Còn race đọc disk khi apply |
 | TC03 | Transaction lite + ropey oracle/cost + đo frame release 5k/50k/100k (5k TextEdit sát 4 ms, line editor đạt; 50k/100k vượt). Chưa Rope production, marks, UTF-16, tối ưu layout |
-| TC04 | Cross-file completion/definition, semantic hover/definition, dialog Symbol info, hover-theo-chuột (Code editor); chưa provider adapter ngoài, hover Visual |
-| TC05 | Linux: `crates/tex` + engine `Backend::Retex` + CLI/UI opt-in, worker thường trú, sandbox full, timeout/cancel đã kiểm (450 ms, PDF/SyncTeX, TL2023 warning); chưa progress UI, large corpus, Windows/macOS, security review |
+| TC04 | Cross-file completion/definition, semantic hover/definition, dialog Symbol info, hover-theo-chuột; retex-lsp spike đã khảo sát API + viết POC nhưng chưa chạy/permission; chưa adapter trong repo, hover Visual |
+| TC05 | Linux: `crates/tex` + engine `Backend::Retex` + CLI/UI opt-in, sandbox full, timeout/cancel, corpus 150 section/91 trang 1,95 s rồi 751 ms, RSS ~88 MB; chưa Windows/macOS, security review, xử lý `.retex` trong project |
 | TC06 | Heading/table-cell structured edits theo byte range + transaction, randomized range/fuzz test; chưa roundtrip Visual, math/graphic structured edit |
 | TC07 | Table designer insert-only + sửa cell + chèn/xoá hàng và cột (spec đơn giản) theo byte range, transaction/undo; chưa alignment/booktabs editor, CSV/TSV, spec phức tạp |
 | TC08 | Equation designer insert-only + live preview (debounce, background, chỉ khi project đã tin cậy); chưa preview Typst, chưa số thứ tự/label trong hình |
