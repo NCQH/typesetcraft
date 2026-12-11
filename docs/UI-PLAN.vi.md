@@ -783,8 +783,12 @@ local 2023. Kết quả: **cold 54.7 s** (gồm build LuaLaTeX format một lầ
 crate nội bộ **2.10.5**; lockfile vẫn
 `fcd05f0bd98318b4206bf17709665951f105076cd565e013cab20ab00ac06632`. Quan sát: retex chấp nhận
 TeX Live 2023 dù docs ghi 2025/2026 — đây là cấu hình **không được hỗ trợ**, không phải
-compatibility claim. **Chưa đo:** worker persistent/body-only vs preamble, memory, cancellation,
-concurrency, template corpus; không thêm dependency vào repo.
+compatibility claim. **Đo mở rộng (format đã cache):** cold-trong-process **1.05 s**, body lần
+1/2 **896/884 ms**, đổi preamble **917 ms**; cả bốn 0 diagnostics, PDF 29,053 bytes, peak RSS
+process **123.5 MB** (VmHWM tích lũy, không tách từng compile). Ở fixture nhỏ này body-only không
+nhanh hơn và preamble-change không đắt hơn — chi phí cố định mỗi compile chi phối, cần corpus lớn
+hơn mới kết luận. **Chưa đo:** worker persistent, cancellation/concurrency, template corpus,
+memory tách từng compile; không thêm dependency vào repo.
 
 **TC18 writing check v1 (2026-12-11):** preflight thêm kiểm tra local cho từ lặp liền kề
 trong prose (bỏ comment, `$…$`, tên lệnh); issue hiện trong dialog Check for submission với
@@ -819,7 +823,7 @@ toàn bộ acceptance hay native QA.
 | TC02 | Increment: engine Save chặn overwrite; UI ED-01 detect/compare/conflict/clean reload. Three-way merge v2 chưa làm |
 | TC03 | Transaction lite: revision + before/after + undo một bước (rename dùng). Chưa Rope, marks, origin tags, UTF-16, migration editor |
 | TC04 | Cross-file completion/definition + semantic hover/definition + dialog Symbol info; chưa hover-theo-chuột/provider adapter ngoài |
-| TC05 | POC minimal do user chạy: cold 54.7 s (format 52.2 s), warm 625.5 ms, 0 diagnostics, PDF 32,825 B, 137 package không copyleft; TeX Live 2023 là cấu hình không hỗ trợ. Chưa worker/cancel/templates/security; chưa thêm dependency |
+| TC05 | POC minimal do user chạy: cold 54.7 s (format 52.2 s), warm 0.6–1.0 s, peak RSS 123.5 MB, 0 diagnostics, 137 package không copyleft; TeX Live 2023 là cấu hình không hỗ trợ. Chưa worker/cancel/templates/security; chưa thêm dependency |
 | TC06 | Heading/table-cell structured edits theo byte range + transaction, randomized range/fuzz test; chưa roundtrip Visual, math/graphic structured edit |
 | TC07 | Insert-only Table designer + sửa cell bảng có sẵn theo byte range (v1); chưa thêm/xoá hàng/cột, alignment/booktabs editor |
 | TC08 | Insert-only Equation designer (ED-02); chưa live preview trong dialog |
