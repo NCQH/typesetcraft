@@ -300,7 +300,14 @@ trước polish:
    bounded mỗi 2 giây khi ở Editor và không có dialog/pending (không I/O mỗi frame). Clean tab
    tự `file.reload_clean` (kể cả tab ẩn, reset undo tương ứng); dirty/deleted chỉ toast một lần
    cho mỗi đường dẫn, không tự ghi/không tự đổi buffer. Load lỗi/quá lớn hoặc path đổi loại
-   được báo `unreadable`, không bị coi là deleted. Merger ba chiều vẫn là v2.
+   được báo `unreadable`, không bị coi là deleted.
+   **Three-way merge v2 (2026-12-12):** dialog compare (khi dirty) thêm `Merge…`; engine
+   `file.merge_preview` merge `original` (base) + buffer (ours) + disk (theirs) bằng `diffy`
+   (MIT/Apache-2.0), trả text hợp nhất, cờ conflict và token hash của cả ba; dialog xem trước,
+   chỉ bật Apply khi sạch, conflict hiện nguyên marker `<<<<<<<` và không áp dụng. `file.merge_apply`
+   từ chối token stale hoặc buffer/disk đổi sau preview, áp dụng qua transaction nên undo một
+   bước; disk chỉ đổi khi Save. Có regression engine và UI. Vẫn còn race đọc-disk-giữa-apply
+   (token được tính lại từ nội dung vừa đọc, không phải atomic compare-and-swap với filesystem).
 6. **P1 — QA-03 IME/accessibility.** fcitx5/IBus Telex, Orca/NVDA/VoiceOver, HiDPI và
    multi-monitor trên package thật.
 7. **P2 — F06 command registry.** Một bảng lệnh cho palette/menu/shortcut/toolbar với enable
@@ -889,7 +896,7 @@ toàn bộ acceptance hay native QA.
 | ID | Trạng thái |
 |---|---|
 | TC01 | Increment: shortcut dùng chung `run_command`/predicate với palette (F06). Chưa typed ID/JSON adapter, toolbar/menu chưa chung catalog |
-| TC02 | Increment: engine Save chặn overwrite; UI ED-01 detect/compare/conflict/clean reload. Three-way merge v2 chưa làm |
+| TC02 | Engine Save chặn overwrite; UI ED-01 detect/compare/conflict/clean reload; three-way merge v2 (`diffy`) preview/apply, conflict/stale chặn. Còn race đọc disk khi apply |
 | TC03 | Transaction lite + ropey oracle/cost + đo frame release 5k/50k/100k (5k TextEdit sát 4 ms, line editor đạt; 50k/100k vượt). Chưa Rope production, marks, UTF-16, tối ưu layout |
 | TC04 | Cross-file completion/definition, semantic hover/definition, dialog Symbol info, hover-theo-chuột (Code editor); chưa provider adapter ngoài, hover Visual |
 | TC05 | Linux: `crates/tex` + engine `Backend::Retex` + CLI/UI opt-in, worker thường trú, sandbox full, timeout/cancel đã kiểm (450 ms, PDF/SyncTeX, TL2023 warning); chưa progress UI, large corpus, Windows/macOS, security review |

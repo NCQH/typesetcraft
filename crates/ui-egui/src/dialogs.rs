@@ -60,6 +60,11 @@ pub(crate) enum AppDialog {
         theirs: String,
         dirty: bool,
     },
+    MergePreview {
+        merged: String,
+        conflict: bool,
+        token: u64,
+    },
     TableDesigner {
         state: crate::designers::TableDesigner,
     },
@@ -236,6 +241,7 @@ impl AppDialog {
             AppDialog::MainResolver { .. } => MAIN_RESOLVER,
             AppDialog::MainSelector { .. } => MAIN_SELECTOR,
             AppDialog::FileComparison { .. } => "file-comparison",
+            AppDialog::MergePreview { .. } => "file-merge",
             AppDialog::TableDesigner { .. } => "table-designer",
             AppDialog::EquationDesigner { .. } => "equation-designer",
             AppDialog::FigureDesigner { .. } => "figure-designer",
@@ -276,6 +282,7 @@ impl AppDialog {
             AppDialog::MainResolver { .. } => t("Choose main document").to_owned(),
             AppDialog::MainSelector { .. } => t("Main document").to_owned(),
             AppDialog::FileComparison { .. } => t("Compare file with disk").to_owned(),
+            AppDialog::MergePreview { .. } => t("Three-way merge").to_owned(),
             AppDialog::TableDesigner { .. } => t("Table designer").to_owned(),
             AppDialog::EquationDesigner { .. } => t("Equation designer").to_owned(),
             AppDialog::FigureDesigner { .. } => t("Figure designer").to_owned(),
@@ -349,6 +356,7 @@ pub(crate) enum ConflictAction {
     TakeDisk,
     KeepMine,
     SaveCopy,
+    Merge,
 }
 
 pub(crate) enum AppDialogResult {
@@ -374,6 +382,7 @@ pub(crate) enum AppDialogResult {
     Settings(Box<Preferences>),
     RenameProject(String, String),
     Conflict(String, ConflictAction),
+    MergeApply(u64),
     TableSnippet(String),
     EquationSnippet(String),
     FigureSnippet(String, String),
@@ -423,6 +432,7 @@ impl AppDialogResult {
             AppDialogResult::Symbol(_) => SYMBOL,
             AppDialogResult::Confirmation(_) => CONFIRMATION,
             AppDialogResult::Conflict(..) => "file-comparison",
+            AppDialogResult::MergeApply(_) => "file-merge",
             AppDialogResult::TableSnippet(_) => "table-designer",
             AppDialogResult::EquationSnippet(_) => "equation-designer",
             AppDialogResult::FigureSnippet(..) => "figure-designer",
@@ -1340,6 +1350,9 @@ impl AppDialog {
                         if crate::components::button(ui, t("Save my version as copy"), crate::components::Kind::Secondary).clicked() {
                             result = Some(AppDialogResult::Conflict(theirs.clone(), ConflictAction::SaveCopy));
                         }
+                        if crate::components::button(ui, t("Merge…"), crate::components::Kind::Secondary).clicked() {
+                            result = Some(AppDialogResult::Conflict(theirs.clone(), ConflictAction::Merge));
+                        }
                         if crate::components::button(ui, t("Use disk version"), crate::components::Kind::Danger).clicked() {
                             result = Some(AppDialogResult::Conflict(theirs.clone(), ConflictAction::TakeDisk));
                         }
@@ -1347,6 +1360,25 @@ impl AppDialog {
                 }
                 if crate::components::button(ui, t("Close"), crate::components::Kind::Secondary).clicked() {
                     cancelled = true;
+                }
+            }
+            AppDialog::MergePreview { merged, conflict, token } => {
+                if *conflict {
+                    ui.label(egui::RichText::new(t("Conflicts need a manual choice; the merge was not applied.")).color(crate::theme::error(ui)));
+                } else {
+                    ui.label(t("The changes merge cleanly."));
+                }
+                egui::ScrollArea::vertical().id_salt("merge-preview").max_height(320.0).show(ui, |ui| {
+                    ui.add(egui::Label::new(egui::RichText::new(merged.as_str()).monospace().small()).wrap());
+                });
+                ui.label(egui::RichText::new(t("Only the editor buffer changes; saving writes it.")).small().weak());
+                let (cancel, apply) =
+                    crate::components::dialog_footer(ui, t("Cancel"), t("Apply merge"), crate::components::Confirm::Primary, !*conflict);
+                if cancel.clicked() {
+                    cancelled = true;
+                }
+                if apply.clicked() && !*conflict {
+                    result = Some(AppDialogResult::MergeApply(*token));
                 }
             }
             AppDialog::TableDesigner { state } => {

@@ -697,6 +697,19 @@ impl TypesetCraftApp {
             }
             craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::RenameProject(id, title)) => self.rename_project(&id, &title),
             craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::Conflict(theirs, action)) => self.resolve_conflict(ctx, &theirs, action),
+            craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::MergeApply(token)) => {
+                match self.session.execute("file.merge_apply", &serde_json::json!({ "token": token })) {
+                    Ok(value) => {
+                        if value["changed"] == true
+                            && let Some(path) = self.session.active_document().map(|document| document.path.clone())
+                        {
+                            self.reset_editor_after_disk_change(ctx, path);
+                        }
+                        self.notify(i18n::t("Merged the disk changes."));
+                    }
+                    Err(error) => self.notify_error(error.to_string()),
+                }
+            }
             craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::TableSnippet(source))
             | craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::EquationSnippet(source)) => {
                 self.insert_text_at_cursor(&source);

@@ -493,6 +493,25 @@ fn conflict_actions_apply_only_the_chosen_side() {
 }
 
 #[test]
+fn merge_preview_applies_a_clean_three_way_result_to_the_buffer() {
+    let root = tempfile::tempdir().unwrap();
+    let main = root.path().join("main.tex");
+    std::fs::write(&main, "1\n2\n3\n4\n5\n6\n7\n8\n").unwrap();
+    let mut app = TypesetCraftApp::empty();
+    assert!(app.open_project(root.path().to_path_buf(), None, false));
+    app.session.active_document_mut().unwrap().text = "1\nTWO\n3\n4\n5\n6\n7\n8\n".into();
+    std::fs::write(&main, "1\n2\n3\n4\n5\n6\nSEVEN\n8\n").unwrap();
+    let ctx = host_context();
+    app.resolve_conflict(&ctx, "", dialogs::ConflictAction::Merge);
+    let preview = app.session.execute("file.merge_preview", &serde_json::json!({})).unwrap();
+    assert_eq!(preview["conflict"], false);
+    app.apply_dialog(&ctx, craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::MergeApply(preview["token"].as_u64().unwrap())), None);
+    assert_eq!(app.session.active_document().unwrap().text, "1\nTWO\n3\n4\n5\n6\nSEVEN\n8\n");
+    assert!(app.session.active_document().unwrap().dirty);
+    assert_eq!(std::fs::read_to_string(&main).unwrap(), "1\n2\n3\n4\n5\n6\nSEVEN\n8\n");
+}
+
+#[test]
 fn explicit_clean_reload_clears_source_undo_and_preserves_dirty_buffers() {
     let root = tempfile::tempdir().unwrap();
     let main = root.path().join("main.tex");

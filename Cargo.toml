@@ -40,6 +40,9 @@ retex = { version = "=2.10.4", default-features = false }
 # Candidate storage for the TC03 spike (MIT); only the engine's test target uses it.
 ropey = "1.6"
 
+# Three-way text merge for ED-01 v2 (MIT).
+diffy = "0.4"
+
 # UI
 egui = { git = "https://github.com/storytold/egui.git", rev = "b9770908e0f304896f9658d239a7b29cf8af1564" }
 egui_kittest = { git = "https://github.com/storytold/egui.git", rev = "b9770908e0f304896f9658d239a7b29cf8af1564", default-features = false, features = ["wgpu"] }

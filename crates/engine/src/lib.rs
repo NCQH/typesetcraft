@@ -2068,6 +2068,37 @@ impl Session {
                 let index = self.active.ok_or(EngineError::NoProject)?;
                 Ok(json!({ "path": self.save_conflict_copy(index)? }))
             }
+            "file.merge_preview" | "file.merge_apply" => {
+                let (path, base, ours) = {
+                    let document = self.active_document().ok_or(EngineError::NoProject)?;
+                    (document.path.clone(), document.original.clone(), document.text.clone())
+                };
+                let disk = self.project.as_ref().ok_or(EngineError::NoProject)?.read_text(&path)?;
+                let token = merge_token(&base, &ours, &disk);
+                let merged = diffy::merge(&base, &ours, &disk);
+                if id == "file.merge_preview" {
+                    return Ok(json!({
+                        "base": base, "ours": ours, "theirs": disk,
+                        "merged": merged.as_ref().unwrap_or_else(|conflict| conflict),
+                        "conflict": merged.is_err(), "token": token, "revision": self.revision,
+                    }));
+                }
+                let expected = params
+                    .get("token")
+                    .and_then(Value::as_u64)
+                    .ok_or(EngineError::BadParams { cmd: id.into(), message: "missing merge token".into() })?;
+                if expected != token {
+                    return Err(EngineError::Io("the file or buffer changed since the merge preview".into()));
+                }
+                let Ok(after) = merged else {
+                    return Err(EngineError::Io("the merge has conflicts; resolve them by hand or keep one version".into()));
+                };
+                if after == ours {
+                    return Ok(json!({ "changed": false, "revision": self.revision }));
+                }
+                self.apply_transaction(vec![BufferEdit { path, before: ours, after }])?;
+                Ok(json!({ "changed": true, "revision": self.revision }))
+            }
             "file.external_status" => {
                 let project = self.project.as_ref().ok_or(EngineError::NoProject)?;
                 let documents: Vec<Value> = self
@@ -3188,6 +3219,16 @@ fn string_param(params: &Value, name: &str) -> Result<String> {
         .ok_or_else(|| EngineError::BadParams { cmd: "command".into(), message: format!("missing string parameter `{name}`") })
 }
 
+/// Identifies the three texts a merge preview was made from, so apply refuses stale input.
+fn merge_token(base: &str, ours: &str, theirs: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    base.hash(&mut hasher);
+    ours.hash(&mut hasher);
+    theirs.hash(&mut hasher);
+    hasher.finish()
+}
+
 fn run_build(
     id: u64,
     run: BuildRun,
@@ -3391,6 +3432,8 @@ pub fn commands() -> &'static [(&'static str, &'static str)] {
         ("file.take_disk", "Take Disk Version"),
         ("file.keep_mine", "Keep My Version"),
         ("file.save_conflict_copy", "Save Conflict Copy"),
+        ("file.merge_preview", "Preview Three-Way Merge"),
+        ("file.merge_apply", "Apply Three-Way Merge"),
         ("file.reload_clean", "Reload Clean File"),
         ("file.save", "Save"),
         ("file.save_all", "Save All"),
@@ -3547,6 +3590,38 @@ mod tests {
         assert_eq!(fs::read_to_string(&main).unwrap(), "mine external");
         assert!(session.execute("file.save_conflict_copy", &json!({})).is_err());
         assert!(session.active_document().unwrap().dirty);
+    }
+
+    #[test]
+    fn three_way_merge_applies_clean_changes_and_refuses_conflicts_or_stale_tokens() {
+        let root = tempfile::tempdir().unwrap();
+        let main = root.path().join("main.tex");
+        fs::write(&main, "1\n2\n3\n4\n5\n6\n7\n8\n").unwrap();
+        let mut session = Session::new();
+        session.open_project(root.path()).unwrap();
+        session.active_document_mut().unwrap().text = "1\nTWO\n3\n4\n5\n6\n7\n8\n".into();
+        fs::write(&main, "1\n2\n3\n4\n5\n6\nSEVEN\n8\n").unwrap();
+        let preview = session.execute("file.merge_preview", &json!({})).unwrap();
+        assert_eq!(preview["conflict"], false);
+        assert_eq!(preview["merged"], "1\nTWO\n3\n4\n5\n6\nSEVEN\n8\n");
+        let token = preview["token"].as_u64().unwrap();
+        session.active_document_mut().unwrap().text = "1\nTWO!\n3\n4\n5\n6\n7\n8\n".into();
+        assert!(session.execute("file.merge_apply", &json!({ "token": token })).is_err());
+        session.active_document_mut().unwrap().text = "1\nTWO\n3\n4\n5\n6\n7\n8\n".into();
+        let token = session.execute("file.merge_preview", &json!({})).unwrap()["token"].as_u64().unwrap();
+        assert_eq!(session.execute("file.merge_apply", &json!({ "token": token })).unwrap()["changed"], true);
+        assert_eq!(session.active_document().unwrap().text, "1\nTWO\n3\n4\n5\n6\nSEVEN\n8\n");
+        assert!(session.active_document().unwrap().dirty);
+        assert_eq!(fs::read_to_string(&main).unwrap(), "1\n2\n3\n4\n5\n6\nSEVEN\n8\n");
+
+        session.active_document_mut().unwrap().text = "1\n2\n3\nMINE\n5\n6\n7\n8\n".into();
+        fs::write(&main, "1\n2\n3\nTHEIRS\n5\n6\n7\n8\n").unwrap();
+        let preview = session.execute("file.merge_preview", &json!({})).unwrap();
+        assert_eq!(preview["conflict"], true);
+        assert!(preview["merged"].as_str().unwrap().contains("<<<<<<<"));
+        let token = preview["token"].as_u64().unwrap();
+        assert!(session.execute("file.merge_apply", &json!({ "token": token })).is_err());
+        assert_eq!(session.active_document().unwrap().text, "1\n2\n3\nMINE\n5\n6\n7\n8\n");
     }
 
     #[test]

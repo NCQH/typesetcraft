@@ -682,6 +682,13 @@
 	Updated table rows	Đã cập nhật hàng của bảng
 	Preview appears after a moment.	Bản xem trước sẽ hiện sau giây lát.
 	Diff	Khác biệt
+	Merge…	Hợp nhất…
+	Three-way merge	Hợp nhất ba chiều
+	The changes merge cleanly.	Các thay đổi hợp nhất sạch.
+	Conflicts need a manual choice; the merge was not applied.	Xung đột cần chọn tay; bản hợp nhất chưa được áp dụng.
+	Apply merge	Áp dụng hợp nhất
+	Only the editor buffer changes; saving writes it.	Chỉ buffer soạn thảo thay đổi; lưu mới ghi ra đĩa.
+	Merged the disk changes.	Đã hợp nhất thay đổi trên đĩa.
 	Recent commits	Các lần commit gần đây
 	No commits yet.	Chưa có commit nào.
 	Headings…	Tiêu đề mục…

@@ -22,10 +22,24 @@ impl TypesetCraftApp {
 
     pub(crate) fn resolve_conflict(&mut self, ctx: &egui::Context, theirs: &str, action: dialogs::ConflictAction) {
         let Some(path) = self.session.active_document().map(|document| document.path.clone()) else { return };
+        if action == dialogs::ConflictAction::Merge {
+            match self.session.execute("file.merge_preview", &serde_json::json!({})) {
+                Ok(value) => {
+                    self.dialogs.open(dialogs::AppDialog::MergePreview {
+                        merged: value["merged"].as_str().unwrap_or_default().to_owned(),
+                        conflict: value["conflict"] == true,
+                        token: value["token"].as_u64().unwrap_or_default(),
+                    });
+                }
+                Err(error) => self.notify_error(error.to_string()),
+            }
+            return;
+        }
         let command = match action {
             dialogs::ConflictAction::TakeDisk => "file.take_disk",
             dialogs::ConflictAction::KeepMine => "file.keep_mine",
             dialogs::ConflictAction::SaveCopy => "file.save_conflict_copy",
+            dialogs::ConflictAction::Merge => return,
         };
         match self.session.execute(command, &serde_json::json!({ "theirs": theirs })) {
             Ok(result) => match action {
