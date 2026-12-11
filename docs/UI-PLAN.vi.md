@@ -777,10 +777,14 @@ theo caret. Chưa tooltip theo chuột/hover cho macro khác, chưa provider ngo
 `retex-data`**, native `cc/libmimalloc-sys/lua-src/luajit-src/mlua/mlua-sys`; lockfile SHA-256
 `fcd05f0bd98318b4206bf17709665951f105076cd565e013cab20ab00ac06632`. Metadata license của cả 137
 package: không lỗi, không thiếu license, **không có GPL/MPL/CDDL** (22 CC0, còn lại MIT/Apache/
-BSD/Zlib/Unicode/IJG). **Chưa chạy được binary/compile**: môi trường chặn thực thi code từ crate
-`retex` cho đến khi người dùng cho phép rõ ràng, và TeX Live local là **2023** trong khi retex
-yêu cầu TeX Live 2025/2026 (bundle bị loại theo policy). Không sửa repo/dependency. Muốn tiếp:
-cần explicit authorization chạy code retex và toolchain đủ phiên bản.
+BSD/Zlib/Unicode/IJG). **POC đã chạy (user cấp quyền):** compile fixture article + math trong `/tmp`, TeX Live
+local 2023. Kết quả: **cold 54.7 s** (gồm build LuaLaTeX format một lần **52.2 s**), **lần hai
+625.5 ms**, **0 diagnostics**, PDF **32,825 bytes**. retex pin `=2.10.4` nhưng semver kéo các
+crate nội bộ **2.10.5**; lockfile vẫn
+`fcd05f0bd98318b4206bf17709665951f105076cd565e013cab20ab00ac06632`. Quan sát: retex chấp nhận
+TeX Live 2023 dù docs ghi 2025/2026 — đây là cấu hình **không được hỗ trợ**, không phải
+compatibility claim. **Chưa đo:** worker persistent/body-only vs preamble, memory, cancellation,
+concurrency, template corpus; không thêm dependency vào repo.
 
 **TC18 writing check v1 (2026-12-11):** preflight thêm kiểm tra local cho từ lặp liền kề
 trong prose (bỏ comment, `$…$`, tên lệnh); issue hiện trong dialog Check for submission với
