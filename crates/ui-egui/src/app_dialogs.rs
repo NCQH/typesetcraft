@@ -152,6 +152,21 @@ impl TypesetCraftApp {
         });
     }
 
+    /// Inserts or deletes the row holding `start`, then reopens the cell list on the new text.
+    fn change_table_row(&mut self, ctx: &egui::Context, command: &str, start: usize) {
+        match self.session.execute(command, &serde_json::json!({ "start": start })) {
+            Ok(_) => {
+                if let Some(path) = self.session.active_document().map(|document| document.path.clone()) {
+                    self.reset_editor_after_disk_change(ctx, path.clone());
+                    self.relocate_comment_anchors(&[path]);
+                }
+                self.open_table_cells();
+                self.notify(i18n::t("Updated table rows"));
+            }
+            Err(error) => self.notify_error(error.to_string()),
+        }
+    }
+
     fn preview_replace_in_project(&mut self, ctx: &egui::Context, query: &str, replacement: &str, regex: bool) {
         match self.session.execute("project.replace_preview", &serde_json::json!({ "query": query, "replacement": replacement, "regex": regex })) {
             Ok(value) => {
@@ -738,6 +753,12 @@ impl TypesetCraftApp {
                     }
                     Err(error) => self.notify_error(error.to_string()),
                 }
+            }
+            craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::InsertTableRow(start)) => {
+                self.change_table_row(ctx, "tables.insert_row", start)
+            }
+            craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::DeleteTableRow(start)) => {
+                self.change_table_row(ctx, "tables.delete_row", start)
             }
             craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::RenameHeading { start, end, original, title }) => {
                 match self

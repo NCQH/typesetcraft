@@ -2313,6 +2313,30 @@ impl Session {
                 self.apply_transaction(vec![BufferEdit { path, before, after }])?;
                 Ok(json!({ "text": text.trim() }))
             }
+            "tables.insert_row" | "tables.delete_row" => {
+                let start = params
+                    .get("start")
+                    .and_then(Value::as_u64)
+                    .and_then(|value| usize::try_from(value).ok())
+                    .ok_or(EngineError::BadParams { cmd: id.into(), message: "missing cell offset".into() })?;
+                let (path, before) = {
+                    let document = self.active_document().ok_or(EngineError::NoProject)?;
+                    (document.path.clone(), document.text.clone())
+                };
+                let scanned = tables::scan(&before);
+                let (table, cell) = scanned
+                    .iter()
+                    .find_map(|table| table.cells.iter().find(|cell| cell.start == start).map(|cell| (table, cell)))
+                    .ok_or(EngineError::BadParams { cmd: id.into(), message: "the cell is no longer in a table".into() })?;
+                let after = if id == "tables.insert_row" {
+                    tables::insert_row(&before, table, cell.row)
+                } else {
+                    tables::delete_row(&before, table, cell.row)
+                }
+                .ok_or(EngineError::BadParams { cmd: id.into(), message: "the table is not line-formatted, or has only one row".into() })?;
+                self.apply_transaction(vec![BufferEdit { path, before, after }])?;
+                Ok(json!({ "row": cell.row + 1 }))
+            }
             "slides.notes" => {
                 let page = params.get("page").and_then(Value::as_u64).and_then(|value| u32::try_from(value).ok()).unwrap_or(1);
                 let x = params.get("x").and_then(Value::as_f64).unwrap_or(0.0) as f32;
@@ -3376,6 +3400,8 @@ pub fn commands() -> &'static [(&'static str, &'static str)] {
         ("project.import_zip", "Import Project from ZIP"),
         ("tables.cells", "List Table Cells"),
         ("tables.set_cell", "Set Table Cell"),
+        ("tables.insert_row", "Insert Table Row"),
+        ("tables.delete_row", "Delete Table Row"),
         ("slides.notes", "Presenter Notes for Page"),
         ("semantic.hover", "Semantic Hover"),
         ("semantic.definition", "Semantic Definition"),
@@ -4133,6 +4159,25 @@ mod tests {
         assert!(edited.contains("A \\& B") && edited.contains("$x & y$"));
         assert!(session.execute("tables.set_cell", &json!({"start":start, "end":end, "original":"Name", "text":"X"})).is_err());
         assert!(session.execute("tables.set_cell", &json!({"start":start, "end":end, "original":"Title \\textbf{x}", "text":"a & b"})).is_err());
+        session.execute("edit.undo_transaction", &json!({})).unwrap();
+        assert_eq!(session.active_document().unwrap().text, source);
+    }
+
+    #[test]
+    fn table_rows_insert_and_delete_with_one_undo() {
+        let root = tempfile::tempdir().unwrap();
+        let source = "\\begin{tabular}{ll}\n\\toprule\nName & A \\\\\n$x & y$ & 50\\% \\\\\n\\bottomrule\n\\end{tabular}\n";
+        std::fs::write(root.path().join("main.tex"), source).unwrap();
+        let mut session = Session::new();
+        session.open_project(root.path()).unwrap();
+        let cells = session.execute("tables.cells", &json!({})).unwrap()["tables"][0]["cells"].as_array().unwrap().clone();
+        let start = cells.iter().find(|cell| cell["text"] == "Name").unwrap()["start"].as_u64().unwrap();
+        session.execute("tables.insert_row", &json!({ "start": start })).unwrap();
+        assert_eq!(session.active_document().unwrap().text, source.replacen("Name & A \\\\\n", "Name & A \\\\\n &  \\\\\n", 1));
+        session.execute("edit.undo_transaction", &json!({})).unwrap();
+        assert_eq!(session.active_document().unwrap().text, source);
+        session.execute("tables.delete_row", &json!({ "start": start })).unwrap();
+        assert_eq!(session.active_document().unwrap().text, source.replacen("Name & A \\\\\n", "", 1));
         session.execute("edit.undo_transaction", &json!({})).unwrap();
         assert_eq!(session.active_document().unwrap().text, source);
     }

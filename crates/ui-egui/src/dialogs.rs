@@ -381,6 +381,8 @@ pub(crate) enum AppDialogResult {
     ReplaceProject(String, String, bool),
     RenameHeading { start: usize, end: usize, original: String, title: String },
     SetTableCell { start: usize, end: usize, original: String, text: String },
+    InsertTableRow(usize),
+    DeleteTableRow(usize),
     Snippets(Vec<crate::snippets_store::Snippet>, Option<String>),
     Comments(Vec<crate::comments_store::Comment>),
     CommentJump(String, usize),
@@ -424,7 +426,7 @@ impl AppDialogResult {
             AppDialogResult::RenameCitation(..) => "rename-citation",
             AppDialogResult::ReplaceProject(..) => "replace-project",
             AppDialogResult::RenameHeading { .. } => "headings",
-            AppDialogResult::SetTableCell { .. } => "table-cells",
+            AppDialogResult::SetTableCell { .. } | AppDialogResult::InsertTableRow(_) | AppDialogResult::DeleteTableRow(_) => "table-cells",
             AppDialogResult::Snippets(..) => "snippets",
             AppDialogResult::Comments(_) => "comments",
             AppDialogResult::CommentJump(..) => "comments",
@@ -1654,18 +1656,28 @@ impl AppDialog {
                         crate::components::FieldOptions { mono: true, fill: true, ..Default::default() },
                     );
                     let cell = &cells[index];
-                    let ready = text.trim() != cell.text && !text.trim().is_empty();
-                    let (cancel, set) = crate::components::dialog_footer(ui, t("Cancel"), t("Apply"), crate::components::Confirm::Primary, ready);
-                    if cancel.clicked() {
-                        cancelled = true;
-                    }
-                    if set.clicked() && ready {
-                        result = Some(AppDialogResult::SetTableCell {
-                            start: cell.start,
-                            end: cell.end,
-                            original: cell.text.clone(),
-                            text: text.trim().to_owned(),
-                        });
+                    ui.horizontal(|ui| {
+                        if crate::components::button(ui, t("Insert row below"), crate::components::Kind::Secondary).clicked() {
+                            result = Some(AppDialogResult::InsertTableRow(cell.start));
+                        }
+                        if crate::components::button(ui, t("Delete row"), crate::components::Kind::Ghost).clicked() {
+                            result = Some(AppDialogResult::DeleteTableRow(cell.start));
+                        }
+                    });
+                    if result.is_none() {
+                        let ready = text.trim() != cell.text && !text.trim().is_empty();
+                        let (cancel, set) = crate::components::dialog_footer(ui, t("Cancel"), t("Apply"), crate::components::Confirm::Primary, ready);
+                        if cancel.clicked() {
+                            cancelled = true;
+                        }
+                        if set.clicked() && ready {
+                            result = Some(AppDialogResult::SetTableCell {
+                                start: cell.start,
+                                end: cell.end,
+                                original: cell.text.clone(),
+                                text: text.trim().to_owned(),
+                            });
+                        }
                     }
                 } else {
                     ui.label(egui::RichText::new(t("Choose a cell to edit its text.")).small().weak());

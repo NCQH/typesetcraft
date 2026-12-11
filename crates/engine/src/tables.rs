@@ -15,7 +15,77 @@ pub struct Cell {
 pub struct Table {
     pub start: usize,
     pub end: usize,
+    pub body_start: usize,
     pub cells: Vec<Cell>,
+}
+
+impl Table {
+    pub fn columns(&self) -> usize {
+        self.cells.iter().map(|cell| cell.column).max().map_or(0, |column| column + 1)
+    }
+
+    pub fn rows(&self) -> usize {
+        self.cells.iter().map(|cell| cell.row).max().map_or(0, |row| row + 1)
+    }
+}
+
+/// A new empty row with the table's column count, ready to insert after `row`.
+pub fn insert_row(text: &str, table: &Table, row: usize) -> Option<String> {
+    let (_, end) = row_bounds(text, table, row)?;
+    // The new row starts a line; an inline table would be rewritten, so it stays in the source.
+    if end != table.body_start && !text[..end].ends_with('\n') {
+        return None;
+    }
+    let cells = vec![""; table.columns()].join(" & ");
+    Some(format!("{}{cells} \\\\\n{}", &text[..end], &text[end..]))
+}
+
+/// Removes `row`'s line, including its `\\`; the last row may omit it.
+pub fn delete_row(text: &str, table: &Table, row: usize) -> Option<String> {
+    if table.rows() < 2 {
+        return None;
+    }
+    let (start, mut end) = row_bounds(text, table, row)?;
+    if start != table.body_start && !text[..start].ends_with('\n') {
+        return None;
+    }
+    if !text[..end].ends_with('\n') {
+        end += text[end..].find('\n')? + 1;
+    }
+    Some(format!("{}{}", &text[..start], &text[end..]))
+}
+
+/// The line holding `row`: from the start of its first cell's line through its terminator
+/// (`\\` with optional spacing and the newline), or through the last cell when it has none.
+fn row_bounds(text: &str, table: &Table, row: usize) -> Option<(usize, usize)> {
+    let first = table.cells.iter().filter(|cell| cell.row == row).min_by_key(|cell| cell.column)?;
+    let last = table.cells.iter().filter(|cell| cell.row == row).max_by_key(|cell| cell.column)?;
+    let start = text[..first.start].rfind('\n').map_or(table.body_start, |newline| newline + 1);
+    let bytes = text.as_bytes();
+    let mut index = last.end;
+    while matches!(bytes.get(index), Some(b' ' | b'\t')) {
+        index += 1;
+    }
+    if text[index..].starts_with("\\\\") {
+        index += 2;
+        while matches!(bytes.get(index), Some(b' ' | b'\t')) {
+            index += 1;
+        }
+        if bytes.get(index) == Some(&b'[')
+            && let Some(close) = text[index..].find(']')
+        {
+            index += close + 1;
+        }
+        while matches!(bytes.get(index), Some(b' ' | b'\t')) {
+            index += 1;
+        }
+        if bytes.get(index) == Some(&b'\n') {
+            index += 1;
+        }
+    } else if bytes.get(index) == Some(&b'\n') {
+        index += 1;
+    }
+    Some((start, index.max(last.end)))
 }
 
 const ENVIRONMENTS: [&str; 4] = ["tabular", "tabular*", "tabularx", "array"];
@@ -43,7 +113,7 @@ pub fn scan(text: &str) -> Vec<Table> {
         }
         let cells = cells(text, body_start, body_end);
         if !cells.is_empty() {
-            tables.push(Table { start: begin, end: body_end + end_tag.len(), cells });
+            tables.push(Table { start: begin, end: body_end + end_tag.len(), body_start, cells });
         }
         cursor = body_end + end_tag.len();
     }

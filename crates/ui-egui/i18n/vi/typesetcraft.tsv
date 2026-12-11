@@ -675,6 +675,9 @@
 	{count} cites	{count} trích dẫn
 	Citations in open files	Trích dẫn trong các tệp đang mở
 	Compile with retex (experimental)	Biên dịch bằng retex (thử nghiệm)
+	Insert row below	Chèn hàng bên dưới
+	Delete row	Xoá hàng
+	Updated table rows	Đã cập nhật hàng của bảng
 	Recent commits	Các lần commit gần đây
 	No commits yet.	Chưa có commit nào.
 	Headings…	Tiêu đề mục…
