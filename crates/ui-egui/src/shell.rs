@@ -895,6 +895,20 @@ impl TypesetCraftApp {
             // External edits must update the banner without waiting for the next mouse move.
             ui.ctx().request_repaint_after(Duration::from_secs(5));
         }
+        // Comment anchors follow typing once the burst settles; the quote search keeps a moved
+        // comment on its text without transaction marks.
+        if self.session.revision() != self.comments_revision {
+            self.comments_revision = self.session.revision();
+            self.comments_due = Some(now + Duration::from_secs(1));
+        }
+        if self.comments_due.is_some_and(|due| now >= due) {
+            self.comments_due = None;
+            let paths: Vec<PathBuf> = self.session.documents().iter().map(|document| document.path.clone()).collect();
+            self.relocate_comment_anchors(&paths);
+        }
+        if let Some(due) = self.comments_due {
+            ui.ctx().request_repaint_after(due - now);
+        }
         if self.workspace_dir.is_some() && self.session.project().is_some() {
             // One settle frame after the last input reaches the next checkpoint without waking
             // an idle window every two seconds.

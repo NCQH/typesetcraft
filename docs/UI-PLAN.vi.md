@@ -861,7 +861,9 @@ chưa export/import review qua Git.
 
 **TC16 anchor relocation (2026-12-11):** sau rename/replace/heading/table-cell transaction,
 app relocate comment anchor tới lần xuất hiện quote gần nhất (giữ range cũ nếu mất quote để
-hiện “moved”); có test store. Vẫn chưa theo dõi mọi lần gõ tay/marks trong editor.
+hiện “moved”); có test store. **Typing v1 (2026-12-12):** khi revision đổi, app chờ 1 giây rồi
+relocate theo quote trên các buffer đang mở, nên gõ tay cũng dời anchor; không có transaction
+marks/undo integration và có thể chạy lại sau mỗi burst gõ.
 
 **TC19 preflight v1 (2026-12-11):** File → Check for submission… chạy
 `project.preflight` trong engine: quét buffer mở/nguồn dự án, bỏ dòng comment, tìm `\cite*`
@@ -894,7 +896,7 @@ toàn bộ acceptance hay native QA.
 | TC13 | Multi-file Report/Book, provenance/license, ZIP import, rendered first-page preview; chưa gallery thumbnail cache |
 | TC14 | Presenter fullscreen + page keys + notes theo SyncTeX frame, thumbnail overview; chưa overlay grouping/cửa sổ presenter riêng |
 | TC15 | Local Git status/diff/init/commit + 10 commit gần nhất qua `git` CLI, opt-in, chặn repo cha; chưa branch/ignore/staged diff/remote |
-| TC16 | Comment local + quote anchor/stale marker, resolve/delete, jump tới line, lưu JSON; chưa anchor dời theo edit |
+| TC16 | Comment local + quote anchor/stale marker, resolve/delete, jump tới line, lưu JSON, anchor dời sau transaction và sau burst gõ tay; chưa marks/undo integration, export/share |
 | TC17 | MCP read-only stdio (project_info/list_files/search) + CLI; chưa write/build tool, permission roots/audit, GUI |
 | TC18 | Writing check local (từ lặp trong prose) trong preflight; spell local hiện có; chưa grammar/provider ngoài |
 | TC19 | Preflight conservative (cite/ref/image) + stale-PDF row + Overfull/Underfull từ build gần nhất; chưa font/PDF-UA/X/validator thật |

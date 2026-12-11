@@ -633,6 +633,9 @@ pub struct TypesetCraftApp {
     math_preview: math_preview::MathPreview,
     /// The Equation designer's own preview, kept apart from the cursor card's state.
     equation_designer_preview: math_preview::MathPreview,
+    /// Comment anchors follow manual typing after it settles, not just structured transactions.
+    comments_revision: u64,
+    comments_due: Option<Instant>,
     /// The token under the mouse, after it rests there, and the citation/label text for it.
     hover_key: Option<(PathBuf, usize)>,
     hover_since: Option<Instant>,
@@ -854,6 +857,8 @@ impl TypesetCraftApp {
             equation_preview: true,
             math_preview: math_preview::MathPreview::default(),
             equation_designer_preview: math_preview::MathPreview::default(),
+            comments_revision: 0,
+            comments_due: None,
             hover_key: None,
             hover_since: None,
             hover_semantic: None,
