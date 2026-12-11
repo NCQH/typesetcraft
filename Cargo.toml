@@ -37,6 +37,9 @@ ctrlc = { version = "3.5", features = ["termination"] }
 # The experimental in-process TeX engine (CC0-1.0), pinned; no bundled data or downloads.
 retex = { version = "=2.10.4", default-features = false }
 
+# Candidate storage for the TC03 spike (MIT); only the engine's test target uses it.
+ropey = "1.6"
+
 # UI
 egui = { git = "https://github.com/storytold/egui.git", rev = "b9770908e0f304896f9658d239a7b29cf8af1564" }
 egui_kittest = { git = "https://github.com/storytold/egui.git", rev = "b9770908e0f304896f9658d239a7b29cf8af1564", default-features = false, features = ["wgpu"] }

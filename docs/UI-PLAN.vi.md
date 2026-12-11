@@ -713,6 +713,13 @@ revert khi revision chưa đổi và buffer vẫn đúng `after`; rename citatio
 có undo một bước và stale-guard. Có test engine. Chưa Rope, chưa origin tags/position marks,
 UTF-16, external/AI origins hay undo chung với editor.
 
+**TC03 storage spike (2026-12-12):** `crates/engine/tests/rope_bench.rs` thêm oracle 500 edit
+ngẫu nhiên (String vs `ropey`) và báo cáo chi phí chèn+xoá giữa buffer. Release trên máy này:
+50k dòng String **57.7 µs/op** vs Rope **6.1 µs/op**; 100k dòng **134.4** vs **5.1 µs/op**
+(5k dev: 4.8 vs 0.7). Kết luận sơ bộ: storage Rope nhanh hơn rõ nhưng vẫn dưới xa gate 4 ms;
+nút cổ chai là layout/highlight, nên chưa có cơ sở migrate editor chỉ vì storage. `ropey` mới
+là dev-dependency của engine, chưa vào production.
+
 **TC03 frame harness (2026-12-12):** test bỏ qua `editor_frame_timing` đo frame toàn app ở
 5k/50k/100k dòng (đổi bằng `TYPESETCRAFT_PERF_LINES`), và `TYPESETCRAFT_PERF_GATE=1` fail khi
 typing p95 > 4 ms. Số dev-profile 5k hiện tại: TextEdit p95 7.5 ms, line editor 4.1 ms — chưa
@@ -856,7 +863,7 @@ toàn bộ acceptance hay native QA.
 |---|---|
 | TC01 | Increment: shortcut dùng chung `run_command`/predicate với palette (F06). Chưa typed ID/JSON adapter, toolbar/menu chưa chung catalog |
 | TC02 | Increment: engine Save chặn overwrite; UI ED-01 detect/compare/conflict/clean reload. Three-way merge v2 chưa làm |
-| TC03 | Transaction lite: revision + before/after + undo một bước (rename dùng). Chưa Rope, marks, origin tags, UTF-16, migration editor |
+| TC03 | Transaction lite + oracle/cost spike String vs ropey (storage nhanh hơn nhưng dưới gate 4 ms). Chưa Rope production, marks, origin tags, UTF-16, migration editor |
 | TC04 | Cross-file completion/definition + semantic hover/definition + dialog Symbol info; chưa hover-theo-chuột/provider adapter ngoài |
 | TC05 | Linux: `crates/tex` + engine `Backend::Retex` + CLI/UI opt-in, worker thường trú, sandbox full, timeout/cancel đã kiểm (450 ms, PDF/SyncTeX, TL2023 warning); chưa progress UI, large corpus, Windows/macOS, security review |
 | TC06 | Heading/table-cell structured edits theo byte range + transaction, randomized range/fuzz test; chưa roundtrip Visual, math/graphic structured edit |
