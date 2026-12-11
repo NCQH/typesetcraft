@@ -677,6 +677,8 @@
 	Compile with retex (experimental)	Biên dịch bằng retex (thử nghiệm)
 	Insert row below	Chèn hàng bên dưới
 	Delete row	Xoá hàng
+	Insert column right	Chèn cột bên phải
+	Delete column	Xoá cột
 	Updated table rows	Đã cập nhật hàng của bảng
 	Recent commits	Các lần commit gần đây
 	No commits yet.	Chưa có commit nào.

@@ -55,6 +55,130 @@ pub fn delete_row(text: &str, table: &Table, row: usize) -> Option<String> {
     Some(format!("{}{}", &text[..start], &text[end..]))
 }
 
+/// Adds an empty cell after `column` in every row and one `l` to a simple alignment spec.
+pub fn insert_column(text: &str, table: &Table, column: usize) -> Option<String> {
+    let (spec_start, spec_end) = column_spec(text, table)?;
+    let (_, token_end) = token_bounds(&text[spec_start..spec_end], column)?;
+    if table.columns() != spec_tokens(&text[spec_start..spec_end])?.len() {
+        return None;
+    }
+    let mut edits = vec![(spec_start + token_end, spec_start + token_end, "l".to_owned())];
+    for row in 0..table.rows() {
+        let cell = table.cells.iter().find(|cell| cell.row == row && cell.column == column)?;
+        edits.push((cell.end, cell.end, " & ".to_owned()));
+    }
+    apply_edits(text, edits)
+}
+
+/// Removes `column` from every row and from a simple alignment spec.
+pub fn delete_column(text: &str, table: &Table, column: usize) -> Option<String> {
+    if table.columns() < 2 {
+        return None;
+    }
+    let (spec_start, spec_end) = column_spec(text, table)?;
+    let tokens = spec_tokens(&text[spec_start..spec_end])?;
+    if table.columns() != tokens.len() || column >= tokens.len() {
+        return None;
+    }
+    let (token_start, token_end) = token_bounds(&text[spec_start..spec_end], column)?;
+    let mut edits = vec![(spec_start + token_start, spec_start + token_end, String::new())];
+    for row in 0..table.rows() {
+        let cell = table.cells.iter().find(|cell| cell.row == row && cell.column == column)?;
+        match table.cells.iter().find(|next| next.row == row && next.column == column + 1) {
+            // The separator before the next cell goes with the removed cell.
+            Some(next) => edits.push((cell.start, next.start, String::new())),
+            None => {
+                let previous = table.cells.iter().find(|next| next.row == row && next.column + 1 == column)?;
+                edits.push((previous.end, cell.end, String::new()));
+            }
+        }
+    }
+    apply_edits(text, edits)
+}
+
+/// The bytes of a `{…}` group whose body is a simple alignment spec (`ll`, `Xc`, `l l`).
+/// Anything with rules, `@`, `>`, `p{…}`, `*{…}` or other structure is left to the source.
+fn column_spec(text: &str, table: &Table) -> Option<(usize, usize)> {
+    let mut index = table.start;
+    index += "\\begin{".len();
+    let name_end = text[index..].find('}')? + index;
+    let name = &text[index..name_end];
+    index = name_end + 1;
+    if matches!(name, "tabular*" | "tabularx") {
+        index = after_group(text, index)?;
+    }
+    index = skip_spaces(text, index)?;
+    if text[index..].starts_with('[') {
+        index += text[index..].find(']')? + 1;
+        index = skip_spaces(text, index)?;
+    }
+    if !text[index..].starts_with('{') {
+        return None;
+    }
+    let close = matching_brace(text, index)?;
+    (close < table.body_start).then_some((index + 1, close))
+}
+
+fn after_group(text: &str, mut index: usize) -> Option<usize> {
+    index = skip_spaces(text, index)?;
+    if !text[index..].starts_with('{') {
+        return None;
+    }
+    matching_brace(text, index).map(|close| close + 1)
+}
+
+fn skip_spaces(text: &str, mut index: usize) -> Option<usize> {
+    let bytes = text.as_bytes();
+    while matches!(bytes.get(index), Some(b' ' | b'\t' | b'\n' | b'\r')) {
+        index += 1;
+    }
+    (index <= text.len()).then_some(index)
+}
+
+fn matching_brace(text: &str, open: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    for (offset, byte) in text.as_bytes()[open..].iter().enumerate() {
+        match byte {
+            b'{' => depth += 1,
+            b'}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(open + offset);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn spec_tokens(spec: &str) -> Option<Vec<char>> {
+    let tokens: Vec<char> = spec.chars().filter(|ch| !ch.is_whitespace()).collect();
+    tokens.iter().all(char::is_ascii_alphabetic).then_some(tokens)
+}
+
+/// The byte range of the `index`th non-space character in `spec`.
+fn token_bounds(spec: &str, index: usize) -> Option<(usize, usize)> {
+    spec.char_indices().filter(|(_, ch)| !ch.is_whitespace()).nth(index).map(|(start, ch)| (start, start + ch.len_utf8()))
+}
+
+/// Applies disjoint `(start, end, replacement)` edits, refusing overlaps and invalid ranges.
+fn apply_edits(text: &str, mut edits: Vec<(usize, usize, String)>) -> Option<String> {
+    edits.sort_by_key(|(start, end, _)| (*start, *end));
+    let mut out = String::with_capacity(text.len());
+    let mut cursor = 0;
+    for (start, end, replacement) in edits {
+        if start < cursor || end < start || end > text.len() || !text.is_char_boundary(start) || !text.is_char_boundary(end) {
+            return None;
+        }
+        out.push_str(&text[cursor..start]);
+        out.push_str(&replacement);
+        cursor = end;
+    }
+    out.push_str(&text[cursor..]);
+    Some(out)
+}
+
 /// The line holding `row`: from the start of its first cell's line through its terminator
 /// (`\\` with optional spacing and the newline), or through the last cell when it has none.
 fn row_bounds(text: &str, table: &Table, row: usize) -> Option<(usize, usize)> {
@@ -198,7 +322,11 @@ fn cells(text: &str, start: usize, end: usize) -> Vec<Cell> {
         }
         index += 1;
     }
-    push(&mut cells, row, column, cell_start, end);
+    // Text after the last row break and before `\end{tabular}` is not a cell; an empty segment
+    // after an `&`, on the other hand, is a deliberately empty cell.
+    if !(row > 0 && column == 0 && text[cell_start..end].trim().is_empty()) {
+        push(&mut cells, row, column, cell_start, end);
+    }
     // Rules-only pseudo-cells (`\hline`, `\toprule`) are not columns.
     cells.retain(|cell| !is_rule(&cell.text));
     cells

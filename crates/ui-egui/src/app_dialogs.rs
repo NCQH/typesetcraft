@@ -153,7 +153,7 @@ impl TypesetCraftApp {
     }
 
     /// Inserts or deletes the row holding `start`, then reopens the cell list on the new text.
-    fn change_table_row(&mut self, ctx: &egui::Context, command: &str, start: usize) {
+    fn change_table(&mut self, ctx: &egui::Context, command: &str, start: usize) {
         match self.session.execute(command, &serde_json::json!({ "start": start })) {
             Ok(_) => {
                 if let Some(path) = self.session.active_document().map(|document| document.path.clone()) {
@@ -754,11 +754,13 @@ impl TypesetCraftApp {
                     Err(error) => self.notify_error(error.to_string()),
                 }
             }
-            craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::InsertTableRow(start)) => {
-                self.change_table_row(ctx, "tables.insert_row", start)
+            craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::InsertTableRow(start)) => self.change_table(ctx, "tables.insert_row", start),
+            craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::DeleteTableRow(start)) => self.change_table(ctx, "tables.delete_row", start),
+            craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::InsertTableColumn(start)) => {
+                self.change_table(ctx, "tables.insert_column", start)
             }
-            craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::DeleteTableRow(start)) => {
-                self.change_table_row(ctx, "tables.delete_row", start)
+            craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::DeleteTableColumn(start)) => {
+                self.change_table(ctx, "tables.delete_column", start)
             }
             craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::RenameHeading { start, end, original, title }) => {
                 match self

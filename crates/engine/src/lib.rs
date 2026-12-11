@@ -2313,7 +2313,7 @@ impl Session {
                 self.apply_transaction(vec![BufferEdit { path, before, after }])?;
                 Ok(json!({ "text": text.trim() }))
             }
-            "tables.insert_row" | "tables.delete_row" => {
+            "tables.insert_row" | "tables.delete_row" | "tables.insert_column" | "tables.delete_column" => {
                 let start = params
                     .get("start")
                     .and_then(Value::as_u64)
@@ -2328,14 +2328,18 @@ impl Session {
                     .iter()
                     .find_map(|table| table.cells.iter().find(|cell| cell.start == start).map(|cell| (table, cell)))
                     .ok_or(EngineError::BadParams { cmd: id.into(), message: "the cell is no longer in a table".into() })?;
-                let after = if id == "tables.insert_row" {
-                    tables::insert_row(&before, table, cell.row)
-                } else {
-                    tables::delete_row(&before, table, cell.row)
+                let after = match id {
+                    "tables.insert_row" => tables::insert_row(&before, table, cell.row),
+                    "tables.delete_row" => tables::delete_row(&before, table, cell.row),
+                    "tables.insert_column" => tables::insert_column(&before, table, cell.column),
+                    _ => tables::delete_column(&before, table, cell.column),
                 }
-                .ok_or(EngineError::BadParams { cmd: id.into(), message: "the table is not line-formatted, or has only one row".into() })?;
+                .ok_or(EngineError::BadParams {
+                    cmd: id.into(),
+                    message: "the table is not line-formatted, has only one row or column, or its column spec is too complex".into(),
+                })?;
                 self.apply_transaction(vec![BufferEdit { path, before, after }])?;
-                Ok(json!({ "row": cell.row + 1 }))
+                Ok(json!({ "row": cell.row + 1, "column": cell.column + 1 }))
             }
             "slides.notes" => {
                 let page = params.get("page").and_then(Value::as_u64).and_then(|value| u32::try_from(value).ok()).unwrap_or(1);
@@ -3402,6 +3406,8 @@ pub fn commands() -> &'static [(&'static str, &'static str)] {
         ("tables.set_cell", "Set Table Cell"),
         ("tables.insert_row", "Insert Table Row"),
         ("tables.delete_row", "Delete Table Row"),
+        ("tables.insert_column", "Insert Table Column"),
+        ("tables.delete_column", "Delete Table Column"),
         ("slides.notes", "Presenter Notes for Page"),
         ("semantic.hover", "Semantic Hover"),
         ("semantic.definition", "Semantic Definition"),
@@ -4180,6 +4186,47 @@ mod tests {
         assert_eq!(session.active_document().unwrap().text, source.replacen("Name & A \\\\\n", "", 1));
         session.execute("edit.undo_transaction", &json!({})).unwrap();
         assert_eq!(session.active_document().unwrap().text, source);
+    }
+
+    #[test]
+    fn table_columns_insert_and_delete_with_one_undo() {
+        let root = tempfile::tempdir().unwrap();
+        let source = "\\begin{tabular}{ll}\nA & B \\\\\nC & D \\\\\n\\end{tabular}\n";
+        std::fs::write(root.path().join("main.tex"), source).unwrap();
+        let mut session = Session::new();
+        session.open_project(root.path()).unwrap();
+        let cells = session.execute("tables.cells", &json!({})).unwrap()["tables"][0]["cells"].as_array().unwrap().clone();
+        let a = cells.iter().find(|cell| cell["text"] == "A").unwrap()["start"].as_u64().unwrap();
+        let b = cells.iter().find(|cell| cell["text"] == "B").unwrap()["start"].as_u64().unwrap();
+        session.execute("tables.insert_column", &json!({ "start": a })).unwrap();
+        assert_eq!(session.active_document().unwrap().text, "\\begin{tabular}{lll}\nA &  & B \\\\\nC &  & D \\\\\n\\end{tabular}\n");
+        session.execute("edit.undo_transaction", &json!({})).unwrap();
+        assert_eq!(session.active_document().unwrap().text, source);
+        session.execute("tables.delete_column", &json!({ "start": b })).unwrap();
+        assert_eq!(session.active_document().unwrap().text, "\\begin{tabular}{l}\nA \\\\\nC \\\\\n\\end{tabular}\n");
+        session.execute("edit.undo_transaction", &json!({})).unwrap();
+        assert_eq!(session.active_document().unwrap().text, source);
+    }
+
+    #[test]
+    fn table_column_edit_refuses_complex_specs_and_the_last_column() {
+        let root = tempfile::tempdir().unwrap();
+        let source = "\\begin{tabular}{|l|l|}\nA & B \\\\\n\\end{tabular}\n";
+        std::fs::write(root.path().join("main.tex"), source).unwrap();
+        let mut session = Session::new();
+        session.open_project(root.path()).unwrap();
+        let cells = session.execute("tables.cells", &json!({})).unwrap()["tables"][0]["cells"].as_array().unwrap().clone();
+        let a = cells.iter().find(|cell| cell["text"] == "A").unwrap()["start"].as_u64().unwrap();
+        assert!(session.execute("tables.insert_column", &json!({ "start": a })).is_err());
+        assert!(session.execute("tables.delete_column", &json!({ "start": a })).is_err());
+        assert_eq!(session.active_document().unwrap().text, source);
+
+        let single = "\\begin{tabular}{l}\nA \\\\\n\\end{tabular}\n";
+        std::fs::write(root.path().join("main.tex"), single).unwrap();
+        session.open_project(root.path()).unwrap();
+        let cells = session.execute("tables.cells", &json!({})).unwrap()["tables"][0]["cells"].as_array().unwrap().clone();
+        let a = cells[0]["start"].as_u64().unwrap();
+        assert!(session.execute("tables.delete_column", &json!({ "start": a })).is_err());
     }
 
     #[test]

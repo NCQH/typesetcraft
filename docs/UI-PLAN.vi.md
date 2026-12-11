@@ -383,7 +383,10 @@ rule rows; bỏ qua bảng lồng nhau). Sửa một cell chỉ thay range đó 
 newline/`&` chưa escape/brace lệch/stale; có test engine + UI. **Rows v1 (2026-12-12):** dialog
 có “Insert row below”/“Delete row”; engine xác định dòng theo cell offset, chỉ chèn/xoá khi bảng
 xuống dòng (bảng inline bị từ chối), hàng mới theo số cột, qua transaction/undo; xoá hàng cuối bị
-chặn. Chưa thêm/xoá cột, chưa alignment/booktabs editor, chưa CSV/TSV paste, chưa Typst table.
+chặn. **Columns v1 (2026-12-12):** “Insert column right”/“Delete column” áp dụng cho spec đơn
+giản (chỉ chữ cái, ví dụ `ll`, `Xc`), thêm/bớt đúng một ký tự spec và một cell mỗi hàng, vẫn qua
+transaction/undo; spec có `|`, `@`, `>`, `p{}`, `*{}` bị từ chối để sửa tay. Chưa alignment/
+booktabs editor, chưa CSV/TSV paste, chưa Typst table.
 
 **TC09 Figure designer (2026-12-11):** Insert → Figure designer… (LaTeX): chọn ảnh qua
     file picker và lưu path project-relative, caption/label, width full/half/natural;
@@ -870,7 +873,7 @@ toàn bộ acceptance hay native QA.
 | TC04 | Cross-file completion/definition + semantic hover/definition + dialog Symbol info; chưa hover-theo-chuột/provider adapter ngoài |
 | TC05 | Linux: `crates/tex` + engine `Backend::Retex` + CLI/UI opt-in, worker thường trú, sandbox full, timeout/cancel đã kiểm (450 ms, PDF/SyncTeX, TL2023 warning); chưa progress UI, large corpus, Windows/macOS, security review |
 | TC06 | Heading/table-cell structured edits theo byte range + transaction, randomized range/fuzz test; chưa roundtrip Visual, math/graphic structured edit |
-| TC07 | Table designer insert-only + sửa cell + chèn/xoá hàng theo byte range (transaction/undo); chưa thêm/xoá cột, alignment/booktabs editor |
+| TC07 | Table designer insert-only + sửa cell + chèn/xoá hàng và cột (spec đơn giản) theo byte range, transaction/undo; chưa alignment/booktabs editor, CSV/TSV, spec phức tạp |
 | TC08 | Insert-only Equation designer (ED-02); chưa live preview trong dialog |
 | TC09 | Figure designer insert-only, path/existence guard, compile smoke |
 | TC10 | Panel live từ buffer, search/sort, copy key, source jump, số lần trích trong buffer mở; chưa tính file chưa mở hay sort theo usage |

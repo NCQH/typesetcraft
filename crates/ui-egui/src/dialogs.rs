@@ -383,6 +383,8 @@ pub(crate) enum AppDialogResult {
     SetTableCell { start: usize, end: usize, original: String, text: String },
     InsertTableRow(usize),
     DeleteTableRow(usize),
+    InsertTableColumn(usize),
+    DeleteTableColumn(usize),
     Snippets(Vec<crate::snippets_store::Snippet>, Option<String>),
     Comments(Vec<crate::comments_store::Comment>),
     CommentJump(String, usize),
@@ -426,7 +428,11 @@ impl AppDialogResult {
             AppDialogResult::RenameCitation(..) => "rename-citation",
             AppDialogResult::ReplaceProject(..) => "replace-project",
             AppDialogResult::RenameHeading { .. } => "headings",
-            AppDialogResult::SetTableCell { .. } | AppDialogResult::InsertTableRow(_) | AppDialogResult::DeleteTableRow(_) => "table-cells",
+            AppDialogResult::SetTableCell { .. }
+            | AppDialogResult::InsertTableRow(_)
+            | AppDialogResult::DeleteTableRow(_)
+            | AppDialogResult::InsertTableColumn(_)
+            | AppDialogResult::DeleteTableColumn(_) => "table-cells",
             AppDialogResult::Snippets(..) => "snippets",
             AppDialogResult::Comments(_) => "comments",
             AppDialogResult::CommentJump(..) => "comments",
@@ -1662,6 +1668,12 @@ impl AppDialog {
                         }
                         if crate::components::button(ui, t("Delete row"), crate::components::Kind::Ghost).clicked() {
                             result = Some(AppDialogResult::DeleteTableRow(cell.start));
+                        }
+                        if crate::components::button(ui, t("Insert column right"), crate::components::Kind::Secondary).clicked() {
+                            result = Some(AppDialogResult::InsertTableColumn(cell.start));
+                        }
+                        if crate::components::button(ui, t("Delete column"), crate::components::Kind::Ghost).clicked() {
+                            result = Some(AppDialogResult::DeleteTableColumn(cell.start));
                         }
                     });
                     if result.is_none() {
