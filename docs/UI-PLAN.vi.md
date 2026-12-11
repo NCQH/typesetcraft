@@ -735,8 +735,12 @@ là dev-dependency của engine, chưa vào production.
 
 **TC03 frame harness (2026-12-12):** test bỏ qua `editor_frame_timing` đo frame toàn app ở
 5k/50k/100k dòng (đổi bằng `TYPESETCRAFT_PERF_LINES`), và `TYPESETCRAFT_PERF_GATE=1` fail khi
-typing p95 > 4 ms. Số dev-profile 5k hiện tại: TextEdit p95 7.5 ms, line editor 4.1 ms — chưa
-phải kết quả gate vì gate cần bản release. Chưa có baseline Rope hoặc số 50k/100k trên máy này.
+typing p95 > 4 ms. **Release, máy này (wrap bật):** 5k TextEdit typing p95 **3.54 ms** lần đầu,
+**4.35 ms** lần sau (median 3.2–3.8) — sát/nhỉnh ngưỡng; line editor 2.31 ms. 50k: TextEdit
+23.4 ms, line editor 8.5 ms; 100k: TextEdit 46.3 ms, line editor 18.4 ms; scrolling TextEdit
+5k p95 5.2–5.3 ms, 100k 59 ms. Kết luận: gate 5k chỉ đạt không ổn định với TextEdit, đạt với
+line editor; 50k/100k vượt xa ngưỡng và Rope storage không sửa được chi phí layout. Chưa tối ưu
+frame hay chuyển mặc định.
 
 **TC11 rename v1 (2026-12-11):** panel Bibliography có Rename… cho từng key; engine
 `bib.rename.preview/apply` chỉ đổi token trong lệnh cite của **buffer đang mở** (bỏ comment,
@@ -884,7 +888,7 @@ toàn bộ acceptance hay native QA.
 |---|---|
 | TC01 | Increment: shortcut dùng chung `run_command`/predicate với palette (F06). Chưa typed ID/JSON adapter, toolbar/menu chưa chung catalog |
 | TC02 | Increment: engine Save chặn overwrite; UI ED-01 detect/compare/conflict/clean reload. Three-way merge v2 chưa làm |
-| TC03 | Transaction lite + oracle/cost spike String vs ropey (storage nhanh hơn nhưng dưới gate 4 ms). Chưa Rope production, marks, origin tags, UTF-16, migration editor |
+| TC03 | Transaction lite + ropey oracle/cost + đo frame release 5k/50k/100k (5k TextEdit sát 4 ms, line editor đạt; 50k/100k vượt). Chưa Rope production, marks, UTF-16, tối ưu layout |
 | TC04 | Cross-file completion/definition, semantic hover/definition, dialog Symbol info, hover-theo-chuột (Code editor); chưa provider adapter ngoài, hover Visual |
 | TC05 | Linux: `crates/tex` + engine `Backend::Retex` + CLI/UI opt-in, worker thường trú, sandbox full, timeout/cancel đã kiểm (450 ms, PDF/SyncTeX, TL2023 warning); chưa progress UI, large corpus, Windows/macOS, security review |
 | TC06 | Heading/table-cell structured edits theo byte range + transaction, randomized range/fuzz test; chưa roundtrip Visual, math/graphic structured edit |
