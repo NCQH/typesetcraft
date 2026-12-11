@@ -174,7 +174,7 @@ fn replace_in_open_files_previews_then_requires_confirmation() {
     let mut app = TypesetCraftApp::empty();
     assert!(app.open_project(root.path().to_path_buf(), None, false));
     let ctx = host_context();
-    app.apply_dialog(&ctx, craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::ReplaceProject("TODO".into(), "DONE".into())), None);
+    app.apply_dialog(&ctx, craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::ReplaceProject("TODO".into(), "DONE".into(), false)), None);
     assert!(matches!(app.pending.as_ref().map(|pending| &pending.confirmation), Some(Confirmation::ReplaceInProject { .. })));
     assert!(app.session.active_document().unwrap().text.contains("TODO one"));
     app.apply_dialog(&ctx, craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::Confirmation(dialogs::ConfirmChoice::Continue)), None);

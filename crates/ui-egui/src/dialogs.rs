@@ -88,6 +88,7 @@ pub(crate) enum AppDialog {
     ReplaceInProject {
         query: String,
         replacement: String,
+        regex: bool,
         focus: bool,
     },
     Headings {
@@ -376,7 +377,7 @@ pub(crate) enum AppDialogResult {
     GitInit,
     GitCommit(String),
     RenameCitation(String, String),
-    ReplaceProject(String, String),
+    ReplaceProject(String, String, bool),
     RenameHeading { start: usize, end: usize, original: String, title: String },
     SetTableCell { start: usize, end: usize, original: String, text: String },
     Snippets(Vec<crate::snippets_store::Snippet>, Option<String>),
@@ -1546,7 +1547,7 @@ impl AppDialog {
                     result = Some(AppDialogResult::RenameCitation(from.clone(), trimmed.to_owned()));
                 }
             }
-            AppDialog::ReplaceInProject { query, replacement, focus } => {
+            AppDialog::ReplaceInProject { query, replacement, regex, focus } => {
                 ui.label(t("Find"));
                 crate::components::field(
                     ui,
@@ -1561,6 +1562,10 @@ impl AppDialog {
                     replacement,
                     crate::components::FieldOptions { mono: true, fill: true, ..Default::default() },
                 );
+                crate::components::checkbox(ui, t("Use regular expression"), regex);
+                if *regex {
+                    ui.label(egui::RichText::new(t("$1 refers to captured groups.")).small().weak());
+                }
                 let ready = !query.trim().is_empty();
                 ui.label(egui::RichText::new(t("Only open files change now; saving writes them.")).small().weak());
                 let (cancel, replace) = crate::components::dialog_footer(ui, t("Cancel"), t("Replace"), crate::components::Confirm::Primary, ready);
@@ -1568,7 +1573,7 @@ impl AppDialog {
                     cancelled = true;
                 }
                 if replace.clicked() && ready {
-                    result = Some(AppDialogResult::ReplaceProject(query.clone(), replacement.clone()));
+                    result = Some(AppDialogResult::ReplaceProject(query.clone(), replacement.clone(), *regex));
                 }
             }
             AppDialog::Headings { file, headings, selected, title } => {

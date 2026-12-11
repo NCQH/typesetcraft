@@ -734,8 +734,11 @@ per-project snippets; multi-cursor/Vim vẫn mở.
 
 **TC12 replace v1 (2026-12-11):** Edit → Replace in open files… tìm/thay **literal** trong
 buffer đang mở, preview file/count, confirmation rồi apply qua transaction (undo một bước);
-Save mới ghi disk; chặn kết quả rỗng và giới hạn kích thước. Chưa regex, chưa file chưa mở,
-chưa per-match checkbox; custom snippets/multi-cursor/Vim vẫn mở.
+Save mới ghi disk; chặn kết quả rỗng và giới hạn kích thước. **Regex v1:** checkbox “Use regular
+expression”, `regex` crate có sẵn của workspace, compile budget 10 MiB, `$1` thay nhóm bắt,
+pattern lỗi báo nguyên văn, kết quả vẫn kiểm giới hạn file; preview/confirmation/apply dùng
+cùng transaction nên stale apply bị từ chối. Chưa file chưa mở, chưa per-match checkbox, chưa
+cấu hình budget; custom snippets/multi-cursor/Vim vẫn mở.
 
 **TC13 ZIP import v1 (2026-12-11):** File → Import project from ZIP… đọc archive bằng reader
 nội bộ (stored/deflate, giới hạn entry/size, từ chối encrypted/ZIP64/unsafe name), tạo thư mục
@@ -830,7 +833,7 @@ toàn bộ acceptance hay native QA.
 | TC09 | Figure designer insert-only, path/existence guard, compile smoke |
 | TC10 | Panel live từ buffer, search/sort, copy key, source jump; chưa usage count |
 | TC11 | Rename key preview/confirm/apply trong buffer mở, transaction + undo; chưa rename file chưa mở/`.bib` entry |
-| TC12 | Line comment/folding/search, literal replace có preview/transaction, custom snippets local; chưa regex, multi-cursor/Vim |
+| TC12 | Line comment/folding/search, literal + regex replace có preview/transaction, custom snippets local; chưa multi-cursor/Vim, per-match chọn |
 | TC13 | Multi-file Report/Book, provenance/license, ZIP import, rendered first-page preview; chưa gallery thumbnail cache |
 | TC14 | Presenter fullscreen + page keys + notes theo SyncTeX frame, thumbnail overview; chưa overlay grouping/cửa sổ presenter riêng |
 | TC15 | Local Git status/init/commit qua `git` CLI, opt-in, chặn repo cha; chưa diff/branch/history/ignore/remote |

@@ -114,11 +114,15 @@ impl TypesetCraftApp {
                 None,
                 i18n::t("Rename"),
             ),
-            Confirmation::ReplaceInProject { query, replacement, files, total } => (
+            Confirmation::ReplaceInProject { query, replacement, regex, files, total } => (
                 i18n::t("Replace in open files"),
-                i18n::tf(
-                    "Replace {count} occurrence(s) of “{query}” with “{replacement}”? Open files become unsaved; disk files change only when you save. Files: {files}",
-                    &[("count", &total.to_string()), ("query", query), ("replacement", replacement), ("files", files)],
+                format!(
+                    "{}{}",
+                    i18n::tf(
+                        "Replace {count} occurrence(s) of “{query}” with “{replacement}”? Open files become unsaved; disk files change only when you save. Files: {files}",
+                        &[("count", &total.to_string()), ("query", query), ("replacement", replacement), ("files", files)],
+                    ),
+                    if *regex { format!("\n\n{}", i18n::t("Matches use a regular expression.")) } else { String::new() },
                 ),
                 None,
                 i18n::t("Replace"),
@@ -148,8 +152,8 @@ impl TypesetCraftApp {
         });
     }
 
-    fn preview_replace_in_project(&mut self, ctx: &egui::Context, query: &str, replacement: &str) {
-        match self.session.execute("project.replace_preview", &serde_json::json!({ "query": query, "replacement": replacement })) {
+    fn preview_replace_in_project(&mut self, ctx: &egui::Context, query: &str, replacement: &str, regex: bool) {
+        match self.session.execute("project.replace_preview", &serde_json::json!({ "query": query, "replacement": replacement, "regex": regex })) {
             Ok(value) => {
                 let files = value["files"]
                     .as_array()
@@ -159,7 +163,10 @@ impl TypesetCraftApp {
                     .collect::<Vec<_>>()
                     .join(", ");
                 let total = value["total"].as_u64().unwrap_or(0) as usize;
-                self.confirm(ctx, Confirmation::ReplaceInProject { query: query.to_owned(), replacement: replacement.to_owned(), files, total });
+                self.confirm(
+                    ctx,
+                    Confirmation::ReplaceInProject { query: query.to_owned(), replacement: replacement.to_owned(), regex, files, total },
+                );
             }
             Err(error) => self.notify_error(error.to_string()),
         }
@@ -264,9 +271,12 @@ impl TypesetCraftApp {
                     }
                 }
             }
-            Confirmation::ReplaceInProject { query, replacement, .. } => {
+            Confirmation::ReplaceInProject { query, replacement, regex, .. } => {
                 if choice == dialogs::ConfirmChoice::Continue {
-                    match self.session.execute("project.replace_apply", &serde_json::json!({ "query": query, "replacement": replacement })) {
+                    match self
+                        .session
+                        .execute("project.replace_apply", &serde_json::json!({ "query": query, "replacement": replacement, "regex": regex }))
+                    {
                         Ok(value) => {
                             if let Some(root) = self.session.project().map(|project| project.root().to_path_buf())
                                 && let Some(files) = value["files"].as_array()
@@ -681,8 +691,8 @@ impl TypesetCraftApp {
             }
             craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::PreflightOpen(path, line)) => self.open_file_at(&path, line),
             craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::RenameCitation(from, to)) => self.preview_rename_citation(ctx, &from, &to),
-            craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::ReplaceProject(query, replacement)) => {
-                self.preview_replace_in_project(ctx, &query, &replacement)
+            craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::ReplaceProject(query, replacement, regex)) => {
+                self.preview_replace_in_project(ctx, &query, &replacement, regex)
             }
             craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::PreviewTemplate(kind)) => {
                 self.confirm(ctx, Confirmation::PreviewTemplate(kind));

@@ -2295,16 +2295,41 @@ impl Session {
             "project.replace_preview" | "project.replace_apply" => {
                 let query = string_param(params, "query")?;
                 let replacement = params.get("replacement").and_then(Value::as_str).unwrap_or("");
+                let use_regex = params.get("regex").and_then(Value::as_bool).unwrap_or(false);
                 if query.is_empty() {
                     return Err(EngineError::BadParams { cmd: id.into(), message: "enter text to replace".into() });
                 }
+                // ponytail: fixed 10 MiB regex compile budget; expose a setting if patterns need more.
+                let pattern = use_regex
+                    .then(|| {
+                        regex::RegexBuilder::new(&query)
+                            .size_limit(10 * 1024 * 1024)
+                            .build()
+                            .map_err(|error| EngineError::BadParams { cmd: id.into(), message: format!("invalid regular expression: {error}") })
+                    })
+                    .transpose()?;
                 let mut planned: Vec<(usize, String, usize)> = Vec::new();
                 for (index, document) in self.documents.iter().enumerate() {
-                    let count = document.text.matches(query.as_str()).count();
-                    if count > 0 {
-                        search::size_check(&document.text, query.as_str(), replacement, count)?;
-                        planned.push((index, document.text.replace(query.as_str(), replacement), count));
-                    }
+                    let (count, text) = match &pattern {
+                        Some(pattern) => {
+                            let count = pattern.find_iter(&document.text).count();
+                            if count == 0 {
+                                continue;
+                            }
+                            let text = pattern.replace_all(&document.text, replacement).into_owned();
+                            search::result_size_check(text.len())?;
+                            (count, text)
+                        }
+                        None => {
+                            let count = document.text.matches(query.as_str()).count();
+                            if count == 0 {
+                                continue;
+                            }
+                            search::size_check(&document.text, query.as_str(), replacement, count)?;
+                            (count, document.text.replace(query.as_str(), replacement))
+                        }
+                    };
+                    planned.push((index, text, count));
                 }
                 if planned.is_empty() {
                     return Err(EngineError::Io(format!("{query} was not found in an open file")));
@@ -3900,6 +3925,22 @@ mod tests {
         assert_eq!(std::fs::read_to_string(root.path().join("section.tex")).unwrap(), "TODO three\n");
         session.execute("edit.undo_transaction", &json!({})).unwrap();
         assert_eq!(session.active_document().unwrap().text, "TODO three\n");
+    }
+
+    #[test]
+    fn project_replace_supports_regex_with_captured_groups() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("main.tex"), "sec 12 and sec 7\n").unwrap();
+        let mut session = Session::new();
+        session.open_project(root.path()).unwrap();
+        let preview = session.execute("project.replace_preview", &json!({"query":"sec (\\d+)","replacement":"section $1","regex":true})).unwrap();
+        assert_eq!(preview["total"], 2);
+        assert!(session.active_document().unwrap().text.contains("sec 12"));
+        session.execute("project.replace_apply", &json!({"query":"sec (\\d+)","replacement":"section $1","regex":true})).unwrap();
+        assert_eq!(session.active_document().unwrap().text, "section 12 and section 7\n");
+        assert!(session.execute("project.replace_preview", &json!({"query":"(","replacement":"x","regex":true})).is_err());
+        session.execute("edit.undo_transaction", &json!({})).unwrap();
+        assert_eq!(session.active_document().unwrap().text, "sec 12 and sec 7\n");
     }
 
     #[test]

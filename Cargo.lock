@@ -5321,6 +5321,7 @@ name = "typesetcraft-engine"
 version = "0.1.0"
 dependencies = [
  "flate2",
+ "regex",
  "renamore",
  "rustix 1.1.6",
  "same-file",

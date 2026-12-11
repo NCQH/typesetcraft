@@ -576,7 +576,7 @@ enum Confirmation {
     BuildTrust { save: bool },
     ExportStalePdf,
     RenameCitation { from: String, to: String, files: String, total: usize },
-    ReplaceInProject { query: String, replacement: String, files: String, total: usize },
+    ReplaceInProject { query: String, replacement: String, regex: bool, files: String, total: usize },
     PreviewTemplate(TemplateKind),
 }
 

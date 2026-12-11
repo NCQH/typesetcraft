@@ -30,6 +30,14 @@ pub(crate) fn size_check(text: &str, query: &str, replacement: &str, count: usiz
     Ok(())
 }
 
+/// The limit for a buffer produced by a regex replacement, whose growth `size_check` cannot predict.
+pub(crate) fn result_size_check(len: usize) -> Result<()> {
+    if len as u64 > MAX_FILE_BYTES {
+        return Err(EngineError::Io("replacement would make the buffer larger than the editor's file size limit".into()));
+    }
+    Ok(())
+}
+
 const MAX_RESULTS: usize = 500;
 const MAX_BYTES: usize = 64 * 1024 * 1024;
 
