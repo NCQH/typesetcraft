@@ -385,6 +385,7 @@ impl TypesetCraftApp {
             repository: value["repository"] == true,
             status: value["status"].as_str().unwrap_or_default().to_owned(),
             history: value["history"].as_str().unwrap_or_default().to_owned(),
+            diff: value["diff"].as_str().unwrap_or_default().to_owned(),
             message: String::new(),
             focus: true,
         });

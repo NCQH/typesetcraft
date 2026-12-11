@@ -2540,7 +2540,8 @@ impl Session {
                 let repository = available && git::is_repository(&root);
                 let status = if repository { git::status(&root).unwrap_or_else(|error| error) } else { String::new() };
                 let history = if repository { git::history(&root, 10).unwrap_or_default() } else { String::new() };
-                Ok(json!({ "available": available, "repository": repository, "status": status, "history": history }))
+                let diff = if repository { git::diff(&root).unwrap_or_else(|error| error) } else { String::new() };
+                Ok(json!({ "available": available, "repository": repository, "status": status, "history": history, "diff": diff }))
             }
             "git.init" => {
                 if params.get("confirmed").and_then(Value::as_bool) != Some(true) {

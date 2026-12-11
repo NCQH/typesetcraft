@@ -36,6 +36,25 @@ pub fn status(root: &Path) -> Result<String, String> {
     Ok(text)
 }
 
+/// Unstaged differences as a plain unified diff, bounded so a huge file cannot flood the dialog.
+pub fn diff(root: &Path) -> Result<String, String> {
+    const LIMIT: usize = 128 * 1024;
+    let output = run(root, &["diff", "--no-color", "--no-ext-diff"])?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
+    }
+    let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
+    if text.len() > LIMIT {
+        let mut cut = LIMIT;
+        while !text.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        text.truncate(cut);
+        text.push_str("\n… diff truncated");
+    }
+    Ok(text)
+}
+
 /// Recent commits, newest first; read-only and bounded. A repository with no commits is empty.
 pub fn history(root: &Path, limit: usize) -> Result<String, String> {
     let limit = format!("-{limit}");
@@ -114,6 +133,9 @@ mod tests {
         assert!(add.status.success());
         assert!(commit(dir.path(), "first").is_ok());
         assert!(history(dir.path(), 10).unwrap().contains("first"));
+        std::fs::write(dir.path().join("main.tex"), "changed").unwrap();
+        let changes = diff(dir.path()).unwrap();
+        assert!(changes.contains("-source"), "{changes}");
         assert!(commit(dir.path(), "  ").is_err());
     }
 }
