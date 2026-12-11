@@ -95,6 +95,28 @@ impl Pending {
     pub fn wait(self) -> BuildOutcome {
         outcome(self.handle.wait())
     }
+
+    /// Waits, reporting each progress record as one short line (`pass 2`, `running biber`).
+    pub fn wait_with_progress(self, mut progress: impl FnMut(String)) -> BuildOutcome {
+        outcome(self.handle.wait_with_progress(|event| {
+            if let Some(line) = describe(&event) {
+                progress(line);
+            }
+        }))
+    }
+}
+
+fn describe(event: &retex::Progress) -> Option<String> {
+    match event {
+        retex::Progress::Pass { n, .. } => Some(format!("pass {n}")),
+        retex::Progress::Pages { shipped, expected } => Some(match expected {
+            Some(expected) => format!("{shipped}/{expected} pages"),
+            None => format!("{shipped} pages"),
+        }),
+        retex::Progress::Step { what } => Some(what.clone()),
+        retex::Progress::File { name } => Some(format!("reading {name}")),
+        _ => None,
+    }
 }
 
 /// The result of a build, whether it produced a PDF or not.

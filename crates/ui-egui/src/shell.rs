@@ -602,10 +602,12 @@ impl TypesetCraftApp {
                 ui.painter().circle_filled(dot.center(), 3.5, color);
                 let seconds = self.session.last_duration().as_secs_f32();
                 let name = i18n::t(status.label());
-                let label = if matches!(status, BuildStatus::Succeeded | BuildStatus::Failed) && seconds >= 0.05 {
-                    format!("{name} · {seconds:.1}s")
-                } else {
-                    name.to_owned()
+                let label = match (status, self.session.build_progress()) {
+                    (BuildStatus::Running, Some(progress)) => format!("{name} · {progress}"),
+                    _ if matches!(status, BuildStatus::Succeeded | BuildStatus::Failed) && seconds >= 0.05 => {
+                        format!("{name} · {seconds:.1}s")
+                    }
+                    _ => name.to_owned(),
                 };
                 ui.label(RichText::new(label).small().color(color));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {

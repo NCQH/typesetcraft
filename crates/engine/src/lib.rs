@@ -150,6 +150,8 @@ impl Drop for AiJob {
 struct BuildJob {
     id: u64,
     rx: Receiver<BuildReport>,
+    /// Short progress lines from the retex worker; the external build sends none.
+    progress: Receiver<String>,
     cancel: Arc<AtomicBool>,
 }
 
@@ -221,6 +223,7 @@ pub struct Session {
     retex: Option<Arc<Mutex<typesetcraft_tex::Compiler>>>,
     current_build: Option<u64>,
     status: BuildStatus,
+    build_progress: Option<String>,
     last_build_timed_out: bool,
     last_duration: Duration,
     diagnostics: Vec<Diagnostic>,
@@ -264,6 +267,7 @@ impl Default for Session {
             last_build_timed_out: false,
             current_build: None,
             status: BuildStatus::Idle,
+            build_progress: None,
             last_duration: Duration::ZERO,
             diagnostics: Vec::new(),
             log_text: String::new(),
@@ -1753,6 +1757,11 @@ impl Session {
         self.last_build_timed_out
     }
 
+    /// The last progress line of the running build, when the backend reports any.
+    pub fn build_progress(&self) -> Option<&str> {
+        self.build_progress.as_deref()
+    }
+
     /// The retex worker's confinement, once it has started.
     pub fn retex_confinement(&self) -> Option<&'static str> {
         self.retex.as_ref()?.lock().ok().map(|worker| worker.confinement())
@@ -1867,6 +1876,7 @@ impl Session {
     fn start_build_run(&mut self, run: BuildRun) -> Result<u64> {
         let id = self.next_id;
         self.next_id += 1;
+        self.build_progress = None;
         if let Some(job) = &self.job {
             job.cancel.store(true, Ordering::Relaxed);
             self.queued_build = Some((id, run));
@@ -1882,15 +1892,16 @@ impl Session {
     fn spawn_build(&mut self, id: u64, run: BuildRun) -> Result<()> {
         let cancel = Arc::new(AtomicBool::new(false));
         let (tx, rx) = mpsc::channel();
+        let (progress, progress_rx) = mpsc::channel();
         let worker_cancel = cancel.clone();
         let retex = self.retex.clone();
         std::thread::Builder::new()
             .name("typesetcraft-build".into())
             .spawn(move || {
-                let _ = tx.send(run_build(id, run, worker_cancel, retex));
+                let _ = tx.send(run_build(id, run, worker_cancel, retex, progress));
             })
             .map_err(|error| EngineError::Io(error.to_string()))?;
-        self.job = Some(BuildJob { id, rx, cancel });
+        self.job = Some(BuildJob { id, rx, progress: progress_rx, cancel });
         self.status = BuildStatus::Running;
         Ok(())
     }
@@ -1898,10 +1909,15 @@ impl Session {
     /// Drain the worker channel. Returns true when the visible state changed.
     pub fn poll_build(&mut self) -> bool {
         let Some(job) = self.job.take() else { return false };
+        let mut changed = false;
+        while let Ok(line) = job.progress.try_recv() {
+            self.build_progress = Some(line);
+            changed = true;
+        }
         let result = match job.rx.try_recv() {
             Err(TryRecvError::Empty) => {
                 self.job = Some(job);
-                return false;
+                return changed;
             }
             result => result,
         };
@@ -1918,7 +1934,7 @@ impl Session {
                 self.status = BuildStatus::Cancelled;
                 return true;
             }
-            return false;
+            return changed;
         }
         self.current_build = None;
         if job.cancel.load(Ordering::Relaxed) {
@@ -3143,7 +3159,13 @@ fn string_param(params: &Value, name: &str) -> Result<String> {
         .ok_or_else(|| EngineError::BadParams { cmd: "command".into(), message: format!("missing string parameter `{name}`") })
 }
 
-fn run_build(id: u64, run: BuildRun, cancel: Arc<AtomicBool>, retex: Option<Arc<Mutex<typesetcraft_tex::Compiler>>>) -> BuildReport {
+fn run_build(
+    id: u64,
+    run: BuildRun,
+    cancel: Arc<AtomicBool>,
+    retex: Option<Arc<Mutex<typesetcraft_tex::Compiler>>>,
+    progress: mpsc::Sender<String>,
+) -> BuildReport {
     match run {
         BuildRun::External(plan) => {
             let command = plan.command_line();
@@ -3168,7 +3190,7 @@ fn run_build(id: u64, run: BuildRun, cancel: Arc<AtomicBool>, retex: Option<Arc<
             }
         }
         BuildRun::Retex(plan) => match retex {
-            Some(compiler) => run_retex_build(id, plan, cancel, compiler),
+            Some(compiler) => run_retex_build(id, plan, cancel, compiler, progress),
             None => failed_report(id, "retex", "the retex worker was not started", Duration::ZERO),
         },
     }
@@ -3190,7 +3212,13 @@ fn failed_report(id: u64, command: &str, message: &str, duration: Duration) -> B
     }
 }
 
-fn run_retex_build(id: u64, plan: RetexPlan, cancel: Arc<AtomicBool>, compiler: Arc<Mutex<typesetcraft_tex::Compiler>>) -> BuildReport {
+fn run_retex_build(
+    id: u64,
+    plan: RetexPlan,
+    cancel: Arc<AtomicBool>,
+    compiler: Arc<Mutex<typesetcraft_tex::Compiler>>,
+    progress: mpsc::Sender<String>,
+) -> BuildReport {
     let command = format!("retex {}", plan.main);
     let started = Instant::now();
     let pending = {
@@ -3221,7 +3249,9 @@ fn run_retex_build(id: u64, plan: RetexPlan, cancel: Arc<AtomicBool>, compiler: 
             }
         })
     };
-    let outcome = pending.wait();
+    let outcome = pending.wait_with_progress(|line| {
+        let _ = progress.send(line);
+    });
     finished.store(true, Ordering::SeqCst);
     let _ = watcher.join();
     let duration = started.elapsed();
@@ -3567,7 +3597,7 @@ mod tests {
         session.open_project(old.path()).unwrap();
         let (tx, rx) = mpsc::channel();
         let cancel = Arc::new(AtomicBool::new(false));
-        session.job = Some(BuildJob { id: 1, rx, cancel: cancel.clone() });
+        session.job = Some(BuildJob { id: 1, rx, progress: mpsc::channel().1, cancel: cancel.clone() });
         session.current_build = Some(1);
         session.open_project(new.path()).unwrap();
         assert!(cancel.load(Ordering::Relaxed));
@@ -3602,7 +3632,7 @@ mod tests {
         let plan = typesetcraft_build::plan(&project, &toolchain, None).unwrap();
         let (_tx, rx) = mpsc::channel();
         let cancel = Arc::new(AtomicBool::new(false));
-        let mut session = Session { job: Some(BuildJob { id: 0, rx, cancel: cancel.clone() }), ..Session::default() };
+        let mut session = Session { job: Some(BuildJob { id: 0, rx, progress: mpsc::channel().1, cancel: cancel.clone() }), ..Session::default() };
         let first = session.start_build_with_plan(plan.clone()).unwrap();
         let latest = session.start_build_with_plan(plan).unwrap();
         assert_ne!(first, latest);

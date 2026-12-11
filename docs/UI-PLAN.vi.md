@@ -826,9 +826,10 @@ SyncTeX vẫn chỉ publish khi không có Error. UI có checkbox File → “Co
 (experimental)”, mặc định tắt; không fallback. CLI `retex` nay chạy qua engine nên cùng một
 đường với app. Kiểm trên bản copy `sample/hello`: **ok, sandbox full, 450 ms**, PDF 143,826 B,
 synctex.gz hợp lệ; `--timeout 0.05` → exit 124, `timedOut: true`, không ghi PDF; SIGINT → exit
-130, `cancelled: true`, PDF cũ giữ nguyên. **Chưa làm:** progress trong app, concurrency/large
-corpus/corpus template, security review chính thức, Windows/macOS, và quyết định thay thế
-toolchain ngoài.
+130, `cancelled: true`, PDF cũ giữ nguyên. **Progress:** engine chuyển các record Pass/Pages/
+Step/File của retex thành một dòng trạng thái (`pass 2`, `running biber`, …) và status bar hiện
+khi build đang chạy. **Chưa làm:** concurrency/large corpus/corpus template, security review
+chính thức, Windows/macOS, và quyết định thay thế toolchain ngoài.
 
 **TC18 writing check v1 (2026-12-11):** preflight thêm kiểm tra local cho từ lặp liền kề
 trong prose (bỏ comment, `$…$`, tên lệnh); issue hiện trong dialog Check for submission với
