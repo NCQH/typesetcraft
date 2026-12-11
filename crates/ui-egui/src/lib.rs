@@ -633,6 +633,10 @@ pub struct TypesetCraftApp {
     math_preview: math_preview::MathPreview,
     /// The Equation designer's own preview, kept apart from the cursor card's state.
     equation_designer_preview: math_preview::MathPreview,
+    /// The token under the mouse, after it rests there, and the citation/label text for it.
+    hover_key: Option<(PathBuf, usize)>,
+    hover_since: Option<Instant>,
+    hover_semantic: Option<String>,
     pane_layout: PaneLayout,
     /// Full-window PDF presentation; Escape returns to the previous layout.
     presenting: bool,
@@ -850,6 +854,9 @@ impl TypesetCraftApp {
             equation_preview: true,
             math_preview: math_preview::MathPreview::default(),
             equation_designer_preview: math_preview::MathPreview::default(),
+            hover_key: None,
+            hover_since: None,
+            hover_semantic: None,
             pane_layout: PaneLayout::Split,
             presenting: false,
             slide_notes: None,

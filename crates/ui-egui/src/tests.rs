@@ -183,6 +183,19 @@ fn replace_in_open_files_previews_then_requires_confirmation() {
 }
 
 #[test]
+fn semantic_text_reads_the_citation_under_an_offset() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("main.tex"), "See \\cite{known} and plain text.\n").unwrap();
+    std::fs::write(root.path().join("refs.bib"), "@article{known,\n  title = {Known paper},\n  author = {Doe, J.},\n  year = {2024}\n}\n").unwrap();
+    let mut app = TypesetCraftApp::empty();
+    assert!(app.open_project(root.path().to_path_buf(), None, false));
+    let text = app.session.active_document().unwrap().text.clone();
+    let info = app.semantic_text(text.find("known").unwrap()).unwrap().unwrap();
+    assert!(info.contains("Known paper") && info.contains("Doe, J."), "{info}");
+    assert!(app.semantic_text(text.find("plain").unwrap()).unwrap().is_none());
+}
+
+#[test]
 fn citation_rename_previews_then_requires_confirmation() {
     let root = tempfile::tempdir().unwrap();
     std::fs::write(root.path().join("main.tex"), "\\documentclass{article}\\begin{document}\\cite{old}\\end{document}\n").unwrap();

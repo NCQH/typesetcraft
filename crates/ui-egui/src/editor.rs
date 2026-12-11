@@ -115,15 +115,22 @@ impl TypesetCraftApp {
 
     /// Semantic details for the citation or reference under the caret.
     pub(crate) fn open_semantic_info(&mut self) {
-        let result = match self.session.execute("semantic.hover", &serde_json::json!({ "offset": self.cursor_char })) {
-            Ok(value) => value,
-            Err(error) => {
-                self.notify_error(error.to_string());
-                return;
+        match self.semantic_text(self.cursor_char) {
+            Ok(Some(text)) => {
+                self.dialogs.open(dialogs::AppDialog::SemanticInfo { text });
             }
-        };
+            Ok(None) => {
+                self.dialogs.open(dialogs::AppDialog::SemanticInfo { text: i18n::t("Nothing under the caret.").to_owned() });
+            }
+            Err(error) => self.notify_error(error),
+        }
+    }
+
+    /// Citation or label information at char `offset`; `None` when the token is neither.
+    pub(crate) fn semantic_text(&mut self, offset: usize) -> Result<Option<String>, String> {
+        let result = self.session.execute("semantic.hover", &serde_json::json!({ "offset": offset })).map_err(|error| error.to_string())?;
         let text = match &result["result"] {
-            serde_json::Value::Null => i18n::t("Nothing under the caret.").to_owned(),
+            serde_json::Value::Null => return Ok(None),
             value if value["kind"] == "citation" => format!(
                 "{} ({})\n{}\n{}:{}",
                 value["title"].as_str().unwrap_or("Untitled"),
@@ -141,7 +148,7 @@ impl TypesetCraftApp {
                 }
             }
         };
-        self.dialogs.open(dialogs::AppDialog::SemanticInfo { text });
+        Ok(Some(text))
     }
 
     /// Compile one built-in template in a throwaway folder and show its first page.
@@ -833,6 +840,7 @@ impl TypesetCraftApp {
             // (`palette.background`). A second filled frame here drew its own bottom corners over
             // the card's and left a half-tone square outside the 6 px curve.
             debug_assert_eq!(palette.background, theme::tokens(ui).surface, "the card fill must be the code colour");
+            let mut hover_probe: Option<(usize, egui::Pos2)> = None;
             ui.scope(|ui| {
                 let output = scroll.show(ui, |ui| {
                     ui.set_width(content_width);
@@ -954,6 +962,18 @@ impl TypesetCraftApp {
                         let rect = output.galley.pos_from_cursor(egui::text::CCursor::new(cursor_char));
                         math_found = Some((formula, output.galley_pos + rect.left_bottom().to_vec2() + vec2(0.0, 6.0)));
                     }
+                    // The token under the mouse; the engine lookup waits until the pointer rests.
+                    if !pending_draft
+                        && output.response.hovered()
+                        && !ui.input(|input| input.pointer.any_down())
+                        && let Some(pointer) = ui.input(|input| input.pointer.hover_pos())
+                    {
+                        let local = pointer - output.galley_pos;
+                        if local.x >= 0.0 && local.y >= 0.0 && local.x <= output.galley.size().x && local.y <= output.galley.size().y {
+                            let index: usize = output.galley.cursor_from_pos(local).index.into();
+                            hover_probe = Some((index, pointer));
+                        }
+                    }
                     let clip = output.response.rect.expand2(vec2(64.0, 0.0));
                     let painter = ui.painter().with_clip_rect(clip);
                     // With wrapping, one source line spans several galley rows: number only its first row and
@@ -1003,6 +1023,34 @@ impl TypesetCraftApp {
                     tab.caret = cursor_char;
                 }
             });
+            match hover_probe {
+                Some((offset, pointer)) => {
+                    let key = (path.clone(), offset);
+                    if self.hover_key.as_ref() != Some(&key) {
+                        self.hover_key = Some(key);
+                        self.hover_since = Some(Instant::now());
+                        self.hover_semantic = None;
+                    }
+                    if self.hover_semantic.is_none()
+                        && let Some(since) = self.hover_since
+                    {
+                        let wait = Duration::from_millis(120).saturating_sub(since.elapsed());
+                        if wait.is_zero() {
+                            self.hover_semantic = self.semantic_text(offset).ok().flatten();
+                        } else {
+                            ui.ctx().request_repaint_after(wait);
+                        }
+                    }
+                    if let Some(text) = &self.hover_semantic {
+                        show_semantic_hover(ui.ctx(), pointer, text);
+                    }
+                }
+                None => {
+                    self.hover_key = None;
+                    self.hover_since = None;
+                    self.hover_semantic = None;
+                }
+            }
             // Visual's pictures: formulas once builds are approved, figures from the main file's folder.
             if self.editor_mode == EditorMode::Visual && !is_typst {
                 // Formulas are made again when the preamble's macros change.
@@ -1253,6 +1301,26 @@ pub(crate) fn format_menu(ui: &mut Ui) -> Option<format::FormatAction> {
         chosen = Some(action);
     }
     chosen
+}
+
+/// A citation or label card beside the mouse, after the pointer rested on a token.
+fn show_semantic_hover(ctx: &egui::Context, pointer: egui::Pos2, text: &str) {
+    let tokens = crate::theme::tokens_ctx(ctx);
+    egui::Area::new(egui::Id::unique("typesetcraft-semantic-hover"))
+        .order(egui::Order::Tooltip)
+        .fixed_pos(pointer + vec2(12.0, 16.0))
+        .interactable(false)
+        .show(ctx, |ui| {
+            egui::Frame::new()
+                .fill(tokens.raised)
+                .stroke(egui::Stroke::new(1.0, tokens.separator))
+                .corner_radius(crate::theme::radius::MD)
+                .inner_margin(egui::Margin::same(crate::theme::spacing::SM as i8))
+                .show(ui, |ui| {
+                    ui.set_max_width(360.0);
+                    ui.label(egui::RichText::new(text).small().color(tokens.text_secondary));
+                });
+        });
 }
 
 /// What a formula needs to compile: the toolchain, and the macros the main file's preamble defines.

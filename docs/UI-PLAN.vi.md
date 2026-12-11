@@ -802,8 +802,10 @@ tích hợp GUI.
 **TC04 semantic v1 (2026-12-11):** dùng lại `nav::target` (LaTeX + Typst) và command
 `semantic.hover`/`semantic.definition` trả kết quả revision-tagged từ bibliography live và label
 index (citation → title/author/year/file/line, reference → defined); View → Symbol info hiển thị kết quả
-theo caret. Chưa tooltip theo chuột/hover cho macro khác, chưa provider ngoài
-(`retex-lsp`/Tinymist vẫn chờ quyết định dependency).
+theo caret. **Hover v1 (2026-12-12):** Code editor hiện card cạnh con trỏ khi rê chuột lên
+citation/label, sau 120 ms đứng yên, dùng cùng engine lookup; card biến mất khi rời token hoặc
+khi kéo chuột; Visual/line editor vẫn chỉ theo caret. Chưa hover cho macro khác, chưa provider
+ngoài (`retex-lsp`/Tinymist đã được duyệt dependency nhưng chưa có POC).
 
 **TC05 POC status (2026-12-11):** docs.rs `retex 2.10.4` xác nhận API `Retex::new().compile(&str)`
 → `Document::pdf()`/`errors()`, worker riêng qua `Worker`. POC isolated (`=2.10.4`,
@@ -878,7 +880,7 @@ toàn bộ acceptance hay native QA.
 | TC01 | Increment: shortcut dùng chung `run_command`/predicate với palette (F06). Chưa typed ID/JSON adapter, toolbar/menu chưa chung catalog |
 | TC02 | Increment: engine Save chặn overwrite; UI ED-01 detect/compare/conflict/clean reload. Three-way merge v2 chưa làm |
 | TC03 | Transaction lite + oracle/cost spike String vs ropey (storage nhanh hơn nhưng dưới gate 4 ms). Chưa Rope production, marks, origin tags, UTF-16, migration editor |
-| TC04 | Cross-file completion/definition + semantic hover/definition + dialog Symbol info; chưa hover-theo-chuột/provider adapter ngoài |
+| TC04 | Cross-file completion/definition, semantic hover/definition, dialog Symbol info, hover-theo-chuột (Code editor); chưa provider adapter ngoài, hover Visual |
 | TC05 | Linux: `crates/tex` + engine `Backend::Retex` + CLI/UI opt-in, worker thường trú, sandbox full, timeout/cancel đã kiểm (450 ms, PDF/SyncTeX, TL2023 warning); chưa progress UI, large corpus, Windows/macOS, security review |
 | TC06 | Heading/table-cell structured edits theo byte range + transaction, randomized range/fuzz test; chưa roundtrip Visual, math/graphic structured edit |
 | TC07 | Table designer insert-only + sửa cell + chèn/xoá hàng và cột (spec đơn giản) theo byte range, transaction/undo; chưa alignment/booktabs editor, CSV/TSV, spec phức tạp |
