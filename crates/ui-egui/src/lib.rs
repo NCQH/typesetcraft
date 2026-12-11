@@ -241,7 +241,7 @@ Sincerely, \
 Your name
 "#;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum TemplateKind {
     Article,
     Report,
@@ -633,6 +633,8 @@ pub struct TypesetCraftApp {
     math_preview: math_preview::MathPreview,
     /// The Equation designer's own preview, kept apart from the cursor card's state.
     equation_designer_preview: math_preview::MathPreview,
+    /// First-page textures for templates previewed in this session; the content is baked in.
+    template_previews: HashMap<TemplateKind, egui::TextureHandle>,
     /// Comment anchors follow manual typing after it settles, not just structured transactions.
     comments_revision: u64,
     comments_due: Option<Instant>,
@@ -857,6 +859,7 @@ impl TypesetCraftApp {
             equation_preview: true,
             math_preview: math_preview::MathPreview::default(),
             equation_designer_preview: math_preview::MathPreview::default(),
+            template_previews: HashMap::new(),
             comments_revision: 0,
             comments_due: None,
             hover_key: None,

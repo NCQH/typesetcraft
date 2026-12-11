@@ -153,6 +153,11 @@ impl TypesetCraftApp {
 
     /// Compile one built-in template in a throwaway folder and show its first page.
     pub(crate) fn render_template_preview(&mut self, ctx: &egui::Context, kind: TemplateKind) {
+        // The templates are compiled into the binary, so one render per kind is good for the session.
+        if let Some(texture) = self.template_previews.get(&kind) {
+            self.dialogs.open(dialogs::AppDialog::TemplatePreview { texture: texture.clone() });
+            return;
+        }
         let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |age| age.as_nanos());
         let dir = std::env::temp_dir().join(format!("typesetcraft-template-{}-{stamp}", std::process::id()));
         let build = (|| -> Result<egui::TextureHandle, String> {
@@ -180,6 +185,7 @@ impl TypesetCraftApp {
         let _ = std::fs::remove_dir_all(&dir);
         match build {
             Ok(texture) => {
+                self.template_previews.insert(kind, texture.clone());
                 self.dialogs.open(dialogs::AppDialog::TemplatePreview { texture });
             }
             Err(error) => self.notify_error(i18n::tf("Could not render the template: {error}", &[("error", &error)])),

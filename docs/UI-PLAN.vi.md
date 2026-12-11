@@ -775,8 +775,9 @@ nội bộ (stored/deflate, giới hạn entry/size, từ chối encrypted/ZIP64
 đích mới, rollback thư mục nếu ghi lỗi, rồi mở project qua close guard. Có test roundtrip
 writer→reader và import. **Rendered preview v1:** New Project → Render preview… hỏi xác nhận,
 compile template một lần trong thư mục tạm bằng compiler ngoài rồi rasterize trang đầu và hiện
-trong dialog; xoá thư mục tạm sau đó, không cài gì. Chạy đồng bộ (UI đứng ~1s với template nhỏ),
-chưa cache thumbnail/gallery.
+trong dialog; xoá thư mục tạm sau đó, không cài gì. Chạy đồng bộ (UI đứng ~1s với template nhỏ).
+**Session cache (2026-12-12):** texture trang đầu được nhớ theo template trong phiên, lần xem lại
+không compile lần nữa; chưa có gallery thumbnail/persistent cache, chưa đổi sang render nền.
 
 **TC14 presenter lite (2026-12-11):** View → Present (khi PDF đã nạp) chuyển fullscreen +
 PDF-only, giữ layout/tab cũ để Escape khôi phục; Arrow/Page/Space/Home/End điều hướng trang,
@@ -893,7 +894,7 @@ toàn bộ acceptance hay native QA.
 | TC10 | Panel live từ buffer, search/sort, copy key, source jump, số lần trích trong buffer mở; chưa tính file chưa mở hay sort theo usage |
 | TC11 | Rename key preview/confirm/apply trong buffer mở, transaction + undo; chưa rename file chưa mở/`.bib` entry |
 | TC12 | Line comment/folding/search, literal + regex replace có preview/transaction, custom snippets local; chưa multi-cursor/Vim, per-match chọn |
-| TC13 | Multi-file Report/Book, provenance/license, ZIP import, rendered first-page preview; chưa gallery thumbnail cache |
+| TC13 | Multi-file Report/Book, provenance/license, ZIP import, rendered first-page preview có session cache; chưa gallery thumbnail/persistent cache, render nền |
 | TC14 | Presenter fullscreen + page keys + notes theo SyncTeX frame, thumbnail overview; chưa overlay grouping/cửa sổ presenter riêng |
 | TC15 | Local Git status/diff/init/commit + 10 commit gần nhất qua `git` CLI, opt-in, chặn repo cha; chưa branch/ignore/staged diff/remote |
 | TC16 | Comment local + quote anchor/stale marker, resolve/delete, jump tới line, lưu JSON, anchor dời sau transaction và sau burst gõ tay; chưa marks/undo integration, export/share |
