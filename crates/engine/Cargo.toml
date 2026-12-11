@@ -24,6 +24,8 @@ thiserror.workspace = true
 
 [dev-dependencies]
 ropey.workspace = true
+# TC04 spike: the language server is fed build records; no compiler runs in this test.
+retex-lsp = "=2.10.5"
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1.1.6", features = ["fs"] }

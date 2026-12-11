@@ -5778,6 +5778,7 @@ dependencies = [
  "flate2",
  "regex",
  "renamore",
+ "retex-lsp",
  "ropey",
  "rustix 1.1.6",
  "same-file",

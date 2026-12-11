@@ -817,13 +817,16 @@ network, không credential; unknown method/tool trả JSON-RPC error, notificati
 Có test handler + smoke CLI. Chưa write/build tools, chưa permission roots/audit log, chưa
 tích hợp GUI.
 
-**TC04 retex-lsp spike (2026-12-12):** API đọc từ source: `retex-lsp 2.10.5` là server **I/O-free**
+**TC04 retex-lsp spike (2026-12-12):** `retex-lsp 2.10.5` là server **I/O-free**
 (`Server::handle(Input)` nhận LSP message và build record `symbols`/`diagnostic`, trả
 Message/Build/Cancel; host tự chạy retex và nạp record; không thread, không đọc file). Pin
 `retex-lsp = "=2.9.0"` **xung đột** với umbrella `retex = "=2.10.4"` (crate này yêu cầu
-`retex-lsp ^2.10.4`) nên phải dùng 2.10.5 cùng lock. POC `/tmp/retex-lsp-poc` đã viết luồng
-initialize → didOpen → start_build → Records/Finished → hover/completion trên project demo, nhưng
-**chưa build/chạy được** vì permission nguồn ngoài; chưa thêm dependency vào repo.
+`retex-lsp ^2.10.4`) nên phải dùng 2.10.5 cùng lock. **Spike đã chạy:** integration test
+`crates/engine/tests/retex_lsp_spike.rs` (dev-dependency) nạp một `symbols` record tổng hợp vào
+server rồi gọi `textDocument/hover` và `textDocument/completion`: hover trả label
+`sec:one`/title `One`, completion gợi ý `sec:one` sau `\ref{`; test pass, không cần TeX. Chưa nối
+adapter vào completion/hover của UI/engine, chưa dùng build record thật từ retex, và dependency
+mới chỉ ở test target.
 
 **TC04 semantic v1 (2026-12-11):** dùng lại `nav::target` (LaTeX + Typst) và command
 `semantic.hover`/`semantic.definition` trả kết quả revision-tagged từ bibliography live và label
@@ -916,7 +919,7 @@ toàn bộ acceptance hay native QA.
 | TC01 | Increment: shortcut dùng chung `run_command`/predicate với palette (F06). Chưa typed ID/JSON adapter, toolbar/menu chưa chung catalog |
 | TC02 | Engine Save chặn overwrite; UI ED-01 detect/compare/conflict/clean reload; three-way merge v2 (`diffy`) preview/apply, conflict/stale chặn. Còn race đọc disk khi apply |
 | TC03 | Transaction lite + ropey oracle/cost + đo frame release 5k/50k/100k (5k TextEdit sát 4 ms, line editor đạt; 50k/100k vượt). Chưa Rope production, marks, UTF-16, tối ưu layout |
-| TC04 | Cross-file completion/definition, semantic hover/definition, dialog Symbol info, hover-theo-chuột; retex-lsp spike đã khảo sát API + viết POC nhưng chưa chạy/permission; chưa adapter trong repo, hover Visual |
+| TC04 | Cross-file completion/definition, semantic hover/definition, dialog Symbol info, hover-theo-chuột; retex-lsp spike chạy được trong test (hover/completion từ symbols record), chưa nối adapter/record thật, hover Visual |
 | TC05 | Linux: `crates/tex` + engine `Backend::Retex` + CLI/UI opt-in, sandbox full, timeout/cancel, corpus 150 section/91 trang 1,95 s rồi 751 ms, RSS ~88 MB; chưa Windows/macOS, security review, xử lý `.retex` trong project |
 | TC06 | Heading/table-cell structured edits theo byte range + transaction, randomized range/fuzz test; chưa roundtrip Visual, math/graphic structured edit |
 | TC07 | Table designer insert-only + sửa cell + chèn/xoá hàng và cột (spec đơn giản) theo byte range, transaction/undo; chưa alignment/booktabs editor, CSV/TSV, spec phức tạp |
