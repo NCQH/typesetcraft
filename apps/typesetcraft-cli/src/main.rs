@@ -46,6 +46,10 @@ impl From<bool> for Outcome {
 }
 
 fn main() -> ExitCode {
+    // The retex worker starts this program again; this must be first.
+    if let Some(code) = typesetcraft_tex::worker_entry() {
+        return code;
+    }
     match run() {
         Ok(Outcome::Success) => ExitCode::SUCCESS,
         Ok(Outcome::Failure) => ExitCode::FAILURE,
@@ -74,6 +78,7 @@ fn run() -> Result<Outcome, String> {
     let args = parse_args()?;
     match args.command.as_str() {
         "build" => build(args),
+        "retex" => retex(args),
         "diagnose" => diagnose(args).map(Outcome::from),
         "bib" => bibliography(args).map(Outcome::from),
         "mcp" => mcp(args),
@@ -241,6 +246,105 @@ fn build(args: Args) -> Result<Outcome, String> {
     } else {
         success.into()
     })
+}
+
+/// Compiles with the experimental in-process engine (retex). Not the default: it needs the
+/// worker sandbox and the machine's TeX Live, and still asks for `--trust-project`.
+fn retex(args: Args) -> Result<Outcome, String> {
+    let project = project_from(&args)?;
+    if !args.trusted {
+        return Err("retex requires --trust-project; only use it for projects you trust".into());
+    }
+    if project.is_typst() {
+        return Err("the retex backend compiles LaTeX only; use build for Typst".into());
+    }
+    let artifacts = typesetcraft_build::artifact_paths(&project).map_err(|error| error.to_string())?;
+    let root = project.root().to_path_buf();
+    let main = project.main().strip_prefix(&root).unwrap_or(project.main()).to_string_lossy().into_owned();
+    let compiler = typesetcraft_tex::Compiler::spawn(&root)?;
+    let confinement = compiler.confinement();
+    let mut request = typesetcraft_tex::Request::new(&root, main);
+    request.timeout = args.timeout;
+    let started = std::time::Instant::now();
+    let pending = compiler.start(request)?;
+    let interrupted = Arc::new(AtomicBool::new(false));
+    let canceller = pending.canceller();
+    {
+        let interrupted = interrupted.clone();
+        ctrlc::set_handler(move || {
+            if interrupted.swap(true, Ordering::SeqCst) {
+                std::process::exit(130);
+            }
+            canceller.cancel();
+        })
+        .map_err(|error| format!("could not install the Ctrl+C handler: {error}"))?;
+    }
+    let outcome = pending.wait();
+    let duration = started.elapsed();
+    let interrupted = outcome.cancelled && interrupted.load(Ordering::SeqCst);
+    let success = outcome.pdf.is_some() && !outcome.has_errors();
+    if !outcome.log.is_empty() {
+        std::fs::write(&artifacts.log_path, &outcome.log).map_err(|error| format!("{}: {error}", artifacts.log_path.display()))?;
+    }
+    // A PDF with errors stays unpublished, as the external build keeps its last good PDF.
+    if success {
+        let pdf = outcome.pdf.as_deref().unwrap_or_default();
+        std::fs::write(&artifacts.pdf_path, pdf).map_err(|error| format!("{}: {error}", artifacts.pdf_path.display()))?;
+        if let Some(synctex) = &outcome.synctex {
+            // retex reads LuaTeX's uncompressed `.synctex`; the project's artifact is gzipped.
+            let gz = gzip(synctex)?;
+            std::fs::write(&artifacts.synctex_path, gz).map_err(|error| format!("{}: {error}", artifacts.synctex_path.display()))?;
+        }
+    }
+    if args.json {
+        println!(
+            "{}",
+            json!({
+                "ok": success,
+                "backend": "retex",
+                "confinement": confinement,
+                "cancelled": outcome.cancelled,
+                "timedOut": outcome.timed_out,
+                "pdf": success.then(|| artifacts.pdf_path.display().to_string()),
+                "log": artifacts.log_path.display().to_string(),
+                "durationMs": duration.as_millis(),
+                "pages": outcome.pages,
+                "diagnostics": outcome.diagnostics,
+            })
+        );
+    } else {
+        println!("retex worker (sandbox: {confinement})");
+        let verdict = if success {
+            "Build succeeded"
+        } else if outcome.timed_out {
+            "Build timed out"
+        } else if interrupted {
+            "Build interrupted"
+        } else {
+            "Build failed"
+        };
+        println!("{verdict} in {:.1}s", duration.as_secs_f64());
+        if success {
+            println!("PDF: {}", artifacts.pdf_path.display());
+        } else if outcome.pdf.is_some() {
+            println!("Errors; the previous PDF was kept.");
+        }
+        print_diagnostics(&outcome.diagnostics);
+    }
+    Ok(if outcome.timed_out {
+        Outcome::TimedOut
+    } else if interrupted {
+        Outcome::Interrupted
+    } else {
+        success.into()
+    })
+}
+
+fn gzip(data: &[u8]) -> Result<Vec<u8>, String> {
+    use std::io::Write;
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    encoder.write_all(data).map_err(|error| format!("could not compress SyncTeX: {error}"))?;
+    encoder.finish().map_err(|error| format!("could not compress SyncTeX: {error}"))
 }
 
 fn diagnose(args: Args) -> Result<bool, String> {
@@ -461,6 +565,7 @@ fn print_help() {
     println!();
     println!("Usage:");
     println!("  typesetcraft-cli build <project-or-file> --trust-project [--main FILE] [--engine ENGINE] [--timeout SECONDS] [--json]");
+    println!("  typesetcraft-cli retex <project-or-file> --trust-project [--main FILE] [--timeout SECONDS] [--json]   (experimental)");
     println!("  typesetcraft-cli diagnose <project-or-file> [--main FILE] [--json]");
     println!("  typesetcraft-cli bib <project-or-file> [--json]");
     println!("  typesetcraft-cli mcp <project-or-file>   (read-only MCP server over stdio)");
@@ -469,6 +574,8 @@ fn print_help() {
     println!();
     println!("Engines: latexmk, pdflatex, xelatex, lualatex (.tex); typst (.typ).");
     println!("The CLI uses external TeX and Typst compilers. Only build projects you trust.");
+    println!("`retex` is experimental: it runs the in-process engine in a sandbox with downloads off,");
+    println!("using the TeX Live already installed, and keeps the same --trust-project gate.");
     println!();
     println!("Ctrl+C stops a build and its compiler processes (exit code 130); --timeout stops it");
     println!("after SECONDS (exit code 124).");

@@ -19,6 +19,7 @@ typesetcraft-bib = { path = "crates/bib" }
 typesetcraft-build = { path = "crates/build" }
 typesetcraft-setup = { path = "crates/setup" }
 typesetcraft-mcp = { path = "crates/mcp" }
+typesetcraft-tex = { path = "crates/tex" }
 typesetcraft-engine = { path = "crates/engine" }
 typesetcraft-ui-egui = { path = "crates/ui-egui" }
 
@@ -32,6 +33,9 @@ flate2 = "1"
 toml = "0.9"
 # Ctrl+C and SIGTERM in the CLI, to stop a build's process group (MIT OR Apache-2.0).
 ctrlc = { version = "3.5", features = ["termination"] }
+
+# The experimental in-process TeX engine (CC0-1.0), pinned; no bundled data or downloads.
+retex = { version = "=2.10.4", default-features = false }
 
 # UI
 egui = { git = "https://github.com/storytold/egui.git", rev = "b9770908e0f304896f9658d239a7b29cf8af1564" }

@@ -38,8 +38,11 @@ Layout:
   command surface.
 - `crates/ui-egui` — panels, editor, find/replace, project search and PDF preview.
 - `crates/mcp` — read-only MCP server over stdio (`typesetcraft-cli mcp <project>`): project
-  info, file list and literal search; no write, shell or network tool. There is no `crates/tex`
-  yet.
+  info, file list and literal search; no write, shell or network tool.
+- `crates/tex` — experimental retex backend (`typesetcraft-cli retex <project> --trust-project`,
+  Linux first): a retex worker process confined by the platform sandbox, downloads always off,
+  shell escape off, diagnostics mapped to `crates/log`. The engine and UI do not use it yet, and
+  there is no silent fallback to or from the external toolchain.
 
 Checks for the crates you change:
 

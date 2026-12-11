@@ -797,7 +797,17 @@ compatibility claim. **Đo mở rộng (format đã cache):** cold-trong-process
 process **123.5 MB** (VmHWM tích lũy, không tách từng compile). Ở fixture nhỏ này body-only không
 nhanh hơn và preamble-change không đắt hơn — chi phí cố định mỗi compile chi phối, cần corpus lớn
 hơn mới kết luận. **Chưa đo:** worker persistent, cancellation/concurrency, template corpus,
-memory tách từng compile; không thêm dependency vào repo.
+memory tách từng compile.
+
+**TC05 CLI slice (2026-12-12, Linux):** dependency `retex = "=2.10.4"` (no default features) đã
+vào workspace qua `crates/tex`, và `typesetcraft-cli retex <project> --trust-project` chạy worker
+process từ chính binary (`worker_entry` đầu `main`). Sandbox **Landlock full**, downloads
+`Never`, shell-escape tắt, timeout/cancel qua `BuildHandle`; diagnostic retex map sang
+`typesetcraft-log`. Đo trên `sample/hello` (TeX Live 2023): build **0.4–0.6 s**, PDF **143,826 B**,
+`.synctex.gz` **3,501 B** (gzip hợp lệ), chỉ một warning TL 2023 ngoài danh sách hỗ trợ; PDF chỉ
+ghi khi không có Error, log luôn ghi. **Chưa làm:** engine/UI dùng backend (và progress/cancel
+trong app), worker thường trú giữa nhiều build, concurrency/large corpus/corpus template, security
+review chính thức, Windows/macOS, và quyết định thay thế toolchain ngoài.
 
 **TC18 writing check v1 (2026-12-11):** preflight thêm kiểm tra local cho từ lặp liền kề
 trong prose (bỏ comment, `$…$`, tên lệnh); issue hiện trong dialog Check for submission với
@@ -834,7 +844,7 @@ toàn bộ acceptance hay native QA.
 | TC02 | Increment: engine Save chặn overwrite; UI ED-01 detect/compare/conflict/clean reload. Three-way merge v2 chưa làm |
 | TC03 | Transaction lite: revision + before/after + undo một bước (rename dùng). Chưa Rope, marks, origin tags, UTF-16, migration editor |
 | TC04 | Cross-file completion/definition + semantic hover/definition + dialog Symbol info; chưa hover-theo-chuột/provider adapter ngoài |
-| TC05 | POC minimal do user chạy: cold 54.7 s (format 52.2 s), warm 0.6–1.0 s, peak RSS 123.5 MB, 0 diagnostics, 137 package không copyleft; TeX Live 2023 là cấu hình không hỗ trợ. Chưa worker/cancel/templates/security; chưa thêm dependency |
+| TC05 | Decision approved: `crates/tex` + `typesetcraft-cli retex` chạy worker sandbox full trên Linux (0.4–0.6 s, PDF/SyncTeX, TL2023 warning); chưa tích hợp engine/UI, worker thường trú, cancel/progress trong app, Windows/macOS, security review |
 | TC06 | Heading/table-cell structured edits theo byte range + transaction, randomized range/fuzz test; chưa roundtrip Visual, math/graphic structured edit |
 | TC07 | Insert-only Table designer + sửa cell bảng có sẵn theo byte range (v1); chưa thêm/xoá hàng/cột, alignment/booktabs editor |
 | TC08 | Insert-only Equation designer (ED-02); chưa live preview trong dialog |

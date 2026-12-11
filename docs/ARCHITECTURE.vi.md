@@ -27,6 +27,9 @@ crates/
   log/       log TeX/BibTeX/Typst → Diagnostic, chồng file đang mở
   bib/       phân tích BibTeX/BibLaTeX, kiểm tra
   synctex/   phân tích SyncTeX, truy vấn xuôi/ngược (LaTeX)
+  tex/       backend retex thử nghiệm: worker process, sandbox (Landlock trên Linux), không tải
+             package, map diagnostic; CLI gọi qua lệnh `retex`, engine/UI chưa dùng
+  mcp/       MCP read-only qua stdio: project_info, list_files, search
   engine/    Session, document, lệnh, lịch build, recovery, history, outline, tìm kiếm,
              gợi ý, chính tả, AI, nhập DOI/Zotero/RIS/CSL, nén zip
   ui-egui/   lib.rs (trạng thái app) + shell, editor, line_editor, visual, visual_assets, pdf_pane, pdf,
@@ -34,8 +37,9 @@ crates/
              bibliography, tree, dashboard, dialogs, theme/icon/widget/components, i18n
 ```
 
-Phụ thuộc một chiều: `ui-egui → engine → {project, build, setup, log, bib, synctex}`, `setup → build`. `engine` không biết
-gì về UI; CLI dùng chung `engine`. Chưa có `crates/mcp` hay `crates/tex`.
+Phụ thuộc một chiều: `ui-egui → engine → {project, build, setup, log, bib, synctex}`, `setup → build`;
+`mcp → project`; `typesetcraft-tex → log + retex`. `engine` không biết gì về UI; CLI dùng chung
+`engine` và là nơi duy nhất gọi `typesetcraft-tex` hiện nay.
 
 ## 3. Luồng chính
 
@@ -63,6 +67,11 @@ Nếu file trên đĩa đã đổi kể từ khi mở, lưu bị từ chối (`S
 - Chạy nền; build mới huỷ build đang chạy. PDF lỗi không thay bản tốt gần nhất.
 - Staging bị bỏ lại (app bị kill) và cũ hơn 24 giờ được dọn trước build sau.
 - `-shell-escape` chỉ khi project tin cậy và tự bật trong `typesetcraft.toml`.
+- **retex (thử nghiệm, Linux trước):** `typesetcraft-cli retex` spawn worker process từ chính
+  binary (gọi `worker_entry` đầu `main`), sandbox dự án, `Downloads::Never`, shell-escape tắt,
+  timeout/cancel qua BuildHandle. Worker giữ preamble snapshot giữa các build; CLI hiện build một
+  lần rồi thoát. Chỉ ghi PDF/.synctex.gz khi không có diagnostic Error; log luôn ghi. Engine/UI
+  chưa dùng backend này và không có fallback ngầm.
 
 ### 3.4. PDF
 
