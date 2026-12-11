@@ -10,7 +10,7 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, TryRecvError},
     },
@@ -100,6 +100,13 @@ pub struct Transaction {
     pub revision: u64,
 }
 
+/// Which compiler a build asks for; `Retex` is opt-in and has no fallback.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Backend {
+    External,
+    Retex,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BuildStatus {
     Idle,
@@ -146,11 +153,28 @@ struct BuildJob {
     cancel: Arc<AtomicBool>,
 }
 
+/// A build the scheduler can run: the external toolchain's plan or the retex worker's.
+enum BuildRun {
+    External(BuildPlan),
+    Retex(RetexPlan),
+}
+
+struct RetexPlan {
+    root: PathBuf,
+    main: String,
+    pdf_path: PathBuf,
+    log_path: PathBuf,
+    synctex_path: PathBuf,
+    timeout: Option<Duration>,
+}
+
 #[derive(Clone, Debug)]
 pub struct BuildReport {
     pub id: u64,
     pub success: bool,
     pub cancelled: bool,
+    /// The backend's own time limit stopped the build (not a user cancel).
+    pub timed_out: bool,
     pub duration: Duration,
     pub pdf: Option<PathBuf>,
     pub synctex: Option<SyncIndex>,
@@ -192,9 +216,12 @@ pub struct Session {
     engine: Option<Engine>,
     build_options: typesetcraft_build::BuildOptions,
     job: Option<BuildJob>,
-    queued_build: Option<(u64, BuildPlan)>,
+    queued_build: Option<(u64, BuildRun)>,
+    /// The retex worker, kept between builds so its preamble snapshot survives.
+    retex: Option<Arc<Mutex<typesetcraft_tex::Compiler>>>,
     current_build: Option<u64>,
     status: BuildStatus,
+    last_build_timed_out: bool,
     last_duration: Duration,
     diagnostics: Vec<Diagnostic>,
     log_text: String,
@@ -233,6 +260,8 @@ impl Default for Session {
             build_options: typesetcraft_build::BuildOptions::default(),
             job: None,
             queued_build: None,
+            retex: None,
+            last_build_timed_out: false,
             current_build: None,
             status: BuildStatus::Idle,
             last_duration: Duration::ZERO,
@@ -1233,6 +1262,8 @@ impl Session {
         self.active = Some(0);
         self.toolchain = None;
         self.engine = None;
+        // The worker's sandbox names the old project, so it cannot build the new one.
+        self.retex = None;
         self.status = BuildStatus::Idle;
         self.last_duration = Duration::ZERO;
         self.diagnostics.clear();
@@ -1718,6 +1749,15 @@ impl Session {
         self.last_duration
     }
 
+    pub fn build_timed_out(&self) -> bool {
+        self.last_build_timed_out
+    }
+
+    /// The retex worker's confinement, once it has started.
+    pub fn retex_confinement(&self) -> Option<&'static str> {
+        self.retex.as_ref()?.lock().ok().map(|worker| worker.confinement())
+    }
+
     pub fn status(&self) -> BuildStatus {
         self.status
     }
@@ -1761,44 +1801,93 @@ impl Session {
     }
 
     pub fn start_build(&mut self, trusted: bool) -> Result<u64> {
+        self.start_build_with(trusted, Backend::External)
+    }
+
+    /// Starts a build with the chosen backend. `Retex` starts its worker here, so a machine
+    /// without the sandbox or TeX Live fails instead of silently using the external toolchain.
+    pub fn start_build_with(&mut self, trusted: bool, backend: Backend) -> Result<u64> {
+        self.start_build_with_timeout(trusted, backend, None)
+    }
+
+    /// `timeout` is the retex backend's own time limit; the external toolchain keeps the CLI's
+    /// process-level timeout.
+    pub fn start_build_with_timeout(&mut self, trusted: bool, backend: Backend, timeout: Option<Duration>) -> Result<u64> {
         if !self.setup_stopped() {
             return Err(EngineError::Io("wait until the cancelled compiler install finishes stopping".into()));
         }
-        let project = self.project.as_ref().ok_or(EngineError::NoProject)?;
+        if self.project.is_none() {
+            return Err(EngineError::NoProject);
+        }
         if !trusted {
             return Err(EngineError::UntrustedProject);
         }
         if self.setup_job.is_some() {
             return Err(EngineError::Io("wait until the compiler install finishes, or cancel it".into()));
         }
-        let toolchain = self.toolchain.get_or_insert_with(Toolchain::detect);
-        let plan = typesetcraft_build::plan_trusted_with(project, toolchain, self.engine, self.build_options)?;
-        self.start_build_with_plan(plan)
+        match backend {
+            Backend::External => {
+                let project = self.project.as_ref().ok_or(EngineError::NoProject)?;
+                let toolchain = self.toolchain.get_or_insert_with(Toolchain::detect);
+                let plan = typesetcraft_build::plan_trusted_with(project, toolchain, self.engine, self.build_options)?;
+                self.start_build_run(BuildRun::External(plan))
+            }
+            Backend::Retex => {
+                let (root, main, artifacts) = {
+                    let project = self.project.as_ref().ok_or(EngineError::NoProject)?;
+                    if project.is_typst() {
+                        return Err(EngineError::Io("the retex backend compiles LaTeX only".into()));
+                    }
+                    let root = project.root().to_path_buf();
+                    let main = project.main().strip_prefix(&root).unwrap_or(project.main()).to_string_lossy().into_owned();
+                    let artifacts = typesetcraft_build::artifact_paths(project).map_err(|error| EngineError::Io(error.to_string()))?;
+                    (root, main, artifacts)
+                };
+                if self.retex.is_none() {
+                    let compiler = typesetcraft_tex::Compiler::spawn(&root).map_err(EngineError::Io)?;
+                    self.retex = Some(Arc::new(Mutex::new(compiler)));
+                }
+                self.start_build_run(BuildRun::Retex(RetexPlan {
+                    root,
+                    main,
+                    pdf_path: artifacts.pdf_path,
+                    log_path: artifacts.log_path,
+                    synctex_path: artifacts.synctex_path,
+                    timeout,
+                }))
+            }
+        }
     }
 
+    #[cfg(test)]
     fn start_build_with_plan(&mut self, plan: BuildPlan) -> Result<u64> {
+        self.start_build_run(BuildRun::External(plan))
+    }
+
+    fn start_build_run(&mut self, run: BuildRun) -> Result<u64> {
         let id = self.next_id;
         self.next_id += 1;
         if let Some(job) = &self.job {
             job.cancel.store(true, Ordering::Relaxed);
-            self.queued_build = Some((id, plan));
+            self.queued_build = Some((id, run));
             self.status = BuildStatus::Cancelling;
         } else {
-            self.spawn_build(id, plan)?;
+            self.spawn_build(id, run)?;
         }
         self.current_build = Some(id);
         self.last_error = None;
         Ok(id)
     }
 
-    fn spawn_build(&mut self, id: u64, plan: BuildPlan) -> Result<()> {
+    fn spawn_build(&mut self, id: u64, run: BuildRun) -> Result<()> {
         let cancel = Arc::new(AtomicBool::new(false));
         let (tx, rx) = mpsc::channel();
         let worker_cancel = cancel.clone();
+        let retex = self.retex.clone();
         std::thread::Builder::new()
             .name("typesetcraft-build".into())
             .spawn(move || {
-                let _ = tx.send(run_build(id, plan, worker_cancel));
+                let _ = tx.send(run_build(id, run, worker_cancel, retex));
             })
             .map_err(|error| EngineError::Io(error.to_string()))?;
         self.job = Some(BuildJob { id, rx, cancel });
@@ -1859,6 +1948,7 @@ impl Session {
 
     fn apply_report(&mut self, report: BuildReport) {
         self.last_duration = report.duration;
+        self.last_build_timed_out = report.timed_out;
         self.log_text = report.log;
         self.diagnostics = report.diagnostics;
         self.last_error = report.error;
@@ -2431,7 +2521,11 @@ impl Session {
             }
             "build.run" => {
                 let trusted = params.get("trusted").and_then(Value::as_bool) == Some(true);
-                let id = self.start_build(trusted)?;
+                let backend = match params.get("backend").and_then(Value::as_str) {
+                    Some("retex") => Backend::Retex,
+                    _ => Backend::External,
+                };
+                let id = self.start_build_with(trusted, backend)?;
                 Ok(json!({ "build": id }))
             }
             "build.cancel" => Ok(json!({ "cancelling": self.cancel_build() })),
@@ -3049,25 +3143,122 @@ fn string_param(params: &Value, name: &str) -> Result<String> {
         .ok_or_else(|| EngineError::BadParams { cmd: "command".into(), message: format!("missing string parameter `{name}`") })
 }
 
-fn run_build(id: u64, plan: BuildPlan, cancel: Arc<AtomicBool>) -> BuildReport {
-    let command = plan.command_line();
-    let started = Instant::now();
-    let outcome = typesetcraft_build::run(&plan, cancel);
-    let duration = started.elapsed();
-    match outcome {
-        Ok(outcome) => report_from_outcome(id, plan, outcome, command, duration),
-        Err(error) => BuildReport {
-            id,
-            success: false,
-            cancelled: false,
-            duration,
-            pdf: None,
-            synctex: None,
-            diagnostics: vec![Diagnostic::error(error.to_string())],
-            log: String::new(),
-            command,
-            error: Some(error.to_string()),
+fn run_build(id: u64, run: BuildRun, cancel: Arc<AtomicBool>, retex: Option<Arc<Mutex<typesetcraft_tex::Compiler>>>) -> BuildReport {
+    match run {
+        BuildRun::External(plan) => {
+            let command = plan.command_line();
+            let started = Instant::now();
+            let outcome = typesetcraft_build::run(&plan, cancel);
+            let duration = started.elapsed();
+            match outcome {
+                Ok(outcome) => report_from_outcome(id, plan, outcome, command, duration),
+                Err(error) => BuildReport {
+                    id,
+                    success: false,
+                    cancelled: false,
+                    timed_out: false,
+                    duration,
+                    pdf: None,
+                    synctex: None,
+                    diagnostics: vec![Diagnostic::error(error.to_string())],
+                    log: String::new(),
+                    command,
+                    error: Some(error.to_string()),
+                },
+            }
+        }
+        BuildRun::Retex(plan) => match retex {
+            Some(compiler) => run_retex_build(id, plan, cancel, compiler),
+            None => failed_report(id, "retex", "the retex worker was not started", Duration::ZERO),
         },
+    }
+}
+
+fn failed_report(id: u64, command: &str, message: &str, duration: Duration) -> BuildReport {
+    BuildReport {
+        id,
+        success: false,
+        cancelled: false,
+        timed_out: false,
+        duration,
+        pdf: None,
+        synctex: None,
+        diagnostics: vec![Diagnostic::error(message)],
+        log: String::new(),
+        command: command.to_owned(),
+        error: Some(message.to_owned()),
+    }
+}
+
+fn run_retex_build(id: u64, plan: RetexPlan, cancel: Arc<AtomicBool>, compiler: Arc<Mutex<typesetcraft_tex::Compiler>>) -> BuildReport {
+    let command = format!("retex {}", plan.main);
+    let started = Instant::now();
+    let pending = {
+        let worker = match compiler.lock() {
+            Ok(worker) => worker,
+            Err(_) => return failed_report(id, &command, "the retex worker was left locked", started.elapsed()),
+        };
+        let mut request = typesetcraft_tex::Request::new(&plan.root, plan.main.clone());
+        request.synctex = true;
+        request.timeout = plan.timeout;
+        worker.start(request)
+    };
+    let pending = match pending {
+        Ok(pending) => pending,
+        Err(error) => return failed_report(id, &command, &error, started.elapsed()),
+    };
+    let canceller = pending.canceller();
+    let finished = Arc::new(AtomicBool::new(false));
+    let watcher = {
+        let (cancel, finished) = (cancel.clone(), finished.clone());
+        std::thread::spawn(move || {
+            while !finished.load(Ordering::SeqCst) {
+                if cancel.load(Ordering::SeqCst) {
+                    canceller.cancel();
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        })
+    };
+    let outcome = pending.wait();
+    finished.store(true, Ordering::SeqCst);
+    let _ = watcher.join();
+    let duration = started.elapsed();
+
+    let mut diagnostics = outcome.diagnostics;
+    if !outcome.log.is_empty()
+        && let Err(error) = fs::write(&plan.log_path, &outcome.log)
+    {
+        diagnostics.push(Diagnostic::error(format!("{}: {error}", plan.log_path.display())));
+    }
+    let mut success = !outcome.cancelled && outcome.pdf.is_some() && diagnostics.iter().all(|diagnostic| diagnostic.severity != Severity::Error);
+    let mut synctex = None;
+    if success && let Some(pdf) = &outcome.pdf {
+        if let Err(error) = fs::write(&plan.pdf_path, pdf) {
+            diagnostics.push(Diagnostic::error(format!("{}: {error}", plan.pdf_path.display())));
+            success = false;
+        } else if let Some(bytes) = &outcome.synctex {
+            match typesetcraft_tex::gzip(bytes).and_then(|gz| fs::write(&plan.synctex_path, gz).map_err(|error| error.to_string())) {
+                Ok(()) => synctex = load_synctex(&plan.synctex_path, &plan.root),
+                Err(error) => {
+                    diagnostics.push(Diagnostic::error(format!("{}: {error}", plan.synctex_path.display())));
+                }
+            }
+        }
+    }
+    BuildReport {
+        id,
+        success,
+        cancelled: outcome.cancelled,
+        timed_out: outcome.timed_out,
+        duration,
+        pdf: success.then_some(plan.pdf_path),
+        synctex,
+        diagnostics,
+        log: outcome.log,
+        command,
+        error: (!success && !outcome.cancelled).then(|| "the retex build failed; see the log for details".to_string()),
     }
 }
 
@@ -3092,6 +3283,7 @@ fn report_from_outcome(id: u64, plan: BuildPlan, outcome: BuildOutcome, command:
         id,
         success,
         cancelled: outcome.cancelled,
+        timed_out: false,
         duration,
         pdf: success.then_some(plan.pdf_path),
         synctex,
@@ -3383,6 +3575,7 @@ mod tests {
             id: 1,
             success: true,
             cancelled: false,
+            timed_out: false,
             duration: Duration::ZERO,
             pdf: Some(old.path().join("main.pdf")),
             synctex: None,
@@ -4037,6 +4230,16 @@ mod tests {
         let reference = session.execute("semantic.hover", &json!({"offset": missing})).unwrap();
         assert_eq!(reference["result"]["defined"], false);
         assert!(session.execute("semantic.hover", &json!({"offset": text.len()})).unwrap()["result"].is_null());
+    }
+
+    #[test]
+    fn retex_rejects_typst_projects_instead_of_falling_back() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("main.typ"), "#set text(size: 11pt)\nHello\n").unwrap();
+        let mut session = Session::new();
+        session.open_project(root.path()).unwrap();
+        let error = session.start_build_with(true, Backend::Retex).unwrap_err();
+        assert!(matches!(&error, EngineError::Io(message) if message.contains("LaTeX only")), "{error}");
     }
 
     #[test]

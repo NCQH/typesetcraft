@@ -251,6 +251,8 @@ fn build(args: Args) -> Result<Outcome, String> {
 /// Compiles with the experimental in-process engine (retex). Not the default: it needs the
 /// worker sandbox and the machine's TeX Live, and still asks for `--trust-project`.
 fn retex(args: Args) -> Result<Outcome, String> {
+    use typesetcraft_engine::{Backend, BuildStatus, Session};
+
     let project = project_from(&args)?;
     if !args.trusted {
         return Err("retex requires --trust-project; only use it for projects you trust".into());
@@ -260,42 +262,33 @@ fn retex(args: Args) -> Result<Outcome, String> {
     }
     let artifacts = typesetcraft_build::artifact_paths(&project).map_err(|error| error.to_string())?;
     let root = project.root().to_path_buf();
-    let main = project.main().strip_prefix(&root).unwrap_or(project.main()).to_string_lossy().into_owned();
-    let compiler = typesetcraft_tex::Compiler::spawn(&root)?;
-    let confinement = compiler.confinement();
-    let mut request = typesetcraft_tex::Request::new(&root, main);
-    request.timeout = args.timeout;
-    let started = std::time::Instant::now();
-    let pending = compiler.start(request)?;
+    let mut session = Session::new();
+    session.open_project(&root).map_err(|error| error.to_string())?;
+    let cancel = Arc::new(AtomicBool::new(false));
     let interrupted = Arc::new(AtomicBool::new(false));
-    let canceller = pending.canceller();
     {
-        let interrupted = interrupted.clone();
+        let (cancel, interrupted) = (cancel.clone(), interrupted.clone());
         ctrlc::set_handler(move || {
             if interrupted.swap(true, Ordering::SeqCst) {
                 std::process::exit(130);
             }
-            canceller.cancel();
+            cancel.store(true, Ordering::SeqCst);
         })
         .map_err(|error| format!("could not install the Ctrl+C handler: {error}"))?;
     }
-    let outcome = pending.wait();
-    let duration = started.elapsed();
-    let interrupted = outcome.cancelled && interrupted.load(Ordering::SeqCst);
-    let success = outcome.pdf.is_some() && !outcome.has_errors();
-    if !outcome.log.is_empty() {
-        std::fs::write(&artifacts.log_path, &outcome.log).map_err(|error| format!("{}: {error}", artifacts.log_path.display()))?;
-    }
-    // A PDF with errors stays unpublished, as the external build keeps its last good PDF.
-    if success {
-        let pdf = outcome.pdf.as_deref().unwrap_or_default();
-        std::fs::write(&artifacts.pdf_path, pdf).map_err(|error| format!("{}: {error}", artifacts.pdf_path.display()))?;
-        if let Some(synctex) = &outcome.synctex {
-            // retex reads LuaTeX's uncompressed `.synctex`; the project's artifact is gzipped.
-            let gz = gzip(synctex)?;
-            std::fs::write(&artifacts.synctex_path, gz).map_err(|error| format!("{}: {error}", artifacts.synctex_path.display()))?;
+    session.start_build_with_timeout(true, Backend::Retex, args.timeout).map_err(|error| error.to_string())?;
+    while session.status().is_running() {
+        if cancel.load(Ordering::SeqCst) {
+            session.cancel_build();
         }
+        session.poll_build();
+        std::thread::sleep(Duration::from_millis(50));
     }
+    let success = session.status() == BuildStatus::Succeeded;
+    let timed_out = session.build_timed_out();
+    let interrupted = session.status() == BuildStatus::Cancelled && interrupted.load(Ordering::SeqCst) && !timed_out;
+    let diagnostics = session.diagnostics().to_vec();
+    let confinement = session.retex_confinement().unwrap_or("unknown");
     if args.json {
         println!(
             "{}",
@@ -303,48 +296,38 @@ fn retex(args: Args) -> Result<Outcome, String> {
                 "ok": success,
                 "backend": "retex",
                 "confinement": confinement,
-                "cancelled": outcome.cancelled,
-                "timedOut": outcome.timed_out,
+                "cancelled": session.status() == BuildStatus::Cancelled,
+                "timedOut": timed_out,
                 "pdf": success.then(|| artifacts.pdf_path.display().to_string()),
                 "log": artifacts.log_path.display().to_string(),
-                "durationMs": duration.as_millis(),
-                "pages": outcome.pages,
-                "diagnostics": outcome.diagnostics,
+                "durationMs": session.last_duration().as_millis(),
+                "diagnostics": diagnostics,
             })
         );
     } else {
         println!("retex worker (sandbox: {confinement})");
         let verdict = if success {
             "Build succeeded"
-        } else if outcome.timed_out {
+        } else if timed_out {
             "Build timed out"
         } else if interrupted {
             "Build interrupted"
         } else {
             "Build failed"
         };
-        println!("{verdict} in {:.1}s", duration.as_secs_f64());
+        println!("{verdict} in {:.1}s", session.last_duration().as_secs_f64());
         if success {
             println!("PDF: {}", artifacts.pdf_path.display());
-        } else if outcome.pdf.is_some() {
-            println!("Errors; the previous PDF was kept.");
         }
-        print_diagnostics(&outcome.diagnostics);
+        print_diagnostics(&diagnostics);
     }
-    Ok(if outcome.timed_out {
+    Ok(if timed_out {
         Outcome::TimedOut
     } else if interrupted {
         Outcome::Interrupted
     } else {
         success.into()
     })
-}
-
-fn gzip(data: &[u8]) -> Result<Vec<u8>, String> {
-    use std::io::Write;
-    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
-    encoder.write_all(data).map_err(|error| format!("could not compress SyncTeX: {error}"))?;
-    encoder.finish().map_err(|error| format!("could not compress SyncTeX: {error}"))
 }
 
 fn diagnose(args: Args) -> Result<bool, String> {

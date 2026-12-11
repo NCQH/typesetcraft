@@ -810,9 +810,18 @@ process từ chính binary (`worker_entry` đầu `main`). Sandbox **Landlock fu
 `Never`, shell-escape tắt, timeout/cancel qua `BuildHandle`; diagnostic retex map sang
 `typesetcraft-log`. Đo trên `sample/hello` (TeX Live 2023): build **0.4–0.6 s**, PDF **143,826 B**,
 `.synctex.gz` **3,501 B** (gzip hợp lệ), chỉ một warning TL 2023 ngoài danh sách hỗ trợ; PDF chỉ
-ghi khi không có Error, log luôn ghi. **Chưa làm:** engine/UI dùng backend (và progress/cancel
-trong app), worker thường trú giữa nhiều build, concurrency/large corpus/corpus template, security
-review chính thức, Windows/macOS, và quyết định thay thế toolchain ngoài.
+ghi khi không có Error, log luôn ghi.
+
+**TC05 engine/UI opt-in (2026-12-12, Linux):** engine thêm `Backend::Retex` + `build.run`
+`{"backend":"retex"}`, worker thường trú trong `Session` (huỷ khi mở project khác vì sandbox gắn
+với root cũ), cancel qua watcher 50 ms, timeout riêng của retex, `BuildReport.timed_out`; PDF/
+SyncTeX vẫn chỉ publish khi không có Error. UI có checkbox File → “Compile with retex
+(experimental)”, mặc định tắt; không fallback. CLI `retex` nay chạy qua engine nên cùng một
+đường với app. Kiểm trên bản copy `sample/hello`: **ok, sandbox full, 450 ms**, PDF 143,826 B,
+synctex.gz hợp lệ; `--timeout 0.05` → exit 124, `timedOut: true`, không ghi PDF; SIGINT → exit
+130, `cancelled: true`, PDF cũ giữ nguyên. **Chưa làm:** progress trong app, concurrency/large
+corpus/corpus template, security review chính thức, Windows/macOS, và quyết định thay thế
+toolchain ngoài.
 
 **TC18 writing check v1 (2026-12-11):** preflight thêm kiểm tra local cho từ lặp liền kề
 trong prose (bỏ comment, `$…$`, tên lệnh); issue hiện trong dialog Check for submission với
@@ -849,7 +858,7 @@ toàn bộ acceptance hay native QA.
 | TC02 | Increment: engine Save chặn overwrite; UI ED-01 detect/compare/conflict/clean reload. Three-way merge v2 chưa làm |
 | TC03 | Transaction lite: revision + before/after + undo một bước (rename dùng). Chưa Rope, marks, origin tags, UTF-16, migration editor |
 | TC04 | Cross-file completion/definition + semantic hover/definition + dialog Symbol info; chưa hover-theo-chuột/provider adapter ngoài |
-| TC05 | Decision approved: `crates/tex` + `typesetcraft-cli retex` chạy worker sandbox full trên Linux (0.4–0.6 s, PDF/SyncTeX, TL2023 warning); chưa tích hợp engine/UI, worker thường trú, cancel/progress trong app, Windows/macOS, security review |
+| TC05 | Linux: `crates/tex` + engine `Backend::Retex` + CLI/UI opt-in, worker thường trú, sandbox full, timeout/cancel đã kiểm (450 ms, PDF/SyncTeX, TL2023 warning); chưa progress UI, large corpus, Windows/macOS, security review |
 | TC06 | Heading/table-cell structured edits theo byte range + transaction, randomized range/fuzz test; chưa roundtrip Visual, math/graphic structured edit |
 | TC07 | Insert-only Table designer + sửa cell bảng có sẵn theo byte range (v1); chưa thêm/xoá hàng/cột, alignment/booktabs editor |
 | TC08 | Insert-only Equation designer (ED-02); chưa live preview trong dialog |

@@ -598,6 +598,8 @@ pub struct TypesetCraftApp {
     recovery_error: Option<String>,
     quit_approved: bool,
     build_trusted: bool,
+    /// Opt-in: the next build uses the experimental retex backend instead of the external one.
+    build_retex: bool,
     pdf: PdfPane,
     tree: Option<FileTree>,
     show_left: bool,
@@ -828,6 +830,7 @@ impl TypesetCraftApp {
             recovery_error: None,
             quit_approved: false,
             build_trusted: false,
+            build_retex: false,
             pdf: PdfPane::new(),
             tree: None,
             show_left: true,
@@ -1754,7 +1757,8 @@ impl TypesetCraftApp {
     fn run_build(&mut self) {
         // Capture before the compiler starts: a save during the build must leave the PDF Outdated.
         let fingerprint = self.session.project().map(pdf_pane::pdf_fingerprint);
-        match self.session.execute("build.run", &serde_json::json!({ "trusted": self.build_trusted })) {
+        let backend = if self.build_retex { "retex" } else { "external" };
+        match self.session.execute("build.run", &serde_json::json!({ "trusted": self.build_trusted, "backend": backend })) {
             Ok(_) => {
                 self.pdf_build_fingerprint = fingerprint;
                 self.notify(self.session.status().label());

@@ -5698,6 +5698,7 @@ version = "0.1.0"
 dependencies = [
  "eframe",
  "egui",
+ "typesetcraft-tex",
  "typesetcraft-ui-egui",
 ]
 
@@ -5724,7 +5725,6 @@ name = "typesetcraft-cli"
 version = "0.1.0"
 dependencies = [
  "ctrlc",
- "flate2",
  "serde_json",
  "typesetcraft-bib",
  "typesetcraft-build",
@@ -5755,6 +5755,7 @@ dependencies = [
  "typesetcraft-project",
  "typesetcraft-setup",
  "typesetcraft-synctex",
+ "typesetcraft-tex",
  "win-text-sys",
 ]
 
@@ -5812,6 +5813,7 @@ dependencies = [
 name = "typesetcraft-tex"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "retex",
  "typesetcraft-log",
 ]

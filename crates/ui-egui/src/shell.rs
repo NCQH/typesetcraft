@@ -62,6 +62,8 @@ impl TypesetCraftApp {
                         self.open_preflight();
                         ui.close();
                     }
+                    // Opt-in per build; the external toolchain stays the default and there is no fallback.
+                    components::checkbox(ui, i18n::t("Compile with retex (experimental)"), &mut self.build_retex);
                     if components::menu_item(ui, i18n::t("Word count"), self.session.active_document().is_some()).clicked() {
                         self.open_word_count();
                         ui.close();

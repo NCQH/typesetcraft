@@ -69,9 +69,10 @@ Nếu file trên đĩa đã đổi kể từ khi mở, lưu bị từ chối (`S
 - `-shell-escape` chỉ khi project tin cậy và tự bật trong `typesetcraft.toml`.
 - **retex (thử nghiệm, Linux trước):** `typesetcraft-cli retex` spawn worker process từ chính
   binary (gọi `worker_entry` đầu `main`), sandbox dự án, `Downloads::Never`, shell-escape tắt,
-  timeout/cancel qua BuildHandle. Worker giữ preamble snapshot giữa các build; CLI hiện build một
-  lần rồi thoát. Chỉ ghi PDF/.synctex.gz khi không có diagnostic Error; log luôn ghi. Engine/UI
-  chưa dùng backend này và không có fallback ngầm.
+  timeout/cancel qua BuildHandle. Engine giữ worker trong `Session` để preamble snapshot sống
+  giữa các build; đổi project thì worker bị bỏ vì sandbox gắn với root cũ. Chỉ ghi PDF/.synctex.gz
+  khi không có diagnostic Error; log luôn ghi. UI bật bằng File → “Compile with retex
+  (experimental)”; mặc định vẫn là toolchain ngoài và không có fallback ngầm.
 
 ### 3.4. PDF
 

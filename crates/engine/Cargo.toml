@@ -13,6 +13,7 @@ typesetcraft-synctex.workspace = true
 typesetcraft-build.workspace = true
 typesetcraft-setup.workspace = true
 typesetcraft-bib.workspace = true
+typesetcraft-tex.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 flate2.workspace = true

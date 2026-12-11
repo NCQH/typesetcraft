@@ -41,8 +41,9 @@ Layout:
   info, file list and literal search; no write, shell or network tool.
 - `crates/tex` — experimental retex backend (`typesetcraft-cli retex <project> --trust-project`,
   Linux first): a retex worker process confined by the platform sandbox, downloads always off,
-  shell escape off, diagnostics mapped to `crates/log`. The engine and UI do not use it yet, and
-  there is no silent fallback to or from the external toolchain.
+  shell escape off, diagnostics mapped to `crates/log`. The engine keeps the worker between
+  builds and the UI opts in per build with File → “Compile with retex (experimental)”; the
+  external toolchain stays the default, and there is no silent fallback either way.
 
 Checks for the crates you change:
 

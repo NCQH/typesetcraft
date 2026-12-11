@@ -169,6 +169,14 @@ pub fn diagnostics(list: &[retex::Diagnostic]) -> Vec<typesetcraft_log::Diagnost
         .collect()
 }
 
+/// retex returns LuaTeX's uncompressed `.synctex`; project artifacts are gzipped.
+pub fn gzip(data: &[u8]) -> Result<Vec<u8>, String> {
+    use std::io::Write;
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    encoder.write_all(data).map_err(|error| format!("could not compress SyncTeX: {error}"))?;
+    encoder.finish().map_err(|error| format!("could not compress SyncTeX: {error}"))
+}
+
 fn origin(origin: Option<&str>) -> typesetcraft_log::Source {
     match origin {
         Some(origin) if origin.to_ascii_lowercase().contains("bibtex") => typesetcraft_log::Source::Bibtex,

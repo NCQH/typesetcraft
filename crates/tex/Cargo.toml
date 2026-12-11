@@ -9,6 +9,7 @@ rust-version.workspace = true
 [dependencies]
 typesetcraft-log.workspace = true
 retex.workspace = true
+flate2.workspace = true
 
 [lints]
 workspace = true
