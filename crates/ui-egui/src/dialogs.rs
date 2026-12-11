@@ -65,6 +65,8 @@ pub(crate) enum AppDialog {
     },
     EquationDesigner {
         state: crate::designers::EquationDesigner,
+        preview: Option<Result<egui::TextureHandle, String>>,
+        preview_enabled: bool,
     },
     FigureDesigner {
         state: crate::designers::FigureDesigner,
@@ -1400,7 +1402,7 @@ impl AppDialog {
                     result = Some(AppDialogResult::TableSnippet(state.source()));
                 }
             }
-            AppDialog::EquationDesigner { state } => {
+            AppDialog::EquationDesigner { state, preview, preview_enabled } => {
                 ui.label(t("Formula"));
                 crate::components::field(
                     ui,
@@ -1408,6 +1410,23 @@ impl AppDialog {
                     &mut state.formula,
                     crate::components::FieldOptions { mono: true, fill: true, ..Default::default() },
                 );
+                match preview {
+                    Some(Ok(texture)) => {
+                        let size = texture.size_vec2() / ui.ctx().pixels_per_point();
+                        let scale = (ui.available_width() / size.x.max(1.0)).min(1.0);
+                        let image = ui.add(egui::Image::new((texture.id(), egui::vec2(size.x * scale, size.y * scale))));
+                        ui.ctx().accesskit_node_builder(image.id, |node| node.set_label(t("Equation preview")));
+                    }
+                    Some(Err(error)) => {
+                        let response = ui.label(egui::RichText::new(error.as_str()).small().color(crate::theme::error(ui)));
+                        ui.ctx().accesskit_node_builder(response.id, |node| node.set_live(egui::accesskit::Live::Polite));
+                    }
+                    None => {
+                        let text =
+                            if *preview_enabled { t("Preview appears after a moment.") } else { t("Approve compiling to see equation previews") };
+                        ui.label(egui::RichText::new(text).small().weak());
+                    }
+                }
                 crate::components::checkbox(ui, t("Numbered equation"), &mut state.numbered);
                 if state.numbered {
                     ui.label(t("Label"));

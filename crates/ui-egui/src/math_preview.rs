@@ -203,6 +203,11 @@ impl MathPreview {
         self.wanted.is_some() || self.job.is_some() || self.shown.is_some()
     }
 
+    /// The last finished preview, for a dialog that shows it in place instead of a cursor card.
+    pub(crate) fn shown(&self) -> Option<&Result<TextureHandle, String>> {
+        self.shown.as_ref().map(|(_, result)| result)
+    }
+
     /// Stops any run and hides the card.
     pub(crate) fn clear(&mut self) {
         if let Some(job) = self.job.take() {

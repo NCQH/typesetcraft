@@ -336,6 +336,34 @@ impl TypesetCraftApp {
         self.dialogs.open(dialogs::AppDialog::Headings { file, headings, selected: None, title: String::new() });
     }
 
+    /// Keeps the Equation designer's live preview in step with the formula typed there; stale
+    /// runs are cancelled by [`math_preview::MathPreview`] and never touch the source.
+    pub(crate) fn poll_equation_preview(&mut self, ctx: &egui::Context) {
+        let dialog = craft_ui::dialog::dialog_id("equation-designer");
+        // Compiling is a build action: without the project's approval the dialog keeps its hint.
+        let trusted = self.build_trusted;
+        let formula = self.dialogs.get_mut_by_id::<dialogs::AppDialog>(dialog).and_then(|dialog| match dialog {
+            dialogs::AppDialog::EquationDesigner { state, .. } => Some(state.formula.clone()),
+            _ => None,
+        });
+        let body = if trusted { formula } else { None }.filter(|formula| !formula.trim().is_empty()).map(|formula| {
+            let formula = formula.trim();
+            if formula.starts_with("\\begin{") { format!("\n{formula}\n") } else { format!("\\[\n{formula}\n\\]\n") }
+        });
+        let TypesetCraftApp { equation_designer_preview, session, .. } = self;
+        if trusted {
+            equation_designer_preview.update(ctx, body, || math_inputs(session));
+        } else {
+            equation_designer_preview.clear();
+        }
+        let shown = equation_designer_preview.shown().cloned();
+        if let Some(dialogs::AppDialog::EquationDesigner { preview, preview_enabled, .. }) = self.dialogs.get_mut_by_id::<dialogs::AppDialog>(dialog)
+        {
+            *preview = shown;
+            *preview_enabled = trusted;
+        }
+    }
+
     /// Show local Git status; every action stays local and opt-in.
     pub(crate) fn open_git(&mut self) {
         let value = match self.session.execute("git.status", &serde_json::json!({})) {

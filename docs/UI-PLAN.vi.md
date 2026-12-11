@@ -388,6 +388,14 @@ giản (chỉ chữ cái, ví dụ `ll`, `Xc`), thêm/bớt đúng một ký t�
 transaction/undo; spec có `|`, `@`, `>`, `p{}`, `*{}` bị từ chối để sửa tay. Chưa alignment/
 booktabs editor, chưa CSV/TSV paste, chưa Typst table.
 
+**TC08 live preview v1 (2026-12-12):** dialog Equation designer hiện bản xem trước ngay dưới ô
+công thức: debounce 400 ms, chạy nền qua `typesetcraft_build::render_math` trong thư mục tạm
+(standalone + amsmath/amssymb/mathtools + macro một dòng lấy từ preamble của main file), huỷ lượt
+cũ khi công thức đổi, không sửa source và không gọi TC05. Chỉ chạy khi project đã được duyệt
+compile; chưa duyệt thì dialog hiện hint. Lỗi compile hiện nguyên văn. Hạn chế: package khác
+trong preamble không có trong preview (chỉ macro một dòng), công thức dạng environment được đưa
+nguyên vào, chưa preview Typst, chưa hiện số thứ tự/label trong hình.
+
 **TC09 Figure designer (2026-12-11):** Insert → Figure designer… (LaTeX): chọn ảnh qua
     file picker và lưu path project-relative, caption/label, width full/half/natural;
     `\includegraphics{\detokenize{…}}` để tên có `_`/space vẫn đọc được. Path tuyệt đối/`..`
@@ -874,7 +882,7 @@ toàn bộ acceptance hay native QA.
 | TC05 | Linux: `crates/tex` + engine `Backend::Retex` + CLI/UI opt-in, worker thường trú, sandbox full, timeout/cancel đã kiểm (450 ms, PDF/SyncTeX, TL2023 warning); chưa progress UI, large corpus, Windows/macOS, security review |
 | TC06 | Heading/table-cell structured edits theo byte range + transaction, randomized range/fuzz test; chưa roundtrip Visual, math/graphic structured edit |
 | TC07 | Table designer insert-only + sửa cell + chèn/xoá hàng và cột (spec đơn giản) theo byte range, transaction/undo; chưa alignment/booktabs editor, CSV/TSV, spec phức tạp |
-| TC08 | Insert-only Equation designer (ED-02); chưa live preview trong dialog |
+| TC08 | Equation designer insert-only + live preview (debounce, background, chỉ khi project đã tin cậy); chưa preview Typst, chưa số thứ tự/label trong hình |
 | TC09 | Figure designer insert-only, path/existence guard, compile smoke |
 | TC10 | Panel live từ buffer, search/sort, copy key, source jump, số lần trích trong buffer mở; chưa tính file chưa mở hay sort theo usage |
 | TC11 | Rename key preview/confirm/apply trong buffer mở, transaction + undo; chưa rename file chưa mở/`.bib` entry |

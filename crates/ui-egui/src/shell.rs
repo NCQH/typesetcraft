@@ -270,7 +270,11 @@ impl TypesetCraftApp {
                             ui.close();
                         }
                         if components::menu_item(ui, i18n::t("Equation designer…"), true).clicked() {
-                            self.dialogs.open(dialogs::AppDialog::EquationDesigner { state: crate::designers::EquationDesigner::default() });
+                            self.dialogs.open(dialogs::AppDialog::EquationDesigner {
+                                state: crate::designers::EquationDesigner::default(),
+                                preview: None,
+                                preview_enabled: self.build_trusted,
+                            });
                             ui.close();
                         }
                         if components::menu_item(ui, i18n::t("Symbol…"), true).clicked() {
@@ -871,6 +875,7 @@ impl TypesetCraftApp {
 
     pub(crate) fn frame(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
         craft_ui::shell::embed::before_ui(ui.ctx(), frame);
+        self.poll_equation_preview(ui.ctx());
         self.checkpoint_workspace(false);
         // Typing bumps the revision on every key; wait until the burst settles before hashing.
         let now = Instant::now();

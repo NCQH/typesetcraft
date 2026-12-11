@@ -631,6 +631,8 @@ pub struct TypesetCraftApp {
     show_breadcrumbs: bool,
     equation_preview: bool,
     math_preview: math_preview::MathPreview,
+    /// The Equation designer's own preview, kept apart from the cursor card's state.
+    equation_designer_preview: math_preview::MathPreview,
     pane_layout: PaneLayout,
     /// Full-window PDF presentation; Escape returns to the previous layout.
     presenting: bool,
@@ -847,6 +849,7 @@ impl TypesetCraftApp {
             show_breadcrumbs: true,
             equation_preview: true,
             math_preview: math_preview::MathPreview::default(),
+            equation_designer_preview: math_preview::MathPreview::default(),
             pane_layout: PaneLayout::Split,
             presenting: false,
             slide_notes: None,
