@@ -29,7 +29,7 @@ crates/
   synctex/   phân tích SyncTeX, truy vấn xuôi/ngược (LaTeX)
   tex/       backend retex thử nghiệm: worker process, sandbox (Landlock trên Linux), không tải
              package, map diagnostic; CLI gọi qua lệnh `retex`, engine/UI chưa dùng
-  mcp/       MCP read-only qua stdio: project_info, list_files, search
+  mcp/       MCP read-only qua stdio: project_info, list_files, search, diagnostics (log cũ)
   engine/    Session, document, lệnh, lịch build, recovery, history, outline, tìm kiếm,
              gợi ý, chính tả, AI, nhập DOI/Zotero/RIS/CSL, nén zip
   ui-egui/   lib.rs (trạng thái app) + shell, editor, line_editor, visual, visual_assets, pdf_pane, pdf,

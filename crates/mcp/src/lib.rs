@@ -52,6 +52,11 @@ fn tools() -> Vec<Value> {
                 "required": ["query"],
             },
         }),
+        json!({
+            "name": "diagnostics",
+            "description": "Diagnostics from the last build's log; it never starts a build.",
+            "inputSchema": { "type": "object", "properties": {} },
+        }),
     ]
 }
 
@@ -87,6 +92,17 @@ fn call(project: &Project, params: &Value) -> Result<Value, (i32, String)> {
                 }
             }
             Ok(json!(hits))
+        }
+        "diagnostics" => {
+            let artifacts = typesetcraft_build::artifact_paths(project).map_err(|error| (-32603, error.to_string()))?;
+            let log = std::fs::read_to_string(&artifacts.log_path).unwrap_or_default();
+            let bibliography = std::fs::read_to_string(&artifacts.bibliography_log_path).ok();
+            let mut diagnostics =
+                if project.is_typst() { typesetcraft_log::parse_typst(&log, project.root()) } else { typesetcraft_log::parse(&log, project.root()) };
+            if let Some(text) = bibliography {
+                diagnostics.extend(typesetcraft_log::parse_bibliography(&text, typesetcraft_log::Source::Bibtex));
+            }
+            Ok(json!({ "log": artifacts.log_path, "diagnostics": diagnostics }))
         }
         other => Err((-32602, format!("unknown tool {other}"))),
     }?;
@@ -125,23 +141,27 @@ mod tests {
     fn serves_initialize_tools_and_read_only_calls() {
         let root = tempfile::tempdir().unwrap();
         std::fs::write(root.path().join("main.tex"), "\\documentclass{article}\nneedle here\n").unwrap();
+        std::fs::write(root.path().join("main.log"), "! Undefined control sequence.\nl.2 \\foo\n").unwrap();
         let project = Project::open(root.path()).unwrap();
         let input = Cursor::new(
             "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\"}}\n\
              {\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n\
              {\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}\n\
              {\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"search\",\"arguments\":{\"query\":\"needle\"}}}\n\
+             {\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"diagnostics\"}}\n\
              not json\n",
         );
         let mut output = Vec::new();
         serve(&project, input, &mut output).unwrap();
         let text = String::from_utf8(output).unwrap();
         let lines: Vec<Value> = text.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
-        assert_eq!(lines.len(), 4, "{text}");
+        assert_eq!(lines.len(), 5, "{text}");
         assert_eq!(lines[0]["result"]["serverInfo"]["name"], "typesetcraft");
-        assert_eq!(lines[1]["result"]["tools"].as_array().unwrap().len(), 3);
+        assert_eq!(lines[1]["result"]["tools"].as_array().unwrap().len(), 4);
         let hits = lines[2]["result"]["content"][0]["text"].as_str().unwrap();
         assert!(hits.contains("main.tex") && hits.contains("2"), "{hits}");
-        assert_eq!(lines[3]["error"]["code"], -32700);
+        let diagnostics = lines[3]["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(diagnostics.contains("Undefined control sequence"), "{diagnostics}");
+        assert_eq!(lines[4]["error"]["code"], -32700);
     }
 }

@@ -5790,6 +5790,8 @@ version = "0.1.0"
 dependencies = [
  "serde_json",
  "tempfile",
+ "typesetcraft-build",
+ "typesetcraft-log",
  "typesetcraft-project",
 ]
 

@@ -799,6 +799,8 @@ chưa stage (`git diff --no-color`, cắt ở 128 KiB) trong vùng cuộn riêng
 tạo repo tạm (bỏ qua khi máy không có git). Chưa có branch UI, ignore build artifacts, staged
 diff hay remote.
 
+**TC17 diagnostics tool (2026-12-12):** thêm tool `diagnostics` đọc `main.log`/`.blg` của lần
+build gần nhất và trả diagnostic đã parse; không tự build, không ghi gì. Có test MCP.
 **TC17 MCP read-only v1 (2026-12-11):** crate `crates/mcp` + `typesetcraft-cli mcp <project>`
 phục vụ JSON-RPC newline-delimited: `initialize`/`ping`/`tools/list`/`tools/call` với ba tool
 read-only `project_info`, `list_files`, `search` (literal, 200 hit cap). Không tool ghi/shell/
@@ -902,7 +904,7 @@ toàn bộ acceptance hay native QA.
 | TC14 | Presenter fullscreen + page keys + notes theo SyncTeX frame, thumbnail overview; chưa overlay grouping/cửa sổ presenter riêng |
 | TC15 | Local Git status/diff/init/commit + 10 commit gần nhất qua `git` CLI, opt-in, chặn repo cha; chưa branch/ignore/staged diff/remote |
 | TC16 | Comment local + quote anchor/stale marker, resolve/delete, jump tới line, lưu JSON, anchor dời sau transaction và sau burst gõ tay; chưa marks/undo integration, export/share |
-| TC17 | MCP read-only stdio (project_info/list_files/search) + CLI; chưa write/build tool, permission roots/audit, GUI |
+| TC17 | MCP read-only stdio (project_info/list_files/search/diagnostics từ log cũ) + CLI; chưa write/build, permission roots/audit, GUI |
 | TC18 | Writing check local (từ lặp trong prose) trong preflight; spell local hiện có; chưa grammar/provider ngoài |
 | TC19 | Preflight conservative (cite/ref/image) + stale-PDF row + Overfull/Underfull từ build gần nhất; chưa font/PDF-UA/X/validator thật |
 
