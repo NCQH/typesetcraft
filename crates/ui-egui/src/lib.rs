@@ -53,7 +53,7 @@ mod widgets;
 mod workspace;
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap},
     io::Write,
     path::{Path, PathBuf},
     sync::Arc,
@@ -661,6 +661,10 @@ pub struct TypesetCraftApp {
     bib_search: String,
     /// 0 key, 1 year (newest first), 2 title.
     bib_sort: u8,
+    /// Citation counts per key in the open buffers, refreshed at most once a second.
+    bib_usage: HashMap<String, u64>,
+    bib_usage_revision: Option<u64>,
+    bib_usage_at: Option<Instant>,
     cite_open: bool,
     cite_query: String,
     cursor_char: usize,
@@ -867,6 +871,9 @@ impl TypesetCraftApp {
             pdf_freshness_due: None,
             bib_search: String::new(),
             bib_sort: 0,
+            bib_usage: HashMap::new(),
+            bib_usage_revision: None,
+            bib_usage_at: None,
             cite_open: false,
             cite_query: String::new(),
             cursor_char: 0,

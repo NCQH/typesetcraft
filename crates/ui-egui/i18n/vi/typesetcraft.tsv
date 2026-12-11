@@ -672,6 +672,8 @@
 	Use regular expression	Dùng biểu thức chính quy
 	$1 refers to captured groups.	$1 tham chiếu nhóm đã bắt.
 	Matches use a regular expression.	Kết quả khớp dùng biểu thức chính quy.
+	{count} cites	{count} trích dẫn
+	Citations in open files	Trích dẫn trong các tệp đang mở
 	Headings…	Tiêu đề mục…
 	Section headings	Tiêu đề mục
 	Headings in {file}	Tiêu đề trong {file}

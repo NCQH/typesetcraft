@@ -732,6 +732,11 @@ graphic structured edit đầy đủ, chưa roundtrip Visual.
 `\n` thành xuống dòng; có test roundtrip storage. Chưa numbered tab stops, completion trigger,
 per-project snippets; multi-cursor/Vim vẫn mở.
 
+**TC10 usage v1 (2026-12-11):** panel Bibliography hiện “{count} cites” cho mỗi entry bằng
+`bib.usage`, dùng cùng scanner với preflight (bỏ comment) trên các buffer đang mở và làm mới tối
+đa mỗi giây sau khi revision đổi; không gọi mạng. Chưa tính file chưa mở, chưa sort theo usage,
+chưa cập nhật ngay từng phím.
+
 **TC12 replace v1 (2026-12-11):** Edit → Replace in open files… tìm/thay **literal** trong
 buffer đang mở, preview file/count, confirmation rồi apply qua transaction (undo một bước);
 Save mới ghi disk; chặn kết quả rỗng và giới hạn kích thước. **Regex v1:** checkbox “Use regular
@@ -831,7 +836,7 @@ toàn bộ acceptance hay native QA.
 | TC07 | Insert-only Table designer + sửa cell bảng có sẵn theo byte range (v1); chưa thêm/xoá hàng/cột, alignment/booktabs editor |
 | TC08 | Insert-only Equation designer (ED-02); chưa live preview trong dialog |
 | TC09 | Figure designer insert-only, path/existence guard, compile smoke |
-| TC10 | Panel live từ buffer, search/sort, copy key, source jump; chưa usage count |
+| TC10 | Panel live từ buffer, search/sort, copy key, source jump, số lần trích trong buffer mở; chưa tính file chưa mở hay sort theo usage |
 | TC11 | Rename key preview/confirm/apply trong buffer mở, transaction + undo; chưa rename file chưa mở/`.bib` entry |
 | TC12 | Line comment/folding/search, literal + regex replace có preview/transaction, custom snippets local; chưa multi-cursor/Vim, per-match chọn |
 | TC13 | Multi-file Report/Book, provenance/license, ZIP import, rendered first-page preview; chưa gallery thumbnail cache |

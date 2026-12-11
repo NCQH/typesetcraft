@@ -2447,6 +2447,17 @@ impl Session {
                     .collect();
                 Ok(json!({ "entries": entries }))
             }
+            "bib.usage" => {
+                let mut counts: std::collections::BTreeMap<String, u64> = std::collections::BTreeMap::new();
+                for document in &self.documents {
+                    for finding in preflight::findings(&document.text) {
+                        if let preflight::Finding::Citation { key, .. } = finding {
+                            *counts.entry(key).or_default() += 1;
+                        }
+                    }
+                }
+                Ok(json!({ "counts": counts }))
+            }
             "recovery.status" => Ok(json!({ "pending": self.pending_recovery_count() })),
             "recovery.restore" => {
                 let before: Vec<PathBuf> = self.documents.iter().filter(|document| document.dirty).map(|document| document.path.clone()).collect();
@@ -3160,6 +3171,7 @@ pub fn commands() -> &'static [(&'static str, &'static str)] {
         ("toolchain.setup.cancel", "Cancel Compiler Install"),
         ("bib.refresh", "Refresh Bibliography"),
         ("bib.entries", "Bibliography Entries"),
+        ("bib.usage", "Citation Usage"),
         ("bib.doi.preview", "Preview DOI Import"),
         ("bib.doi.fetch", "Fetch DOI Metadata"),
         ("bib.add_entry", "Add Bibliography Entry"),
@@ -3941,6 +3953,22 @@ mod tests {
         assert!(session.execute("project.replace_preview", &json!({"query":"(","replacement":"x","regex":true})).is_err());
         session.execute("edit.undo_transaction", &json!({})).unwrap();
         assert_eq!(session.active_document().unwrap().text, "sec 12 and sec 7\n");
+    }
+
+    #[test]
+    fn bib_usage_counts_citations_in_open_buffers() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(
+            root.path().join("main.tex"),
+            "\\documentclass{article}\n\\begin{document}\n\\cite{a, b} and \\citep[p.~1]{a}\n% \\cite{ignored}\n\\end{document}\n",
+        )
+        .unwrap();
+        let mut session = Session::new();
+        session.open_project(root.path()).unwrap();
+        let counts = session.execute("bib.usage", &json!({})).unwrap()["counts"].clone();
+        assert_eq!(counts["a"], 2);
+        assert_eq!(counts["b"], 1);
+        assert!(counts.get("ignored").is_none());
     }
 
     #[test]
