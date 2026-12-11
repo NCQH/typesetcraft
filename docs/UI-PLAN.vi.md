@@ -773,10 +773,14 @@ theo caret. Chưa tooltip theo chuột/hover cho macro khác, chưa provider ngo
 
 **TC05 POC status (2026-12-11):** docs.rs `retex 2.10.4` xác nhận API `Retex::new().compile(&str)`
 → `Document::pdf()`/`errors()`, worker riêng qua `Worker`. POC isolated (`=2.10.4`,
-`default-features=false`) đã chuẩn bị nhưng **chưa chạy được**: môi trường chặn chạy code
-external chưa được người dùng cho phép, và TeX Live local là **2023** trong khi retex yêu cầu
-TeX Live 2025/2026 (hoặc bundle bị loại theo policy). Không sửa repo/dependency; muốn tiếp cần
-user cho phép chạy POC và toolchain đủ phiên bản.
+`default-features=false`) resolve thật trên máy: **137 package active, 0 workspace, không có
+`retex-data`**, native `cc/libmimalloc-sys/lua-src/luajit-src/mlua/mlua-sys`; lockfile SHA-256
+`fcd05f0bd98318b4206bf17709665951f105076cd565e013cab20ab00ac06632`. Metadata license của cả 137
+package: không lỗi, không thiếu license, **không có GPL/MPL/CDDL** (22 CC0, còn lại MIT/Apache/
+BSD/Zlib/Unicode/IJG). **Chưa chạy được binary/compile**: môi trường chặn thực thi code từ crate
+`retex` cho đến khi người dùng cho phép rõ ràng, và TeX Live local là **2023** trong khi retex
+yêu cầu TeX Live 2025/2026 (bundle bị loại theo policy). Không sửa repo/dependency. Muốn tiếp:
+cần explicit authorization chạy code retex và toolchain đủ phiên bản.
 
 **TC18 writing check v1 (2026-12-11):** preflight thêm kiểm tra local cho từ lặp liền kề
 trong prose (bỏ comment, `$…$`, tên lệnh); issue hiện trong dialog Check for submission với
