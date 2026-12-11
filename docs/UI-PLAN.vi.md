@@ -763,8 +763,9 @@ hay presenter cửa sổ riêng.
 **TC15 local Git v1 (2026-12-11):** File → Version control… chạy `git` CLI cục bộ
 (status/init/commit) với `GIT_TERMINAL_PROMPT=0`; không push/pull/credential. Init chỉ khi bấm
 nút và engine đòi `confirmed: true`; commit chỉ commit những gì user đã stage, không `git add`
-tự động. Có engine test tạo repo tạm (bỏ qua khi máy không có git). Chưa có diff viewer,
-branch/history UI, ignore build artifacts hay remote.
+tự động. **History v1:** dialog đọc thêm 10 commit gần nhất (`git log` read-only, `%h %ad %s`);
+repo chưa có commit hiện “No commits yet”. Có engine test tạo repo tạm (bỏ qua khi máy không có
+git). Chưa có diff viewer, branch UI, ignore build artifacts hay remote.
 
 **TC17 MCP read-only v1 (2026-12-11):** crate `crates/mcp` + `typesetcraft-cli mcp <project>`
 phục vụ JSON-RPC newline-delimited: `initialize`/`ping`/`tools/list`/`tools/call` với ba tool
@@ -841,7 +842,7 @@ toàn bộ acceptance hay native QA.
 | TC12 | Line comment/folding/search, literal + regex replace có preview/transaction, custom snippets local; chưa multi-cursor/Vim, per-match chọn |
 | TC13 | Multi-file Report/Book, provenance/license, ZIP import, rendered first-page preview; chưa gallery thumbnail cache |
 | TC14 | Presenter fullscreen + page keys + notes theo SyncTeX frame, thumbnail overview; chưa overlay grouping/cửa sổ presenter riêng |
-| TC15 | Local Git status/init/commit qua `git` CLI, opt-in, chặn repo cha; chưa diff/branch/history/ignore/remote |
+| TC15 | Local Git status/init/commit + 10 commit gần nhất qua `git` CLI, opt-in, chặn repo cha; chưa diff/branch/ignore/remote |
 | TC16 | Comment local + quote anchor/stale marker, resolve/delete, jump tới line, lưu JSON; chưa anchor dời theo edit |
 | TC17 | MCP read-only stdio (project_info/list_files/search) + CLI; chưa write/build tool, permission roots/audit, GUI |
 | TC18 | Writing check local (từ lặp trong prose) trong preflight; spell local hiện có; chưa grammar/provider ngoài |

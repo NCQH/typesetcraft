@@ -77,6 +77,7 @@ pub(crate) enum AppDialog {
         available: bool,
         repository: bool,
         status: String,
+        history: String,
         message: String,
         focus: bool,
     },
@@ -1483,7 +1484,7 @@ impl AppDialog {
                     cancelled = true;
                 }
             }
-            AppDialog::Git { available, repository, status, message, focus } => {
+            AppDialog::Git { available, repository, status, history, message, focus } => {
                 if !*available {
                     ui.label(t("Git is not installed. Install it and reopen this dialog."));
                 } else if !*repository {
@@ -1496,6 +1497,11 @@ impl AppDialog {
                     crate::components::section_title(ui, t("Status"));
                     egui::ScrollArea::vertical().id_salt("git-status").max_height(240.0).show(ui, |ui| {
                         let text = if status.is_empty() { t("Working tree clean.") } else { status.as_str() };
+                        ui.add(egui::Label::new(egui::RichText::new(text).monospace().small()).wrap());
+                    });
+                    crate::components::section_title(ui, t("Recent commits"));
+                    egui::ScrollArea::vertical().id_salt("git-history").max_height(120.0).show(ui, |ui| {
+                        let text = if history.is_empty() { t("No commits yet.") } else { history.as_str() };
                         ui.add(egui::Label::new(egui::RichText::new(text).monospace().small()).wrap());
                     });
                     ui.label(t("Commit message"));

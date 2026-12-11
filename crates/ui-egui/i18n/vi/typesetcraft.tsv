@@ -674,6 +674,8 @@
 	Matches use a regular expression.	Kết quả khớp dùng biểu thức chính quy.
 	{count} cites	{count} trích dẫn
 	Citations in open files	Trích dẫn trong các tệp đang mở
+	Recent commits	Các lần commit gần đây
+	No commits yet.	Chưa có commit nào.
 	Headings…	Tiêu đề mục…
 	Section headings	Tiêu đề mục
 	Headings in {file}	Tiêu đề trong {file}

@@ -36,6 +36,18 @@ pub fn status(root: &Path) -> Result<String, String> {
     Ok(text)
 }
 
+/// Recent commits, newest first; read-only and bounded. A repository with no commits is empty.
+pub fn history(root: &Path, limit: usize) -> Result<String, String> {
+    let limit = format!("-{limit}");
+    let output = run(root, &["log", &limit, "--format=%h %ad %s", "--date=short"])?;
+    if output.status.success() {
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    } else {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        if stderr.contains("does not have any commits") { Ok(String::new()) } else { Err(stderr.trim().to_owned()) }
+    }
+}
+
 /// Create a repository at `root`; the caller has already asked the user.
 pub fn init(root: &Path) -> Result<String, String> {
     if is_repository(root) {
@@ -101,6 +113,7 @@ mod tests {
         let add = Command::new("git").args(["add", "main.tex"]).current_dir(dir.path()).output().unwrap();
         assert!(add.status.success());
         assert!(commit(dir.path(), "first").is_ok());
+        assert!(history(dir.path(), 10).unwrap().contains("first"));
         assert!(commit(dir.path(), "  ").is_err());
     }
 }
