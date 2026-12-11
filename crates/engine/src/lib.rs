@@ -1504,6 +1504,20 @@ impl Session {
                 issues.push(json!({ "kind": "writing", "file": relative, "line": line, "key": word }));
             }
         }
+        // Typesetting warnings from the last build already carry a file and line; they are the
+        // only overfull/underfull evidence the project has without a real validator.
+        for diagnostic in self.diagnostics() {
+            if diagnostic.severity == Severity::Warning
+                && (diagnostic.message.starts_with("Overfull ") || diagnostic.message.starts_with("Underfull "))
+            {
+                issues.push(json!({
+                    "kind": "typeset",
+                    "file": diagnostic.file,
+                    "line": diagnostic.line.unwrap_or(0),
+                    "key": diagnostic.message,
+                }));
+            }
+        }
         Ok(json!({ "issues": issues }))
     }
 

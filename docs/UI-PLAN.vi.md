@@ -818,8 +818,10 @@ hiện “moved”); có test store. Vẫn chưa theo dõi mọi lần gõ tay/m
 `project.preflight` trong engine: quét buffer mở/nguồn dự án, bỏ dòng comment, tìm `\cite*`
 thiếu key trong bibliography live, `\ref/\eqref/\autoref/\pageref/\cref` thiếu label, và
 `\includegraphics` (kể cả optional arg) thiếu file; mỗi issue có file:line bấm để mở. Dialog
-thêm cảnh báo PDF chưa current từ F01. Scanner là heuristic, câu chữ nói rõ không chứng minh
-PDF sẵn sàng nộp; chưa kiểm overfull box, font/PDF-UA/X hay validator thật.
+thêm cảnh báo PDF chưa current từ F01. **Typeset warnings:** preflight cũng gộp Overfull/Underfull
+từ diagnostics của lần build gần nhất (đã có file:line, cùng click để mở), vì đây là bằng chứng
+duy nhất về tràn lề khi chưa có validator. Scanner là heuristic, câu chữ nói rõ không chứng minh
+PDF sẵn sàng nộp; chưa kiểm font/PDF-UA/X, kích thước hay validator thật, và không tự build lại.
 
 ### Trạng thái triển khai §1.3 (2026-12-11)
 
@@ -846,7 +848,7 @@ toàn bộ acceptance hay native QA.
 | TC16 | Comment local + quote anchor/stale marker, resolve/delete, jump tới line, lưu JSON; chưa anchor dời theo edit |
 | TC17 | MCP read-only stdio (project_info/list_files/search) + CLI; chưa write/build tool, permission roots/audit, GUI |
 | TC18 | Writing check local (từ lặp trong prose) trong preflight; spell local hiện có; chưa grammar/provider ngoài |
-| TC19 | Preflight conservative (cite/ref/image) + stale-PDF row; chưa overfull/font/PDF-UA/X/validator thật |
+| TC19 | Preflight conservative (cite/ref/image) + stale-PDF row + Overfull/Underfull từ build gần nhất; chưa font/PDF-UA/X/validator thật |
 
 Các mục “chưa làm” ở trên là việc lớn hoặc phụ thuộc quyết định dependency/policy; chúng không
 được đánh dấu hoàn tất và không chặn reliability gate hiện tại.
