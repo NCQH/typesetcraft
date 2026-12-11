@@ -713,6 +713,11 @@ revert khi revision chưa đổi và buffer vẫn đúng `after`; rename citatio
 có undo một bước và stale-guard. Có test engine. Chưa Rope, chưa origin tags/position marks,
 UTF-16, external/AI origins hay undo chung với editor.
 
+**TC03 frame harness (2026-12-12):** test bỏ qua `editor_frame_timing` đo frame toàn app ở
+5k/50k/100k dòng (đổi bằng `TYPESETCRAFT_PERF_LINES`), và `TYPESETCRAFT_PERF_GATE=1` fail khi
+typing p95 > 4 ms. Số dev-profile 5k hiện tại: TextEdit p95 7.5 ms, line editor 4.1 ms — chưa
+phải kết quả gate vì gate cần bản release. Chưa có baseline Rope hoặc số 50k/100k trên máy này.
+
 **TC11 rename v1 (2026-12-11):** panel Bibliography có Rename… cho từng key; engine
 `bib.rename.preview/apply` chỉ đổi token trong lệnh cite của **buffer đang mở** (bỏ comment,
 giữ `\ref` và text khác), chặn key mới trùng hoặc chứa space/comma/brace, preview trước và

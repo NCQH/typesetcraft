@@ -855,17 +855,26 @@ fn pdf_at_400_percent_respects_the_texture_size_limit() {
     assert!(crate::snapshots::render(&mut harness).is_some() || std::env::var_os("REQUIRE_SNAPSHOTS").is_none());
 }
 
-/// Prints what whole app frames cost in a 5,000-line document: idle, typing and scrolling.
+/// Prints what whole app frames cost at 5k, 50k and 100k lines: idle, typing and scrolling.
+/// `TYPESETCRAFT_PERF_LINES=5000,50000` picks sizes; `TYPESETCRAFT_PERF_GATE=1` fails when typing
+/// p95 exceeds the 4 ms budget (run in release, as the plan's gate requires).
 /// `cargo test --release -p typesetcraft-ui-egui editor_frame_timing -- --ignored --nocapture`
 #[test]
 #[ignore = "timing report, not a check"]
 fn editor_frame_timing() {
-    for line_editor in [false, true] {
-        editor_frame_timing_with(line_editor);
+    let sizes: Vec<usize> = std::env::var("TYPESETCRAFT_PERF_LINES")
+        .ok()
+        .map(|value| value.split(',').filter_map(|part| part.trim().parse().ok()).filter(|lines| *lines >= 100).collect())
+        .filter(|sizes: &Vec<usize>| !sizes.is_empty())
+        .unwrap_or_else(|| vec![5_000, 50_000, 100_000]);
+    for lines in sizes {
+        for line_editor in [false, true] {
+            editor_frame_timing_with(line_editor, lines);
+        }
     }
 }
 
-fn editor_frame_timing_with(line_editor: bool) {
+fn editor_frame_timing_with(line_editor: bool, lines: usize) {
     let ctx = crate::fonts::test_context();
     crate::theme::install(&ctx);
     let copy = sample_copy();
@@ -880,10 +889,10 @@ fn editor_frame_timing_with(line_editor: bool) {
     }
     let dense = "\\section{Result} Equation~\\eqref{eq:energy} follows $E = mc^2$ % note\n";
     let prose = "This paragraph cites \\cite{knuth84} and keeps writing ordinary prose here.\n";
-    let text: String = (0..5000).map(|line| if line % 5 == 0 { dense } else { prose }).collect();
+    let text: String = (0..lines).map(|line| if line % 5 == 0 { dense } else { prose }).collect();
     let doc = app.session.active_document_mut().unwrap();
     doc.text = text;
-    app.editor_cursor = Some((doc.path.clone(), 2500 * 70));
+    app.editor_cursor = Some((doc.path.clone(), (lines / 2) * 70));
     let mut frame = eframe::Frame::_new_kittest();
     let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0));
     let mut run = |app: &mut TypesetCraftApp, events: Vec<egui::Event>| {
@@ -922,7 +931,11 @@ fn editor_frame_timing_with(line_editor: bool) {
             .collect(),
     );
     let editor = if line_editor { "line editor" } else { "TextEdit" };
-    println!("5000-line editor frame, {editor}, wrap {wrap} (median, p95 of 100): idle {idle:?}, typing {typing:?}, scrolling {scroll:?}");
+    println!("{lines}-line editor frame, {editor}, wrap {wrap} (median, p95 of 100): idle {idle:?}, typing {typing:?}, scrolling {scroll:?}");
+    if std::env::var_os("TYPESETCRAFT_PERF_GATE").is_some() {
+        let p95_ms = typing.1.as_secs_f64() * 1000.0;
+        assert!(p95_ms <= 4.0, "typing p95 {p95_ms:.2} ms exceeds the 4 ms frame gate at {lines} lines ({editor})");
+    }
 }
 
 #[test]
