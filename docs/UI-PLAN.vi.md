@@ -819,7 +819,7 @@ toàn bộ acceptance hay native QA.
 | TC02 | Increment: engine Save chặn overwrite; UI ED-01 detect/compare/conflict/clean reload. Three-way merge v2 chưa làm |
 | TC03 | Transaction lite: revision + before/after + undo một bước (rename dùng). Chưa Rope, marks, origin tags, UTF-16, migration editor |
 | TC04 | Cross-file completion/definition + semantic hover/definition + dialog Symbol info; chưa hover-theo-chuột/provider adapter ngoài |
-| TC05 | POC chưa chạy: permission chạy external code bị chặn và TeX Live local 2023 < yêu cầu 2025/2026; API/docs đã kiểm, chưa thêm dependency |
+| TC05 | POC minimal do user chạy: cold 54.7 s (format 52.2 s), warm 625.5 ms, 0 diagnostics, PDF 32,825 B, 137 package không copyleft; TeX Live 2023 là cấu hình không hỗ trợ. Chưa worker/cancel/templates/security; chưa thêm dependency |
 | TC06 | Heading/table-cell structured edits theo byte range + transaction, randomized range/fuzz test; chưa roundtrip Visual, math/graphic structured edit |
 | TC07 | Insert-only Table designer + sửa cell bảng có sẵn theo byte range (v1); chưa thêm/xoá hàng/cột, alignment/booktabs editor |
 | TC08 | Insert-only Equation designer (ED-02); chưa live preview trong dialog |
@@ -845,7 +845,8 @@ Các mục “chưa làm” ở trên là việc lớn hoặc phụ thuộc quy�
    spike Rope và migration có gate theo TC03 ở trên. Chọn một structured edit (heading hoặc
    table cell), thêm một runnable regression rồi mới mở rộng.
    Provider/license research có thể song song nếu không lấy nguồn lực release gate; TC05 đã
-   xác minh license gốc CC0, tiếp tục dependency/NOTICE review và external-worker design trước POC.
+   xác minh license gốc CC0 và chạy POC minimal, còn worker/cancel/templates/security review
+   trước mọi quyết định production.
 3. **Academic productivity:** TC07/08/09/10/11; TC12/13 chia nhỏ theo nhu cầu, không bắt buộc
    hoàn tất Rope hoặc TC05. Rename đa file cần cross-file coordination riêng; stable review
    anchors cần transaction tracking, không cần Git.
