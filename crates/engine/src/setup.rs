@@ -127,7 +127,7 @@ impl Session {
     }
 
     /// Whether no cancelled worker is still running.
-    fn setup_stopped(&mut self) -> bool {
+    pub(crate) fn setup_stopped(&mut self) -> bool {
         let Some(job) = &self.setup_stopping else { return true };
         let finished = loop {
             match job.rx.try_recv() {
@@ -138,6 +138,8 @@ impl Session {
         };
         if finished {
             self.setup_stopping = None;
+            // Completion may have won the cancellation race, or rollback changed paths.
+            self.toolchain = None;
         }
         finished
     }
@@ -175,12 +177,16 @@ mod tests {
         assert_eq!(session.execute("toolchain.setup.cancel", &json!({})).unwrap(), json!({ "cancelling": true }));
         assert!(cancel.load(Ordering::Relaxed));
         assert!(!session.setup_running());
+        let build = session.start_build(true);
+        assert!(matches!(&build, Err(EngineError::Io(message)) if message.contains("finishes stopping")), "{build:?}");
         let refused = session.execute("toolchain.setup.install", &json!({ "component": "typst", "confirmed": true }));
         assert!(matches!(&refused, Err(EngineError::Io(message)) if message.contains("still stopping")), "{refused:?}");
         tx.send(Message::Progress(Progress { stage: typesetcraft_setup::Stage::Downloading, done: 1, total: 2 })).unwrap();
         assert!(!session.setup_stopped());
+        session.toolchain = Some(typesetcraft_build::Toolchain::detect());
         tx.send(Message::Done(Err("cancelled".into()))).unwrap();
         assert!(session.setup_stopped());
+        assert!(session.toolchain.is_none());
         assert!(session.setup_stopping.is_none());
     }
 }

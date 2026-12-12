@@ -10,6 +10,7 @@ default-run = "typesetcraft"
 
 [dependencies]
 typesetcraft-ui-egui.workspace = true
+typesetcraft-tex.workspace = true
 eframe.workspace = true
 egui.workspace = true
 

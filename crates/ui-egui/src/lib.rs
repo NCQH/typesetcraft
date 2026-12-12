@@ -8,9 +8,11 @@
 mod ai_flow;
 mod app_dialogs;
 mod bibliography;
+mod comments_store;
 mod completion;
 mod components;
 mod dashboard;
+mod designers;
 mod dialogs;
 mod diff;
 mod editor;
@@ -21,6 +23,7 @@ mod highlight;
 mod history_view;
 mod i18n;
 mod icons;
+mod lifecycle;
 pub use icons::window_icon;
 mod line_editor;
 mod math_preview;
@@ -37,6 +40,7 @@ mod setup_view;
 mod shell;
 #[cfg(test)]
 mod snapshots;
+mod snippets_store;
 #[cfg(test)]
 mod tests;
 mod text_index;
@@ -49,7 +53,7 @@ mod widgets;
 mod workspace;
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap},
     io::Write,
     path::{Path, PathBuf},
     sync::Arc,
@@ -157,9 +161,14 @@ const REPORT_TEMPLATE: &str = r"\documentclass{report}
 \maketitle
 \tableofcontents
 \chapter{Introduction}
-Start writing here.
+\input{sections/introduction}
+\chapter{Method}
+\input{sections/method}
 \end{document}
 ";
+/// Report files beyond the main document; the main `\input`s them.
+const REPORT_FILES: &[(&str, &str)] =
+    &[("sections/introduction.tex", "Start writing here.\n"), ("sections/method.tex", "Describe the method here.\n")];
 const LETTER_TEMPLATE: &str = r"\documentclass{letter}
 \signature{Your name}
 \address{Your address}
@@ -208,10 +217,13 @@ const BOOK_TEMPLATE: &str = r"\documentclass{book}
 
 \mainmatter
 \chapter{Introduction}
-Start writing here.
+\input{chapters/introduction}
+\chapter{Method}
+\input{chapters/method}
 
 \end{document}
 ";
+const BOOK_FILES: &[(&str, &str)] = &[("chapters/introduction.tex", "Start writing here.\n"), ("chapters/method.tex", "Describe the method.\n")];
 const TYPST_LETTER_TEMPLATE: &str = r#"#set page(paper: "a4", margin: 2.5cm)
 #set text(size: 11pt)
 
@@ -229,7 +241,7 @@ Sincerely, \
 Your name
 "#;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum TemplateKind {
     Article,
     Report,
@@ -284,6 +296,21 @@ impl TemplateKind {
             Self::TypstReport => TYPST_REPORT_TEMPLATE,
             Self::TypstLetter => TYPST_LETTER_TEMPLATE,
         }
+    }
+
+    /// Extra project-relative files a template writes beside its main document.
+    fn files(self) -> &'static [(&'static str, &'static str)] {
+        match self {
+            Self::Report => REPORT_FILES,
+            Self::Book => BOOK_FILES,
+            _ => &[],
+        }
+    }
+
+    /// Where the template came from and the terms it is offered under. Every built-in template
+    /// is written for this repository; no publisher or third-party asset is bundled.
+    fn provenance(self) -> &'static str {
+        crate::i18n::t("Original TypesetCraft template · MIT OR Apache-2.0")
     }
 }
 
@@ -548,6 +575,9 @@ enum Confirmation {
     BuildDirty,
     BuildTrust { save: bool },
     ExportStalePdf,
+    RenameCitation { from: String, to: String, files: String, total: usize },
+    ReplaceInProject { query: String, replacement: String, regex: bool, files: String, total: usize },
+    PreviewTemplate(TemplateKind),
 }
 
 struct Pending {
@@ -568,6 +598,8 @@ pub struct TypesetCraftApp {
     recovery_error: Option<String>,
     quit_approved: bool,
     build_trusted: bool,
+    /// Opt-in: the next build uses the experimental retex backend instead of the external one.
+    build_retex: bool,
     pdf: PdfPane,
     tree: Option<FileTree>,
     show_left: bool,
@@ -599,7 +631,23 @@ pub struct TypesetCraftApp {
     show_breadcrumbs: bool,
     equation_preview: bool,
     math_preview: math_preview::MathPreview,
+    /// The Equation designer's own preview, kept apart from the cursor card's state.
+    equation_designer_preview: math_preview::MathPreview,
+    /// First-page textures for templates previewed in this session; the content is baked in.
+    template_previews: HashMap<TemplateKind, egui::TextureHandle>,
+    /// Comment anchors follow manual typing after it settles, not just structured transactions.
+    comments_revision: u64,
+    comments_due: Option<Instant>,
+    /// The token under the mouse, after it rests there, and the citation/label text for it.
+    hover_key: Option<(PathBuf, usize)>,
+    hover_since: Option<Instant>,
+    hover_semantic: Option<String>,
     pane_layout: PaneLayout,
+    /// Full-window PDF presentation; Escape returns to the previous layout.
+    presenting: bool,
+    /// Presenter notes for the frame mapped to the visible PDF page, when available.
+    slide_notes: Option<String>,
+    presenting_return: Option<(PaneLayout, RightTab)>,
     editor_font_size: f32,
     halt_on_error: bool,
     draft_mode: bool,
@@ -624,6 +672,12 @@ pub struct TypesetCraftApp {
     pdf_freshness_checked: Option<Instant>,
     pdf_freshness_due: Option<Instant>,
     bib_search: String,
+    /// 0 key, 1 year (newest first), 2 title.
+    bib_sort: u8,
+    /// Citation counts per key in the open buffers, refreshed at most once a second.
+    bib_usage: HashMap<String, u64>,
+    bib_usage_revision: Option<u64>,
+    bib_usage_at: Option<Instant>,
     cite_open: bool,
     cite_query: String,
     cursor_char: usize,
@@ -663,6 +717,10 @@ pub struct TypesetCraftApp {
     recovery_autosave: std::collections::HashSet<PathBuf>,
     /// The last failed save and when it was reported, so a hidden toast is reported later.
     workspace_error: Option<(String, Instant)>,
+    /// Background poll for source files changed outside the app; bounded, not per frame.
+    external_check_due: Option<Instant>,
+    /// Dirty files whose disk change was already announced, so one change is one toast.
+    external_notified: std::collections::HashSet<PathBuf>,
     /// Recent input, so the one settle checkpoint is scheduled without an idle wake loop.
     workspace_active: Option<Instant>,
     /// An unreadable snapshot is preserved by not writing over it this session.
@@ -783,6 +841,7 @@ impl TypesetCraftApp {
             recovery_error: None,
             quit_approved: false,
             build_trusted: false,
+            build_retex: false,
             pdf: PdfPane::new(),
             tree: None,
             show_left: true,
@@ -799,7 +858,17 @@ impl TypesetCraftApp {
             show_breadcrumbs: true,
             equation_preview: true,
             math_preview: math_preview::MathPreview::default(),
+            equation_designer_preview: math_preview::MathPreview::default(),
+            template_previews: HashMap::new(),
+            comments_revision: 0,
+            comments_due: None,
+            hover_key: None,
+            hover_since: None,
+            hover_semantic: None,
             pane_layout: PaneLayout::Split,
+            presenting: false,
+            slide_notes: None,
+            presenting_return: None,
             editor_font_size: 13.0,
             halt_on_error: false,
             draft_mode: false,
@@ -822,6 +891,10 @@ impl TypesetCraftApp {
             pdf_freshness_checked: None,
             pdf_freshness_due: None,
             bib_search: String::new(),
+            bib_sort: 0,
+            bib_usage: HashMap::new(),
+            bib_usage_revision: None,
+            bib_usage_at: None,
             cite_open: false,
             cite_query: String::new(),
             cursor_char: 0,
@@ -857,6 +930,8 @@ impl TypesetCraftApp {
             recovery_tabs: Default::default(),
             recovery_autosave: Default::default(),
             workspace_error: None,
+            external_check_due: None,
+            external_notified: std::collections::HashSet::new(),
             workspace_active: None,
             workspace_write_blocked: false,
             workspace_pdf_pending: None,
@@ -1016,7 +1091,8 @@ impl TypesetCraftApp {
         drafts.sort_by(|a, b| a.path.cmp(&b.path));
         drafts.truncate(64);
         let snapshot = workspace::Snapshot {
-            version: 1,
+            version: 2,
+            identity: workspace::identity_of(project.root()),
             root: project.root().to_path_buf(),
             main: PathBuf::from(project.main_relative()),
             tabs: self
@@ -1217,6 +1293,18 @@ impl TypesetCraftApp {
         if let Some(error) = error {
             self.notify_error(error.to_string());
         }
+    }
+
+    fn return_to_editor(&mut self) {
+        let Some(main) = self.session.project().map(|project| project.main().to_path_buf()) else { return };
+        self.refresh_project_scan();
+        if self.session.documents().is_empty() {
+            match self.session.open_file(&main) {
+                Ok(_) => self.activate_document(),
+                Err(error) => self.notify_error(error.to_string()),
+            }
+        }
+        self.screen = Screen::Editor;
     }
 
     fn resume_project(&mut self, root: &Path, main: Option<&Path>) -> bool {
@@ -1532,15 +1620,15 @@ impl TypesetCraftApp {
 
     fn show_dashboard_screen(&mut self, ui: &mut Ui) {
         // As in the editor: a confirmation disables the screen behind it, not its own buttons.
-        let blocked = self.pending.is_some() || self.quit_approved;
-        let can_resume = self.session.project().is_some();
+        let blocked = self.lifecycle_blocked();
+        let active_root = self.session.project().map(|project| project.root().to_path_buf());
         let (dashboard, store, store_error) = (&mut self.dashboard, &mut self.store, self.store_error.as_deref());
         let action = ui
             .scope(|ui| {
                 if blocked {
                     ui.disable();
                 }
-                dashboard.show(ui, store, store_error, can_resume)
+                dashboard.show(ui, store, store_error, active_root.as_deref())
             })
             .inner;
         if let Some(action) = action {
@@ -1554,7 +1642,7 @@ impl TypesetCraftApp {
                 dashboard::DashboardAction::NewFromTemplateKind(template) => self.show_new_project_dialog(ui.ctx(), template),
                 dashboard::DashboardAction::ImportProject => self.show_project_dialog(ui.ctx()),
                 dashboard::DashboardAction::OpenSample => self.show_sample(ui.ctx()),
-                dashboard::DashboardAction::Resume => self.screen = Screen::Editor,
+                dashboard::DashboardAction::Resume => self.return_to_editor(),
                 dashboard::DashboardAction::About => self.about_open = true,
                 dashboard::DashboardAction::Shortcuts => self.shortcuts_open = true,
                 dashboard::DashboardAction::InstallCompilers => self.open_setup(None),
@@ -1666,7 +1754,7 @@ impl TypesetCraftApp {
     }
 
     fn build(&mut self, ctx: &egui::Context) {
-        if self.pending.is_some() || self.quit_approved || self.session.project().is_none() {
+        if self.lifecycle_blocked() || self.session.project().is_none() {
             return;
         }
         if self.any_dirty() {
@@ -1687,8 +1775,8 @@ impl TypesetCraftApp {
     fn run_build(&mut self) {
         // Capture before the compiler starts: a save during the build must leave the PDF Outdated.
         let fingerprint = self.session.project().map(pdf_pane::pdf_fingerprint);
-        self.pdf_build_fingerprint = None;
-        match self.session.execute("build.run", &serde_json::json!({ "trusted": self.build_trusted })) {
+        let backend = if self.build_retex { "retex" } else { "external" };
+        match self.session.execute("build.run", &serde_json::json!({ "trusted": self.build_trusted, "backend": backend })) {
             Ok(_) => {
                 self.pdf_build_fingerprint = fingerprint;
                 self.notify(self.session.status().label());
@@ -1700,7 +1788,13 @@ impl TypesetCraftApp {
                     typesetcraft_engine::EngineError::Build(typesetcraft_build::BuildError::NoEngine) => Some("tinytex"),
                     _ => None,
                 };
-                self.notify_error(error.to_string());
+                let message = match &error {
+                    typesetcraft_engine::EngineError::Io(message) if message == "wait until the cancelled compiler install finishes stopping" => {
+                        i18n::t("Wait until the cancelled compiler install finishes stopping.").to_string()
+                    }
+                    _ => error.to_string(),
+                };
+                self.notify_error(message);
                 if let Some(component) = missing {
                     self.open_setup(Some(component));
                 }
@@ -1969,6 +2063,7 @@ impl eframe::App for TypesetCraftApp {
 
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_build(ctx);
+        self.poll_external_changes(ctx);
         self.checkpoint_recovery(ctx);
         if ctx.input(|input| input.viewport().close_requested()) {
             self.request_release(ctx, Release::Quit);

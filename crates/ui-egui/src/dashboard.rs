@@ -3,7 +3,11 @@
 //! The dashboard only reads and mutates [`ProjectStore`] metadata. Archive, trash and remove
 //! change registry flags or entries; project files on disk are never touched.
 
-use std::{collections::BTreeSet, io, path::PathBuf};
+use std::{
+    collections::BTreeSet,
+    io,
+    path::{Path, PathBuf},
+};
 
 use egui::{Grid, Key, RichText, Ui};
 use typesetcraft_project::{ProjectRecord, ProjectStore};
@@ -28,6 +32,7 @@ pub(crate) enum DashboardAction {
 enum Section {
     #[default]
     All,
+    Favorites,
     Templates,
     Workspace,
     Archive,
@@ -38,6 +43,7 @@ impl Section {
     fn label(self) -> &'static str {
         match self {
             Self::All => "All projects",
+            Self::Favorites => "Favorites",
             Self::Templates => "Templates",
             Self::Workspace => "Workspace",
             Self::Archive => "Archive",
@@ -48,6 +54,7 @@ impl Section {
     fn icon(self) -> &'static str {
         match self {
             Self::All => crate::icons::FILE,
+            Self::Favorites => crate::icons::FAVORITE,
             Self::Templates => crate::icons::TEMPLATE,
             Self::Workspace => crate::icons::FOLDER_OPEN,
             Self::Archive => crate::icons::ARCHIVE,
@@ -55,7 +62,7 @@ impl Section {
         }
     }
 
-    const ALL: [Self; 5] = [Self::All, Self::Templates, Self::Workspace, Self::Archive, Self::Trash];
+    const ALL: [Self; 6] = [Self::All, Self::Favorites, Self::Templates, Self::Workspace, Self::Archive, Self::Trash];
 }
 
 struct Status {
@@ -80,6 +87,7 @@ enum RowAction {
     Open(PathBuf),
     Rename(String, String),
     AddTag(String),
+    Favorite(String, bool),
     Archive(String, bool),
     Trash(String, bool),
     Remove(String, String),
@@ -125,13 +133,15 @@ impl DashboardState {
         ui: &mut Ui,
         store: &mut Option<ProjectStore>,
         store_error: Option<&str>,
-        can_resume: bool,
+        active_root: Option<&Path>,
     ) -> Option<DashboardAction> {
         self.refresh_if_needed(store);
         if self.thumbnails.cache.is_none() {
             self.thumbnails.cache = crate::recovery_directory().map(|recovery| recovery.with_file_name("thumbnails"));
         }
         self.thumbnails.update(ui.ctx());
+        let can_resume = active_root
+            .is_some_and(|root| store.as_ref().and_then(|store| store.list().iter().find(|record| record.root == root)).is_none_or(can_open));
         let mut action = None;
         egui::Panel::top("typesetcraft-dashboard-top").show(ui, |ui| {
             self.top_bar(ui, &mut action);
@@ -154,7 +164,7 @@ impl DashboardState {
                     ui.add_space(margin);
                     ui.vertical(|ui| {
                         ui.set_width(width);
-                        self.main(ui, store, store_error, &mut action);
+                        self.main(ui, store, store_error, active_root, &mut action);
                     });
                 });
             });
@@ -327,7 +337,14 @@ impl DashboardState {
         enter
     }
 
-    fn main(&mut self, ui: &mut Ui, store: &mut Option<ProjectStore>, store_error: Option<&str>, action: &mut Option<DashboardAction>) {
+    fn main(
+        &mut self,
+        ui: &mut Ui,
+        store: &mut Option<ProjectStore>,
+        store_error: Option<&str>,
+        active_root: Option<&Path>,
+        action: &mut Option<DashboardAction>,
+    ) {
         if ui.input(|input| input.key_pressed(Key::Slash)) || ui.input(|input| input.modifiers.command && input.key_pressed(Key::F)) {
             self.focus_search = true;
         }
@@ -387,15 +404,22 @@ impl DashboardState {
             *action = Some(DashboardAction::Open { root: rows[0].root.clone() });
         }
 
-        let mut bulk_archive = false;
-        let mut bulk_trash = false;
+        let mut bulk = None;
         if !self.selected.is_empty() {
             ui.horizontal_wrapped(|ui| {
                 ui.label(crate::i18n::tf("{count} selected", &[("count", &self.selected.len().to_string())]));
                 let density = components::Density::Compact;
-                bulk_archive =
-                    components::button_with(ui, crate::i18n::t("Archive selected"), components::Kind::Secondary, None, density, true).clicked();
-                bulk_trash = components::button_with(ui, crate::i18n::t("Trash selected"), components::Kind::Danger, None, density, true).clicked();
+                for action in bulk_actions(self.section, &rows, &self.selected) {
+                    let (label, kind) = match action {
+                        BulkAction::Archive => ("Archive selected", components::Kind::Secondary),
+                        BulkAction::Unarchive => ("Unarchive selected", components::Kind::Secondary),
+                        BulkAction::Trash => ("Trash selected", components::Kind::Danger),
+                        BulkAction::Restore => ("Restore selected", components::Kind::Secondary),
+                    };
+                    if components::button_with(ui, crate::i18n::t(label), kind, None, density, true).clicked() {
+                        bulk = Some(action);
+                    }
+                }
                 if components::button_with(ui, crate::i18n::t("Clear selection"), components::Kind::Ghost, None, density, true).clicked() {
                     self.selected.clear();
                 }
@@ -410,6 +434,7 @@ impl DashboardState {
             let (icon, title, body) = match self.section {
                 _ if filtered => (crate::icons::SEARCH, "No projects match", "Try another search or tag."),
                 Section::Archive => (crate::icons::ARCHIVE, "No archived projects", "Projects you archive appear here."),
+                Section::Favorites => (crate::icons::FAVORITE, "No favorite projects", "Projects you bookmark appear here."),
                 Section::Trash => (crate::icons::TRASH, "Trash is empty", "Projects you move to the trash appear here."),
                 _ if has_records => (crate::icons::FOLDER, "No projects match", "Create a project, import a folder, or open the sample."),
                 _ => (crate::icons::FOLDER, "No projects yet", "Create a project, import a folder, or open the sample."),
@@ -482,7 +507,7 @@ impl DashboardState {
                         let y = ui.cursor().top();
                         separators.push(y);
 
-                        for record in rows {
+                        for record in &rows {
                             let mut checked = self.selected.contains(&record.id);
                             let mut row_action = None;
                             let row_top = ui.cursor().top();
@@ -537,19 +562,19 @@ impl DashboardState {
                                     ui.add_space((row_height - 18.0 - 2.0 - 16.0) / 2.0);
                                     ui.horizontal_wrapped(|ui| {
                                         let title = ui.add_enabled(
-                                            can_open(&record),
+                                            can_open(record),
                                             egui::Label::new(
                                                 RichText::new(&record.title).strong().family(semibold.clone()).color(tokens.text_primary),
                                             )
                                             .sense(egui::Sense::click()),
                                         );
-                                        title.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, can_open(&record), &record.title));
+                                        title.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, can_open(record), &record.title));
                                         ui.ctx().accesskit_node_builder(title.id, |node| {
                                             node.set_label(crate::i18n::tf("Open {title}", &[("title", &record.title)]))
                                         });
                                         title.clone().on_hover_text(record.root.display().to_string());
                                         let enter = title.has_focus() && ui.input(|input| input.key_pressed(Key::Enter));
-                                        if can_open(&record) && (title.clicked() || enter) {
+                                        if can_open(record) && (title.clicked() || enter) {
                                             row_action = Some(RowAction::Open(record.root.clone()));
                                         }
                                         for tag in &record.tags {
@@ -590,7 +615,7 @@ impl DashboardState {
                                 );
                                 let menu = crate::components::menu_for(&actions_button).show(|ui| {
                                     let mut chosen = None;
-                                    if components::menu_item(ui, crate::i18n::t("Open"), can_open(&record)).clicked() {
+                                    if components::menu_item(ui, crate::i18n::t("Open"), can_open(record)).clicked() {
                                         chosen = Some(RowAction::Open(record.root.clone()));
                                         ui.close();
                                     }
@@ -600,6 +625,11 @@ impl DashboardState {
                                     }
                                     if components::menu_item(ui, crate::i18n::t("Add tag…"), true).clicked() {
                                         chosen = Some(RowAction::AddTag(record.id.clone()));
+                                        ui.close();
+                                    }
+                                    let favorite = if record.favorite { "Remove from favorites" } else { "Add to favorites" };
+                                    if components::menu_item(ui, crate::i18n::t(favorite), true).clicked() {
+                                        chosen = Some(RowAction::Favorite(record.id.clone(), !record.favorite));
                                         ui.close();
                                     }
                                     if record.archived {
@@ -677,6 +707,10 @@ impl DashboardState {
                 RowAction::AddTag(id) => {
                     self.edit = Some(Edit { id, kind: EditKind::AddTag, text: String::new(), focus: true });
                 }
+                RowAction::Favorite(id, favorite) => {
+                    let saved = crate::i18n::t(if favorite { "Project added to Favorites." } else { "Project removed from Favorites." });
+                    self.mutate(store, saved, |store| store.set_favorite(&id, favorite));
+                }
                 RowAction::Archive(id, archived) => {
                     let saved = crate::i18n::t(if archived {
                         "Project archived. Files were not changed."
@@ -688,27 +722,34 @@ impl DashboardState {
                 RowAction::Trash(id, trashed) => {
                     let saved =
                         crate::i18n::t(if trashed { "Project moved to Trash. Files were not deleted." } else { "Project restored from Trash." });
-                    self.mutate(store, saved, |store| store.set_trashed(&id, trashed));
+                    self.mutate(store, saved, |store| {
+                        guard_active_trash(store, std::iter::once(id.as_str()), trashed, active_root)?;
+                        store.set_trashed(&id, trashed)
+                    });
                 }
                 RowAction::Remove(id, title) => self.confirm_remove = Some((id, title)),
                 RowAction::Locate(id) => self.locate(store, &id),
             }
         }
 
-        if bulk_archive || bulk_trash {
-            let ids: Vec<String> = self.selected.iter().cloned().collect();
-            let count = ids.len();
-            let saved = if bulk_archive {
-                format!("Archived {count} selected project(s). Files were not changed.")
-            } else {
-                format!("Moved {count} selected project(s) to Trash. Files were not deleted.")
+        if let Some(bulk) = bulk {
+            let applicable: Vec<String> =
+                rows.iter().filter(|record| self.selected.contains(&record.id) && bulk.applies(record)).map(|record| record.id.clone()).collect();
+            let count = applicable.len();
+            let saved = match bulk {
+                BulkAction::Archive => format!("Archived {count} selected project(s). Files were not changed."),
+                BulkAction::Unarchive => format!("Unarchived {count} selected project(s). Files were not changed."),
+                BulkAction::Trash => format!("Moved {count} selected project(s) to Trash. Files were not deleted."),
+                BulkAction::Restore => format!("Restored {count} selected project(s) from Trash."),
             };
             self.mutate(store, &saved, move |store| {
-                for id in &ids {
-                    if bulk_archive {
-                        store.set_archived(id, true)?;
-                    } else {
-                        store.set_trashed(id, true)?;
+                guard_active_trash(store, applicable.iter().map(String::as_str), bulk == BulkAction::Trash, active_root)?;
+                for id in &applicable {
+                    match bulk {
+                        BulkAction::Archive => store.set_archived(id, true)?,
+                        BulkAction::Unarchive => store.set_archived(id, false)?,
+                        BulkAction::Trash => store.set_trashed(id, true)?,
+                        BulkAction::Restore => store.set_trashed(id, false)?,
                     }
                 }
                 Ok(())
@@ -851,14 +892,65 @@ fn nav_item(ui: &mut Ui, icon: &'static str, text: &str, selected: bool) -> egui
     crate::widgets::row(ui, crate::widgets::Row::new(text).icon(icon).selected(selected)).response
 }
 
+// ponytail: block Trash while a session is open; a future close-and-trash flow must use the close guard.
+fn guard_active_trash<'a>(store: &ProjectStore, ids: impl IntoIterator<Item = &'a str>, trashed: bool, active_root: Option<&Path>) -> io::Result<()> {
+    if trashed && ids.into_iter().any(|id| store.get(id).is_some_and(|record| Some(record.root.as_path()) == active_root)) {
+        return Err(io::Error::other(crate::i18n::t("Close the open project before moving it to Trash.")));
+    }
+    Ok(())
+}
+
 fn can_open(record: &ProjectRecord) -> bool {
     !record.missing && !record.trashed
+}
+
+/// A bulk action the current section offers for the selected records.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BulkAction {
+    Archive,
+    Unarchive,
+    Trash,
+    Restore,
+}
+
+impl BulkAction {
+    /// Mixed selections only change the records the action applies to.
+    fn applies(self, record: &ProjectRecord) -> bool {
+        match self {
+            BulkAction::Archive => !record.archived && !record.trashed,
+            BulkAction::Unarchive => record.archived,
+            BulkAction::Trash => !record.trashed,
+            BulkAction::Restore => record.trashed,
+        }
+    }
+}
+
+fn bulk_actions(section: Section, rows: &[ProjectRecord], selected: &BTreeSet<String>) -> Vec<BulkAction> {
+    let records: Vec<&ProjectRecord> = rows.iter().filter(|record| selected.contains(&record.id)).collect();
+    match section {
+        Section::Trash => records.iter().any(|record| record.trashed).then_some(BulkAction::Restore).into_iter().collect(),
+        Section::Archive => records.iter().any(|record| record.archived).then_some(BulkAction::Unarchive).into_iter().collect(),
+        _ => {
+            let mut actions = Vec::new();
+            if records.iter().any(|record| BulkAction::Archive.applies(record)) {
+                actions.push(BulkAction::Archive);
+            }
+            if records.iter().any(|record| BulkAction::Unarchive.applies(record)) {
+                actions.push(BulkAction::Unarchive);
+            }
+            if records.iter().any(|record| BulkAction::Trash.applies(record)) {
+                actions.push(BulkAction::Trash);
+            }
+            actions
+        }
+    }
 }
 
 fn record_matches(record: &ProjectRecord, section: Section, tag: Option<&str>, query: &str) -> bool {
     let in_section = match section {
         // All is the library minus the trash; Archive is the archived subset of it.
         Section::All => !record.trashed,
+        Section::Favorites => record.favorite && !record.trashed,
         Section::Templates => false,
         Section::Workspace => !record.archived && can_open(record),
         Section::Archive => record.archived && !record.trashed,
@@ -984,6 +1076,7 @@ mod tests {
             main: None,
             title: title.into(),
             tags: tags.iter().map(|tag| (*tag).to_string()).collect(),
+            favorite: false,
             owner: "You".into(),
             created_at: 0,
             modified_at: 0,
@@ -992,6 +1085,120 @@ mod tests {
             trashed,
             missing,
         }
+    }
+
+    #[test]
+    fn favorites_follow_the_registry_flag_and_hide_trash() {
+        let mut paper = record("Paper", &[], false, false, false);
+        let other = record("Other", &[], false, false, false);
+        assert!(!record_matches(&paper, Section::Favorites, None, ""));
+        paper.favorite = true;
+        assert!(record_matches(&paper, Section::Favorites, None, ""));
+        assert!(!record_matches(&other, Section::Favorites, None, ""));
+        let mut binned = record("Bin", &[], false, true, false);
+        binned.favorite = true;
+        assert!(!record_matches(&binned, Section::Favorites, None, ""));
+    }
+
+    #[test]
+    fn bulk_actions_follow_section_and_record_state() {
+        let paper = record("Paper", &[], false, false, false);
+        let archived = record("Archived", &[], true, false, false);
+        let trashed = record("Trashed", &[], false, true, false);
+        let rows = vec![paper.clone(), archived.clone()];
+        let selected: BTreeSet<String> = rows.iter().map(|record| record.id.clone()).collect();
+        assert_eq!(bulk_actions(Section::All, &rows, &selected), vec![BulkAction::Archive, BulkAction::Unarchive, BulkAction::Trash]);
+        assert_eq!(bulk_actions(Section::Archive, &rows, &selected), vec![BulkAction::Unarchive]);
+        let only_trashed: BTreeSet<String> = [trashed.id.clone()].into_iter().collect();
+        assert_eq!(bulk_actions(Section::Trash, std::slice::from_ref(&trashed), &only_trashed), vec![BulkAction::Restore]);
+        // Mixed selections skip records the action would not change.
+        assert!(!BulkAction::Archive.applies(&archived));
+        assert!(!BulkAction::Unarchive.applies(&paper));
+        assert!(!BulkAction::Trash.applies(&trashed));
+        assert!(!BulkAction::Restore.applies(&paper));
+    }
+
+    #[test]
+    fn trash_guard_checks_entire_selection_before_metadata_changes() {
+        let library = tempfile::tempdir().unwrap();
+        let active = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let mut store = ProjectStore::open(library.path()).unwrap();
+        let active_record = store.upsert(active.path(), None).unwrap().clone();
+        let other_id = store.upsert(other.path(), None).unwrap().id.clone();
+        let ids = [other_id.as_str(), active_record.id.as_str()];
+        assert!(guard_active_trash(&store, ids, true, Some(&active_record.root)).is_err());
+        assert!(!store.get(&other_id).unwrap().trashed);
+        assert!(!store.get(&active_record.id).unwrap().trashed);
+        assert!(guard_active_trash(&store, [other_id.as_str()], true, Some(&active_record.root)).is_ok());
+        assert!(guard_active_trash(&store, ids, false, Some(&active_record.root)).is_ok());
+        assert!(guard_active_trash(&store, ids, true, None).is_ok());
+        store.set_archived(&active_record.id, true).unwrap();
+        assert!(can_open(store.get(&active_record.id).unwrap()));
+        assert!(guard_active_trash(&store, ids, true, Some(&active_record.root)).is_err());
+    }
+
+    #[test]
+    fn bulk_trash_rejects_open_project_and_announces_error() {
+        let ctx = crate::fonts::test_context();
+        ctx.enable_accesskit();
+        let library = tempfile::tempdir().unwrap();
+        let active = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let source = active.path().join("main.tex");
+        std::fs::write(&source, "unchanged source").unwrap();
+        let mut opened = ProjectStore::open(library.path()).unwrap();
+        let active_record = opened.upsert(active.path(), None).unwrap().clone();
+        let other_id = opened.upsert(other.path(), None).unwrap().id.clone();
+        opened.save().unwrap();
+        let mut store = Some(opened);
+        let mut state = DashboardState::default();
+        state.selected.extend([other_id.clone(), active_record.id.clone()]);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 800.0));
+        let run = |state: &mut DashboardState, store: &mut Option<ProjectStore>, events| {
+            let mut output = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), events, ..Default::default() }, |ui| {
+                state.show(ui, store, None, Some(&active_record.root));
+            });
+            output.textures_delta.clear();
+            output.platform_output.accesskit_update.expect("accesskit tree")
+        };
+        run(&mut state, &mut store, vec![]);
+        let tree = run(&mut state, &mut store, vec![]);
+        let target = tree
+            .nodes
+            .iter()
+            .find_map(|(id, node)| (node.role() == accesskit::Role::Button && node.label() == Some("Trash selected")).then_some(*id))
+            .unwrap();
+        run(
+            &mut state,
+            &mut store,
+            vec![egui::Event::AccessKitActionRequest(accesskit::ActionRequest {
+                action: accesskit::Action::Click,
+                target_node: target,
+                target_tree: accesskit::TreeId::ROOT,
+                data: None,
+            })],
+        );
+        assert!(state.status.as_ref().is_some_and(|status| status.error && status.text.contains("Close the open project")));
+        let tree = run(&mut state, &mut store, vec![]);
+        assert!(
+            tree.nodes.iter().any(|(_, node)| node.live() == Some(accesskit::Live::Polite)
+                && node.label().or(node.value()).is_some_and(|label| label.contains("Close the open project"))),
+            "{:#?}",
+            tree.nodes
+        );
+        assert!(!store.as_ref().unwrap().get(&active_record.id).unwrap().trashed);
+        assert!(!store.as_ref().unwrap().get(&other_id).unwrap().trashed);
+        drop(store.take());
+        let persisted = ProjectStore::open(library.path()).unwrap();
+        assert!(!persisted.get(&active_record.id).unwrap().trashed);
+        assert!(!persisted.get(&other_id).unwrap().trashed);
+        store = Some(persisted);
+        assert_eq!(std::fs::read_to_string(source).unwrap(), "unchanged source");
+        store.as_mut().unwrap().set_trashed(&active_record.id, true).unwrap();
+        run(&mut state, &mut store, vec![]);
+        let tree = run(&mut state, &mut store, vec![]);
+        assert!(!tree.nodes.iter().any(|(_, node)| node.label() == Some("Back to editor")));
     }
 
     #[test]
@@ -1010,7 +1217,7 @@ mod tests {
         let mut output = ctx.run_ui(
             egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 800.0))), ..Default::default() },
             |ui| {
-                state.show(ui, &mut store, None, false);
+                state.show(ui, &mut store, None, None);
             },
         );
         output.textures_delta.clear();
@@ -1072,7 +1279,7 @@ mod tests {
         let mut store: Option<ProjectStore> = None;
         let mut run = || {
             let mut output = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| {
-                state.show(ui, &mut store, None, false);
+                state.show(ui, &mut store, None, None);
             });
             output.textures_delta.clear();
             output.platform_output.accesskit_update
@@ -1098,7 +1305,7 @@ mod tests {
         let mut state = DashboardState::default();
         let mut run = |state: &mut DashboardState, events: Vec<egui::Event>| {
             let mut output = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), events, ..Default::default() }, |ui| {
-                state.show(ui, &mut store, None, false);
+                state.show(ui, &mut store, None, None);
             });
             output.textures_delta.clear();
             output.platform_output.accesskit_update.expect("accesskit tree")
@@ -1130,7 +1337,7 @@ mod tests {
         let mut store: Option<ProjectStore> = None;
         let mut run = || {
             let mut output = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| {
-                state.show(ui, &mut store, None, false);
+                state.show(ui, &mut store, None, None);
             });
             output.textures_delta.clear();
             output.platform_output.accesskit_update

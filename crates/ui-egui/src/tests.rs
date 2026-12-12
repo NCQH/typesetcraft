@@ -36,6 +36,7 @@ fn every_template_has_a_main_file_and_content() {
         TemplateKind::TypstLetter,
     ] {
         assert!(kind.content().len() > 20, "{:?}", kind.label());
+        assert!(!kind.provenance().is_empty(), "{:?}", kind.label());
         assert_eq!(
             kind.file(),
             if matches!(kind, TemplateKind::TypstNote | TemplateKind::TypstReport | TemplateKind::TypstLetter) { "main.typ" } else { "main.tex" }
@@ -122,6 +123,156 @@ fn new_project_conflicts_and_invalid_config_leave_files_untouched() {
     app.finish_release(&ctx, Release::NewProject(dir.path().to_path_buf(), TemplateKind::Article), false);
     assert!(!main.exists());
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+}
+
+#[test]
+fn table_cell_edit_from_the_dialog_changes_only_that_cell() {
+    let root = tempfile::tempdir().unwrap();
+    let source = "\\begin{tabular}{ll}\nName & A \\& B \\\\\n\\end{tabular}\n";
+    std::fs::write(root.path().join("main.tex"), source).unwrap();
+    let mut app = TypesetCraftApp::empty();
+    assert!(app.open_project(root.path().to_path_buf(), None, false));
+    let value = app.session.execute("tables.cells", &serde_json::json!({})).unwrap();
+    let cell = &value["tables"][0]["cells"][0];
+    app.apply_dialog(
+        &host_context(),
+        craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::SetTableCell {
+            start: cell["start"].as_u64().unwrap() as usize,
+            end: cell["end"].as_u64().unwrap() as usize,
+            original: "Name".into(),
+            text: "Title".into(),
+        }),
+        None,
+    );
+    assert_eq!(app.session.active_document().unwrap().text, "\\begin{tabular}{ll}\nTitle & A \\& B \\\\\n\\end{tabular}\n");
+    assert_eq!(std::fs::read_to_string(root.path().join("main.tex")).unwrap(), source);
+}
+
+#[test]
+fn heading_rename_from_the_dialog_changes_only_the_title() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("main.tex"), "\\documentclass{article}\n\\section{One}\nText\n").unwrap();
+    let mut app = TypesetCraftApp::empty();
+    assert!(app.open_project(root.path().to_path_buf(), None, false));
+    let value = app.session.execute("headings.list", &serde_json::json!({})).unwrap();
+    let heading = &value["headings"][0];
+    let start = heading["start"].as_u64().unwrap() as usize;
+    let end = heading["end"].as_u64().unwrap() as usize;
+    app.apply_dialog(
+        &host_context(),
+        craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::RenameHeading { start, end, original: "One".into(), title: "Uno".into() }),
+        None,
+    );
+    assert_eq!(app.session.active_document().unwrap().text, "\\documentclass{article}\n\\section{Uno}\nText\n");
+    assert_eq!(std::fs::read_to_string(root.path().join("main.tex")).unwrap(), "\\documentclass{article}\n\\section{One}\nText\n");
+}
+
+#[test]
+fn replace_in_open_files_previews_then_requires_confirmation() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("main.tex"), "TODO one TODO two\n").unwrap();
+    let mut app = TypesetCraftApp::empty();
+    assert!(app.open_project(root.path().to_path_buf(), None, false));
+    let ctx = host_context();
+    app.apply_dialog(&ctx, craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::ReplaceProject("TODO".into(), "DONE".into(), false)), None);
+    assert!(matches!(app.pending.as_ref().map(|pending| &pending.confirmation), Some(Confirmation::ReplaceInProject { .. })));
+    assert!(app.session.active_document().unwrap().text.contains("TODO one"));
+    app.apply_dialog(&ctx, craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::Confirmation(dialogs::ConfirmChoice::Continue)), None);
+    assert_eq!(app.session.active_document().unwrap().text, "DONE one DONE two\n");
+    assert_eq!(std::fs::read_to_string(root.path().join("main.tex")).unwrap(), "TODO one TODO two\n");
+}
+
+#[test]
+fn semantic_text_reads_the_citation_under_an_offset() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("main.tex"), "See \\cite{known} and plain text.\n").unwrap();
+    std::fs::write(root.path().join("refs.bib"), "@article{known,\n  title = {Known paper},\n  author = {Doe, J.},\n  year = {2024}\n}\n").unwrap();
+    let mut app = TypesetCraftApp::empty();
+    assert!(app.open_project(root.path().to_path_buf(), None, false));
+    let text = app.session.active_document().unwrap().text.clone();
+    let info = app.semantic_text(text.find("known").unwrap()).unwrap().unwrap();
+    assert!(info.contains("Known paper") && info.contains("Doe, J."), "{info}");
+    assert!(app.semantic_text(text.find("plain").unwrap()).unwrap().is_none());
+}
+
+#[test]
+fn citation_rename_previews_then_requires_confirmation() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("main.tex"), "\\documentclass{article}\\begin{document}\\cite{old}\\end{document}\n").unwrap();
+    std::fs::write(root.path().join("refs.bib"), "@article{old,\n title = {Old}\n}\n").unwrap();
+    let mut app = TypesetCraftApp::empty();
+    assert!(app.open_project(root.path().to_path_buf(), None, false));
+    let ctx = host_context();
+    app.apply_dialog(&ctx, craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::RenameCitation("old".into(), "newkey".into())), None);
+    assert!(matches!(app.pending.as_ref().map(|pending| &pending.confirmation), Some(Confirmation::RenameCitation { .. })));
+    assert!(app.session.active_document().unwrap().text.contains("\\cite{old}"));
+    app.apply_dialog(&ctx, craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::Confirmation(dialogs::ConfirmChoice::Continue)), None);
+    assert!(app.session.active_document().unwrap().text.contains("\\cite{newkey}"));
+    assert!(app.session.active_document().unwrap().dirty);
+}
+
+#[test]
+fn submission_check_lists_unresolved_items_and_a_stale_pdf() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(
+        root.path().join("main.tex"),
+        "\\documentclass{article}\\begin{document}\\cite{missing}\\ref{none}\\includegraphics{none.png}\\end{document}\n",
+    )
+    .unwrap();
+    let mut app = TypesetCraftApp::empty();
+    assert!(app.open_project(root.path().to_path_buf(), None, false));
+    app.loaded_pdf = Some(root.path().join("main.pdf"));
+    app.pdf_session_built = true;
+    app.pdf_fingerprint = Some("older-build".into());
+    app.open_preflight();
+    let Some(dialogs::AppDialog::Preflight { issues }) = app.dialogs.get_mut::<dialogs::AppDialog>() else {
+        panic!("preflight dialog");
+    };
+    assert_eq!(
+        issues.iter().filter(|issue| issue.file.is_some()).count(),
+        3,
+        "{issues:?}",
+        issues = issues.iter().map(|i| &i.message).collect::<Vec<_>>()
+    );
+    assert!(issues.iter().any(|issue| issue.file.is_none() && issue.message.contains("PDF")));
+    assert!(issues.iter().filter(|issue| issue.file.is_some()).all(|issue| issue.line == 1));
+}
+
+#[test]
+fn figure_insertion_requires_an_existing_image_inside_the_project() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("main.tex"), "source\n").unwrap();
+    std::fs::create_dir(root.path().join("figs")).unwrap();
+    let mut app = TypesetCraftApp::empty();
+    assert!(app.open_project(root.path().to_path_buf(), None, false));
+    let before = app.session.active_document().unwrap().text.clone();
+    app.insert_figure_snippet("figs/missing.png", "INSERTED");
+    assert!(app.toast.as_ref().is_some_and(|toast| toast.error));
+    assert_eq!(app.session.active_document().unwrap().text, before);
+    app.insert_figure_snippet("../outside.png", "INSERTED");
+    assert_eq!(app.session.active_document().unwrap().text, before);
+    std::fs::write(root.path().join("figs/pic.png"), b"png").unwrap();
+    app.insert_figure_snippet("figs/pic.png", "INSERTED");
+    assert!(app.session.active_document().unwrap().text.contains("INSERTED"));
+}
+
+#[test]
+fn multi_file_template_writes_its_sections_inside_the_new_project() {
+    let ctx = host_context();
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = TypesetCraftApp::empty();
+    app.finish_release(&ctx, Release::NewProject(dir.path().to_path_buf(), TemplateKind::Report), false);
+    let main = std::fs::read_to_string(dir.path().join("main.tex")).unwrap();
+    assert!(main.contains("\\input{sections/introduction}"));
+    for (path, body) in TemplateKind::Report.files() {
+        assert_eq!(std::fs::read_to_string(dir.path().join(path)).unwrap(), *body, "{path}");
+    }
+    assert!(app.session.project().unwrap().files().iter().any(|file| file.relative == "sections/method.tex"));
+    for kind in [TemplateKind::Article, TemplateKind::Report, TemplateKind::Book] {
+        for (path, _) in kind.files() {
+            assert!(std::path::Path::new(path).components().all(|part| matches!(part, std::path::Component::Normal(_))));
+        }
+    }
 }
 
 #[test]
@@ -266,6 +417,205 @@ fn dashboard_same_project_selection_resumes_dirty_session_without_guard() {
     app.request_release(&host_context(), Release::Open { root: root.path().to_path_buf(), main: Some("section.tex".into()) });
     assert!(app.pending.is_some());
     assert_eq!(app.session.project().unwrap().main_relative(), "main.tex");
+}
+
+#[test]
+fn rejected_build_keeps_existing_build_fingerprint() {
+    let mut app = TypesetCraftApp::empty();
+    app.pdf_build_fingerprint = Some("existing-build".to_string());
+    app.run_build();
+    assert_eq!(app.pdf_build_fingerprint, Some("existing-build".to_string()));
+}
+
+#[test]
+fn shortcuts_share_the_palette_command_catalog() {
+    let app = TypesetCraftApp::empty();
+    assert!(app.command_enabled(palette::Command::OpenProject));
+    assert!(!app.command_enabled(palette::Command::Save));
+    assert!(!app.command_enabled(palette::Command::ZoomIn));
+    assert!(!app.command_enabled(palette::Command::Compile));
+    assert!(!app.command_enabled(palette::Command::ShowPdf));
+}
+
+#[test]
+fn background_poll_reloads_clean_files_and_announces_dirty_conflicts_once() {
+    let root = tempfile::tempdir().unwrap();
+    let main = root.path().join("main.tex");
+    std::fs::write(&main, "disk").unwrap();
+    let mut app = TypesetCraftApp::empty();
+    assert!(app.open_project(root.path().to_path_buf(), None, false));
+    let ctx = host_context();
+    let path = app.session.active_document().unwrap().path.clone();
+    std::fs::write(&main, "external").unwrap();
+    app.poll_external_changes(&ctx);
+    assert_eq!(app.session.active_document().unwrap().text, "external");
+    assert!(!app.session.active_document().unwrap().dirty);
+    app.session.execute("file.insert", &serde_json::json!({"text":"mine "})).unwrap();
+    std::fs::write(&main, "newer external").unwrap();
+    app.external_check_due = None;
+    app.poll_external_changes(&ctx);
+    assert_eq!(app.session.active_document().unwrap().text, "mine external");
+    assert!(app.session.active_document().unwrap().dirty);
+    assert_eq!(std::fs::read_to_string(&main).unwrap(), "newer external");
+    assert!(app.external_notified.contains(&path));
+    assert!(app.toast.as_ref().is_some_and(|toast| toast.error && toast.message.contains("changed on disk")));
+    app.toast = None;
+    app.external_check_due = None;
+    app.poll_external_changes(&ctx);
+    assert!(app.toast.is_none());
+}
+
+#[test]
+fn conflict_actions_apply_only_the_chosen_side() {
+    let root = tempfile::tempdir().unwrap();
+    let main = root.path().join("main.tex");
+    std::fs::write(&main, "disk").unwrap();
+    let mut app = TypesetCraftApp::empty();
+    assert!(app.open_project(root.path().to_path_buf(), None, false));
+    app.session.execute("file.insert", &serde_json::json!({"text":"mine "})).unwrap();
+    let ctx = host_context();
+    let snapshot = app.session.execute("file.compare_disk", &serde_json::json!({})).unwrap();
+    let theirs = snapshot["theirs"].as_str().unwrap().to_owned();
+    assert_eq!(theirs, "disk");
+    app.resolve_conflict(&ctx, &theirs, dialogs::ConflictAction::TakeDisk);
+    assert_eq!(app.session.active_document().unwrap().text, "disk");
+    assert!(!app.session.active_document().unwrap().dirty);
+    assert_eq!(std::fs::read_to_string(&main).unwrap(), "disk");
+    app.session.execute("file.insert", &serde_json::json!({"text":"mine "})).unwrap();
+    std::fs::write(&main, "newer external").unwrap();
+    app.resolve_conflict(&ctx, &theirs, dialogs::ConflictAction::KeepMine);
+    assert_eq!(std::fs::read_to_string(&main).unwrap(), "newer external");
+    assert_eq!(app.session.active_document().unwrap().text, "mine disk");
+    assert!(app.session.active_document().unwrap().dirty);
+    app.resolve_conflict(&ctx, &theirs, dialogs::ConflictAction::SaveCopy);
+    assert_eq!(std::fs::read_to_string(root.path().join("main.tex.conflict")).unwrap(), "mine disk");
+    assert_eq!(std::fs::read_to_string(&main).unwrap(), "newer external");
+}
+
+#[test]
+fn merge_preview_applies_a_clean_three_way_result_to_the_buffer() {
+    let root = tempfile::tempdir().unwrap();
+    let main = root.path().join("main.tex");
+    std::fs::write(&main, "1\n2\n3\n4\n5\n6\n7\n8\n").unwrap();
+    let mut app = TypesetCraftApp::empty();
+    assert!(app.open_project(root.path().to_path_buf(), None, false));
+    app.session.active_document_mut().unwrap().text = "1\nTWO\n3\n4\n5\n6\n7\n8\n".into();
+    std::fs::write(&main, "1\n2\n3\n4\n5\n6\nSEVEN\n8\n").unwrap();
+    let ctx = host_context();
+    app.resolve_conflict(&ctx, "", dialogs::ConflictAction::Merge);
+    let preview = app.session.execute("file.merge_preview", &serde_json::json!({})).unwrap();
+    assert_eq!(preview["conflict"], false);
+    app.apply_dialog(&ctx, craft_ui::dialog::DialogResult::Ok(dialogs::AppDialogResult::MergeApply(preview["token"].as_u64().unwrap())), None);
+    assert_eq!(app.session.active_document().unwrap().text, "1\nTWO\n3\n4\n5\n6\nSEVEN\n8\n");
+    assert!(app.session.active_document().unwrap().dirty);
+    assert_eq!(std::fs::read_to_string(&main).unwrap(), "1\n2\n3\n4\n5\n6\nSEVEN\n8\n");
+}
+
+#[test]
+fn explicit_clean_reload_clears_source_undo_and_preserves_dirty_buffers() {
+    let root = tempfile::tempdir().unwrap();
+    let main = root.path().join("main.tex");
+    std::fs::write(&main, "old source").unwrap();
+    let mut app = TypesetCraftApp::empty();
+    assert!(app.open_project(root.path().to_path_buf(), None, false));
+    let ctx = host_context();
+    let id = egui::Id::unique("reload-test-editor");
+    app.editor_id = Some((app.session.active_document().unwrap().path.clone(), id));
+    let mut state = egui::text_edit::TextEditState::default();
+    let range = egui::text::CCursorRange::one(egui::text::CCursor::new(0));
+    let mut undo = state.undoer();
+    undo.add_undo(&(range, "older source".to_string()));
+    undo.add_undo(&(range, "old source".to_string()));
+    state.set_undoer(undo);
+    state.store(&ctx, id);
+    std::fs::write(&main, "new tiếng Việt").unwrap();
+    app.reload_clean_file(&ctx);
+    app.undo_redo(&ctx, false);
+    assert_eq!(app.session.active_document().unwrap().text, "new tiếng Việt");
+    assert!(!app.session.active_document().unwrap().dirty);
+    app.session.execute("file.insert", &serde_json::json!({"text":"dirty "})).unwrap();
+    std::fs::write(&main, "external again").unwrap();
+    app.reload_clean_file(&ctx);
+    assert_eq!(app.session.active_document().unwrap().text, "dirty new tiếng Việt");
+    assert!(app.session.active_document().unwrap().dirty);
+}
+
+#[test]
+fn back_to_editor_refreshes_scan_and_reopens_main_when_tabs_are_empty() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("main.tex"), "source").unwrap();
+    let mut app = TypesetCraftApp::empty();
+    assert!(app.open_project(root.path().to_path_buf(), None, false));
+    let ctx = host_context();
+    ctx.enable_accesskit();
+    app.request_release(&ctx, Release::CloseTab(0));
+    assert!(app.session.documents().is_empty());
+    std::fs::write(root.path().join("section.tex"), "new section").unwrap();
+    app.enter_dashboard();
+    let mut step = |events| {
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 800.0))),
+                events,
+                ..Default::default()
+            },
+            |ui| app.show_dashboard_screen(ui),
+        );
+        output.textures_delta.clear();
+        output.platform_output.accesskit_update.unwrap()
+    };
+    step(vec![]);
+    let tree = step(vec![]);
+    let target = tree
+        .nodes
+        .iter()
+        .find_map(|(id, node)| (node.role() == egui::accesskit::Role::Button && node.label() == Some("Back to editor")).then_some(*id))
+        .unwrap();
+    step(vec![egui::Event::AccessKitActionRequest(egui::accesskit::ActionRequest {
+        action: egui::accesskit::Action::Click,
+        target_node: target,
+        target_tree: egui::accesskit::TreeId::ROOT,
+        data: None,
+    })]);
+    assert_eq!(app.screen, Screen::Editor);
+    assert!(app.pending.is_none());
+    assert_eq!(app.session.active_document().unwrap().path, root.path().join("main.tex"));
+    assert!(app.session.project().unwrap().files().iter().any(|file| file.relative == "section.tex"));
+}
+
+#[test]
+fn returning_to_editor_preserves_buffers_when_config_changes_or_main_disappears() {
+    let root = tempfile::tempdir().unwrap();
+    let main = root.path().join("main.tex");
+    std::fs::write(&main, "source").unwrap();
+    std::fs::write(root.path().join("alternate.tex"), "alternate").unwrap();
+    let mut app = TypesetCraftApp::empty();
+    assert!(app.open_project(root.path().to_path_buf(), Some("main.tex".into()), false));
+    app.open_file(root.path().join("alternate.tex"));
+    app.session.execute("file.insert", &serde_json::json!({"text":"dirty"})).unwrap();
+    app.build_trusted = true;
+    app.cursor = (2, 4);
+    let text = app.session.active_document().unwrap().text.clone();
+    let revision = app.session.revision();
+    for config in ["invalid = [", "main = \"alternate.tex\"\n"] {
+        std::fs::write(root.path().join("typesetcraft.toml"), config).unwrap();
+        app.screen = Screen::Dashboard;
+        app.return_to_editor();
+        assert_eq!(app.screen, Screen::Editor);
+        assert!(app.pending.is_none());
+        assert_eq!(app.session.documents().len(), 2);
+        assert_eq!(app.session.project().unwrap().main(), main);
+        assert_eq!(app.session.active_document().unwrap().text, text);
+        assert!(app.session.active_document().unwrap().dirty);
+        assert_eq!(app.session.revision(), revision);
+        assert!(app.build_trusted);
+        assert_eq!(app.cursor, (2, 4));
+    }
+    std::fs::remove_file(main).unwrap();
+    app.screen = Screen::Dashboard;
+    app.return_to_editor();
+    assert_eq!(app.screen, Screen::Editor);
+    assert_eq!(app.session.active_document().unwrap().text, text);
 }
 
 #[test]
@@ -537,17 +887,26 @@ fn pdf_at_400_percent_respects_the_texture_size_limit() {
     assert!(crate::snapshots::render(&mut harness).is_some() || std::env::var_os("REQUIRE_SNAPSHOTS").is_none());
 }
 
-/// Prints what whole app frames cost in a 5,000-line document: idle, typing and scrolling.
+/// Prints what whole app frames cost at 5k, 50k and 100k lines: idle, typing and scrolling.
+/// `TYPESETCRAFT_PERF_LINES=5000,50000` picks sizes; `TYPESETCRAFT_PERF_GATE=1` fails when typing
+/// p95 exceeds the 4 ms budget (run in release, as the plan's gate requires).
 /// `cargo test --release -p typesetcraft-ui-egui editor_frame_timing -- --ignored --nocapture`
 #[test]
 #[ignore = "timing report, not a check"]
 fn editor_frame_timing() {
-    for line_editor in [false, true] {
-        editor_frame_timing_with(line_editor);
+    let sizes: Vec<usize> = std::env::var("TYPESETCRAFT_PERF_LINES")
+        .ok()
+        .map(|value| value.split(',').filter_map(|part| part.trim().parse().ok()).filter(|lines| *lines >= 100).collect())
+        .filter(|sizes: &Vec<usize>| !sizes.is_empty())
+        .unwrap_or_else(|| vec![5_000, 50_000, 100_000]);
+    for lines in sizes {
+        for line_editor in [false, true] {
+            editor_frame_timing_with(line_editor, lines);
+        }
     }
 }
 
-fn editor_frame_timing_with(line_editor: bool) {
+fn editor_frame_timing_with(line_editor: bool, lines: usize) {
     let ctx = crate::fonts::test_context();
     crate::theme::install(&ctx);
     let copy = sample_copy();
@@ -562,10 +921,10 @@ fn editor_frame_timing_with(line_editor: bool) {
     }
     let dense = "\\section{Result} Equation~\\eqref{eq:energy} follows $E = mc^2$ % note\n";
     let prose = "This paragraph cites \\cite{knuth84} and keeps writing ordinary prose here.\n";
-    let text: String = (0..5000).map(|line| if line % 5 == 0 { dense } else { prose }).collect();
+    let text: String = (0..lines).map(|line| if line % 5 == 0 { dense } else { prose }).collect();
     let doc = app.session.active_document_mut().unwrap();
     doc.text = text;
-    app.editor_cursor = Some((doc.path.clone(), 2500 * 70));
+    app.editor_cursor = Some((doc.path.clone(), (lines / 2) * 70));
     let mut frame = eframe::Frame::_new_kittest();
     let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0));
     let mut run = |app: &mut TypesetCraftApp, events: Vec<egui::Event>| {
@@ -604,7 +963,11 @@ fn editor_frame_timing_with(line_editor: bool) {
             .collect(),
     );
     let editor = if line_editor { "line editor" } else { "TextEdit" };
-    println!("5000-line editor frame, {editor}, wrap {wrap} (median, p95 of 100): idle {idle:?}, typing {typing:?}, scrolling {scroll:?}");
+    println!("{lines}-line editor frame, {editor}, wrap {wrap} (median, p95 of 100): idle {idle:?}, typing {typing:?}, scrolling {scroll:?}");
+    if std::env::var_os("TYPESETCRAFT_PERF_GATE").is_some() {
+        let p95_ms = typing.1.as_secs_f64() * 1000.0;
+        assert!(p95_ms <= 4.0, "typing p95 {p95_ms:.2} ms exceeds the 4 ms frame gate at {lines} lines ({editor})");
+    }
 }
 
 #[test]
@@ -1226,6 +1589,8 @@ fn new_project_dialog_has_accessible_controls_and_escape_does_not_write() {
     for label in ["Project name", "Parent folder", "Create", "Cancel"] {
         assert!(tree.nodes.iter().any(|(_, node)| node.label() == Some(label)), "{label}");
     }
+    let create = tree.nodes.iter().find(|(_, node)| node.label() == Some("Create")).map(|(_, node)| node).unwrap();
+    assert!(create.is_disabled(), "Create waits for a named, existing parent folder");
     for label in ["Project name", "Parent folder"] {
         assert!(
             tree.nodes.iter().any(|(_, node)| node.role() == egui::Role::Label && (node.label() == Some(label) || node.value() == Some(label))),
@@ -1550,6 +1915,41 @@ fn tab_restore_consumes_saved_viewport_with_caret_in_one_frame() {
         frames.step(&mut app, vec![]);
         assert!(app.workspace_tabs[&path].scroll[1] > 900.0);
     }
+}
+
+#[test]
+fn pdf_fingerprint_sees_sources_added_outside_the_app() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("main.tex"), "\\documentclass{article}").unwrap();
+    let project = typesetcraft_project::Project::open(root.path()).unwrap();
+    let before = crate::pdf_pane::pdf_fingerprint(&project);
+    std::fs::write(root.path().join("extra.tex"), "\\section{Added later}").unwrap();
+    let after = crate::pdf_pane::pdf_fingerprint(&project);
+    assert_ne!(before, after);
+}
+
+#[test]
+fn unsaved_edits_mark_the_built_pdf_outdated_and_block_sync() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("main.tex"), "source").unwrap();
+    let mut app = TypesetCraftApp::empty();
+    assert!(app.open_project(root.path().to_path_buf(), None, false));
+    app.loaded_pdf = Some(root.path().join("main.pdf"));
+    app.pdf_session_built = true;
+    app.pdf_fingerprint = app.session.project().map(crate::pdf_pane::pdf_fingerprint);
+    app.refresh_pdf_freshness();
+    assert_eq!(app.pdf_freshness, PdfFreshness::UpToDate);
+    app.session.execute("file.insert", &serde_json::json!({"text":"dirty "})).unwrap();
+    app.refresh_pdf_freshness();
+    assert_eq!(app.pdf_freshness, PdfFreshness::Outdated);
+    app.toast = None;
+    app.sync_forward();
+    assert!(app.toast.as_ref().is_some_and(|toast| toast.error && toast.message.contains("not current")));
+    app.save(&host_context(), false);
+    app.refresh_pdf_freshness();
+    assert!(!app.session.active_document().unwrap().dirty);
+    // Saving changed the sources the PDF was built from, so it stays outdated until rebuilt.
+    assert_eq!(app.pdf_freshness, PdfFreshness::Outdated);
 }
 
 #[test]

@@ -37,7 +37,14 @@ Layout:
 - `crates/engine` — session, build scheduler, recovery drafts, editor search/completion and the
   command surface.
 - `crates/ui-egui` — panels, editor, find/replace, project search and PDF preview.
-- `crates/mcp` — planned, not present yet. There is no `crates/tex` yet.
+- `crates/mcp` — read-only MCP server over stdio (`typesetcraft-cli mcp <project>`): project
+  info, file list, literal search and diagnostics parsed from the last build's log; no write,
+  build, shell or network tool.
+- `crates/tex` — experimental retex backend (`typesetcraft-cli retex <project> --trust-project`,
+  Linux first): a retex worker process confined by the platform sandbox, downloads always off,
+  shell escape off, diagnostics mapped to `crates/log`. The engine keeps the worker between
+  builds and the UI opts in per build with File → “Compile with retex (experimental)”; the
+  external toolchain stays the default, and there is no silent fallback either way.
 
 Checks for the crates you change:
 

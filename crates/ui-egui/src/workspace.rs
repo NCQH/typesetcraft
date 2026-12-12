@@ -16,6 +16,9 @@ pub(crate) struct Tab {
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Snapshot {
     pub version: u8,
+    /// Identifies this project instance, so a recreated project at the same path is not resumed.
+    #[serde(default)]
+    pub identity: String,
     pub root: PathBuf,
     pub main: PathBuf,
     pub tabs: Vec<Tab>,
@@ -34,6 +37,21 @@ pub(crate) fn default_panels() -> [f32; 2] {
     [crate::theme::size::SIDE_PANEL, crate::theme::size::PDF_PANE]
 }
 
+/// A stable token for this project directory instance. Creation time separates a recreated
+/// project at the same path; filesystems without it fall back to the path alone.
+// ponytail: metadata.created() is best-effort; upgrade to a token stored in typesetcraft.toml when identity must be authoritative.
+pub(crate) fn identity_of(root: &Path) -> String {
+    let created = fs::metadata(root)
+        .and_then(|metadata| metadata.created())
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |age| age.as_nanos());
+    let created = created.to_string();
+    let bytes = root.as_os_str().as_encoded_bytes().iter().copied().chain([0]).chain(created.bytes());
+    let hash = bytes.fold(0xcbf29ce484222325_u64, |hash, byte| (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3));
+    format!("{hash:016x}")
+}
+
 pub(crate) fn filename(dir: &Path, root: &Path, main: &Path) -> PathBuf {
     let hash = root
         .as_os_str()
@@ -49,7 +67,8 @@ fn relative(path: &Path) -> bool {
 }
 impl Snapshot {
     fn valid(&self, root: &Path, main: &Path) -> bool {
-        self.version == 1
+        self.version == 2
+            && self.identity == identity_of(root)
             && self.root == root
             && self.main == main
             && relative(&self.main)
@@ -167,7 +186,8 @@ mod tests {
     use super::*;
     fn snapshot(root: &Path) -> Snapshot {
         Snapshot {
-            version: 1,
+            version: 2,
+            identity: identity_of(root),
             root: root.into(),
             main: "main.tex".into(),
             tabs: vec![Tab { path: "main.tex".into(), caret: 42, scroll: [0.0, 100.0] }],
@@ -226,10 +246,27 @@ mod tests {
         invalid.panels[0] = f32::NAN;
         assert!(save(dir.path(), &invalid).is_err());
         invalid = state.clone();
-        invalid.version = 2;
+        invalid.version = 3;
         fs::write(filename(dir.path(), &root, Path::new("main.tex")), serde_json::to_vec(&invalid).unwrap()).unwrap();
         assert!(load(dir.path(), &root, Path::new("main.tex")).is_none());
         fs::File::create(filename(dir.path(), &root, Path::new("main.tex"))).unwrap().set_len(LIMIT + 1).unwrap();
+        assert!(load(dir.path(), &root, Path::new("main.tex")).is_none());
+    }
+
+    #[test]
+    fn recreated_project_at_the_same_path_is_not_resumed() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("project");
+        fs::create_dir(&root).unwrap();
+        let state = snapshot(&root);
+        save(dir.path(), &state).unwrap();
+        assert!(load(dir.path(), &root, Path::new("main.tex")).is_some());
+        fs::remove_dir_all(&root).unwrap();
+        fs::create_dir(&root).unwrap();
+        if identity_of(&root) == state.identity {
+            // The filesystem has no creation time; identity falls back to the path.
+            return;
+        }
         assert!(load(dir.path(), &root, Path::new("main.tex")).is_none());
     }
 

@@ -55,6 +55,84 @@ pub(crate) enum AppDialog {
         query: String,
         focus: bool,
     },
+    FileComparison {
+        ours: String,
+        theirs: String,
+        dirty: bool,
+    },
+    MergePreview {
+        merged: String,
+        conflict: bool,
+        token: u64,
+    },
+    TableDesigner {
+        state: crate::designers::TableDesigner,
+    },
+    EquationDesigner {
+        state: crate::designers::EquationDesigner,
+        preview: Option<Result<egui::TextureHandle, String>>,
+        preview_enabled: bool,
+    },
+    FigureDesigner {
+        state: crate::designers::FigureDesigner,
+        root: std::path::PathBuf,
+    },
+    Preflight {
+        issues: Vec<PreflightIssue>,
+    },
+    Git {
+        available: bool,
+        repository: bool,
+        status: String,
+        history: String,
+        diff: String,
+        message: String,
+        focus: bool,
+    },
+    RenameCitation {
+        from: String,
+        to: String,
+        focus: bool,
+    },
+    ReplaceInProject {
+        query: String,
+        replacement: String,
+        regex: bool,
+        focus: bool,
+    },
+    Headings {
+        file: String,
+        headings: Vec<HeadingRow>,
+        selected: Option<usize>,
+        title: String,
+    },
+    TableCells {
+        file: String,
+        cells: Vec<TableCellRow>,
+        selected: Option<usize>,
+        text: String,
+    },
+    Snippets {
+        list: Vec<crate::snippets_store::Snippet>,
+        name: String,
+        body: String,
+        selected: Option<usize>,
+        focus: bool,
+    },
+    TemplatePreview {
+        texture: egui::TextureHandle,
+    },
+    SemanticInfo {
+        text: String,
+    },
+    Comments {
+        list: Vec<crate::comments_store::Comment>,
+        stale: Vec<bool>,
+        selected: Option<usize>,
+        text: String,
+        anchor: Option<(String, usize, usize, String)>,
+        focus: bool,
+    },
     Template {
         focus: bool,
     },
@@ -162,6 +240,21 @@ impl AppDialog {
             AppDialog::NewProject { .. } => NEW_PROJECT,
             AppDialog::MainResolver { .. } => MAIN_RESOLVER,
             AppDialog::MainSelector { .. } => MAIN_SELECTOR,
+            AppDialog::FileComparison { .. } => "file-comparison",
+            AppDialog::MergePreview { .. } => "file-merge",
+            AppDialog::TableDesigner { .. } => "table-designer",
+            AppDialog::EquationDesigner { .. } => "equation-designer",
+            AppDialog::FigureDesigner { .. } => "figure-designer",
+            AppDialog::Preflight { .. } => "preflight",
+            AppDialog::Git { .. } => "git",
+            AppDialog::RenameCitation { .. } => "rename-citation",
+            AppDialog::ReplaceInProject { .. } => "replace-project",
+            AppDialog::Headings { .. } => "headings",
+            AppDialog::TableCells { .. } => "table-cells",
+            AppDialog::Snippets { .. } => "snippets",
+            AppDialog::Comments { .. } => "comments",
+            AppDialog::TemplatePreview { .. } => "template-preview",
+            AppDialog::SemanticInfo { .. } => "semantic-info",
             AppDialog::Template { .. } => TEMPLATE,
             AppDialog::Symbol { .. } => SYMBOL,
             AppDialog::Confirmation { .. } => CONFIRMATION,
@@ -188,6 +281,21 @@ impl AppDialog {
             AppDialog::NewProject { .. } => t("New project").to_owned(),
             AppDialog::MainResolver { .. } => t("Choose main document").to_owned(),
             AppDialog::MainSelector { .. } => t("Main document").to_owned(),
+            AppDialog::FileComparison { .. } => t("Compare file with disk").to_owned(),
+            AppDialog::MergePreview { .. } => t("Three-way merge").to_owned(),
+            AppDialog::TableDesigner { .. } => t("Table designer").to_owned(),
+            AppDialog::EquationDesigner { .. } => t("Equation designer").to_owned(),
+            AppDialog::FigureDesigner { .. } => t("Figure designer").to_owned(),
+            AppDialog::Preflight { .. } => t("Submission check").to_owned(),
+            AppDialog::Git { .. } => t("Version control").to_owned(),
+            AppDialog::RenameCitation { .. } => t("Rename citation key").to_owned(),
+            AppDialog::ReplaceInProject { .. } => t("Replace in open files").to_owned(),
+            AppDialog::Headings { .. } => t("Section headings").to_owned(),
+            AppDialog::TableCells { .. } => t("Table cells").to_owned(),
+            AppDialog::Snippets { .. } => t("Snippets").to_owned(),
+            AppDialog::Comments { .. } => t("Comments").to_owned(),
+            AppDialog::TemplatePreview { .. } => t("Template preview").to_owned(),
+            AppDialog::SemanticInfo { .. } => t("Symbol info").to_owned(),
             AppDialog::Template { .. } => t("New from template").to_owned(),
             AppDialog::Symbol { .. } => t("Insert symbol").to_owned(),
             AppDialog::Confirmation { title, .. } => title.clone(),
@@ -214,6 +322,43 @@ impl AppDialog {
     }
 }
 
+/// One section heading offered by the structured editor.
+#[derive(Clone)]
+pub(crate) struct HeadingRow {
+    pub line: u32,
+    pub level: u8,
+    pub title: String,
+    pub start: usize,
+    pub end: usize,
+}
+
+/// One editable table cell with its exact source range.
+#[derive(Clone)]
+pub(crate) struct TableCellRow {
+    pub table: usize,
+    pub row: usize,
+    pub column: usize,
+    pub text: String,
+    pub start: usize,
+    pub end: usize,
+}
+
+/// One preflight row: what is wrong and where its source lives.
+#[derive(Clone)]
+pub(crate) struct PreflightIssue {
+    pub message: String,
+    pub file: Option<std::path::PathBuf>,
+    pub line: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ConflictAction {
+    TakeDisk,
+    KeepMine,
+    SaveCopy,
+    Merge,
+}
+
 pub(crate) enum AppDialogResult {
     NewProject(crate::project_flow::NewProject),
     NewProjectCancelled(crate::project_flow::NewProject),
@@ -236,6 +381,26 @@ pub(crate) enum AppDialogResult {
     Spelling(SpellAction),
     Settings(Box<Preferences>),
     RenameProject(String, String),
+    Conflict(String, ConflictAction),
+    MergeApply(u64),
+    TableSnippet(String),
+    EquationSnippet(String),
+    FigureSnippet(String, String),
+    PreflightOpen(std::path::PathBuf, u32),
+    GitInit,
+    GitCommit(String),
+    RenameCitation(String, String),
+    ReplaceProject(String, String, bool),
+    RenameHeading { start: usize, end: usize, original: String, title: String },
+    SetTableCell { start: usize, end: usize, original: String, text: String },
+    InsertTableRow(usize),
+    DeleteTableRow(usize),
+    InsertTableColumn(usize),
+    DeleteTableColumn(usize),
+    Snippets(Vec<crate::snippets_store::Snippet>, Option<String>),
+    Comments(Vec<crate::comments_store::Comment>),
+    CommentJump(String, usize),
+    PreviewTemplate(crate::TemplateKind),
     Setup(crate::setup_view::SetupAction),
 }
 
@@ -266,6 +431,25 @@ impl AppDialogResult {
             AppDialogResult::Template(_) => TEMPLATE,
             AppDialogResult::Symbol(_) => SYMBOL,
             AppDialogResult::Confirmation(_) => CONFIRMATION,
+            AppDialogResult::Conflict(..) => "file-comparison",
+            AppDialogResult::MergeApply(_) => "file-merge",
+            AppDialogResult::TableSnippet(_) => "table-designer",
+            AppDialogResult::EquationSnippet(_) => "equation-designer",
+            AppDialogResult::FigureSnippet(..) => "figure-designer",
+            AppDialogResult::PreflightOpen(..) => "preflight",
+            AppDialogResult::GitInit | AppDialogResult::GitCommit(_) => "git",
+            AppDialogResult::RenameCitation(..) => "rename-citation",
+            AppDialogResult::ReplaceProject(..) => "replace-project",
+            AppDialogResult::RenameHeading { .. } => "headings",
+            AppDialogResult::SetTableCell { .. }
+            | AppDialogResult::InsertTableRow(_)
+            | AppDialogResult::DeleteTableRow(_)
+            | AppDialogResult::InsertTableColumn(_)
+            | AppDialogResult::DeleteTableColumn(_) => "table-cells",
+            AppDialogResult::Snippets(..) => "snippets",
+            AppDialogResult::Comments(_) => "comments",
+            AppDialogResult::CommentJump(..) => "comments",
+            AppDialogResult::PreviewTemplate(_) => "template-preview",
             AppDialogResult::Cite(_) => CITE,
             AppDialogResult::BibImport(_) => BIB_IMPORT,
             AppDialogResult::ZoteroFetch | AppDialogResult::Zotero(_) => ZOTERO,
@@ -370,15 +554,28 @@ impl AppDialog {
                     // Read-only: picking the template is the only way it reaches a file.
                     ui.add(egui::Label::new(egui::RichText::new(preview).monospace().small()).wrap());
                 });
+                if !state.template.files().is_empty() {
+                    let files: Vec<&str> =
+                        std::iter::once(state.template.file()).chain(state.template.files().iter().map(|(path, _)| *path)).collect();
+                    ui.label(egui::RichText::new(tf("Template files: {files}", &[("files", &files.join(", "))])).small().weak());
+                }
+                ui.label(egui::RichText::new(state.template.provenance()).small().weak());
                 ui.label(t("A new subfolder will be created. Compilers can be installed later; no build runs automatically."));
-                if let Ok(target) = state.target() {
+                // Validation is read-only and shown as the user types; create waits for a valid target.
+                let target = state.target();
+                let inline_error = (!state.name.trim().is_empty()).then(|| target.as_ref().err()).flatten();
+                if let Ok(target) = &target {
                     ui.label(target.display().to_string());
                 }
-                if let Some(error) = &state.error {
+                if let Some(error) = inline_error.or(state.error.as_ref()) {
                     let response = ui.label(egui::RichText::new(error).color(crate::theme::error(ui)));
                     ui.ctx().accesskit_node_builder(response.id, |node| node.set_live(egui::accesskit::Live::Polite));
                 }
-                let (cancel, create) = crate::components::dialog_footer(ui, t("Cancel"), t("Create"), crate::components::Confirm::Primary, true);
+                if crate::components::button(ui, t("Render preview…"), crate::components::Kind::Secondary).clicked() {
+                    result = Some(AppDialogResult::PreviewTemplate(state.template));
+                }
+                let (cancel, create) =
+                    crate::components::dialog_footer(ui, t("Cancel"), t("Create"), crate::components::Confirm::Primary, target.is_ok());
                 if cancel.clicked() {
                     cancelled = true;
                 }
@@ -501,7 +698,12 @@ impl AppDialog {
                 let (save_danger, continue_danger) = match confirmation {
                     Confirmation::Release(_) | Confirmation::RestoreHistory(_) => (false, true),
                     Confirmation::RecoverDrafts => (true, false),
-                    Confirmation::BuildDirty | Confirmation::BuildTrust { .. } | Confirmation::ExportStalePdf => (false, false),
+                    Confirmation::BuildDirty
+                    | Confirmation::BuildTrust { .. }
+                    | Confirmation::ExportStalePdf
+                    | Confirmation::RenameCitation { .. }
+                    | Confirmation::ReplaceInProject { .. }
+                    | Confirmation::PreviewTemplate(_) => (false, false),
                 };
                 ui.horizontal(|ui| {
                     let cancel = crate::components::secondary_button(
@@ -1129,6 +1331,570 @@ impl AppDialog {
                 }
                 if (rename.clicked() || (enter && valid)) && result.is_none() {
                     result = Some(AppDialogResult::RenameProject(id.clone(), title.trim().to_owned()));
+                }
+            }
+            AppDialog::FileComparison { ours, theirs, dirty } => {
+                if *dirty {
+                    crate::components::section_title(ui, t("The file changed on disk. Choose what to keep; a newer disk edit is refused."));
+                } else {
+                    crate::components::section_title(ui, t("Read-only snapshot. Nothing is saved or applied."));
+                }
+                for (label, text) in [("Editor buffer", ours), ("File on disk", theirs)] {
+                    crate::components::source_snapshot(ui, t(label), text);
+                }
+                if *dirty {
+                    ui.horizontal_wrapped(|ui| {
+                        if crate::components::button(ui, t("Keep my version"), crate::components::Kind::Primary).clicked() {
+                            result = Some(AppDialogResult::Conflict(theirs.clone(), ConflictAction::KeepMine));
+                        }
+                        if crate::components::button(ui, t("Save my version as copy"), crate::components::Kind::Secondary).clicked() {
+                            result = Some(AppDialogResult::Conflict(theirs.clone(), ConflictAction::SaveCopy));
+                        }
+                        if crate::components::button(ui, t("Merge…"), crate::components::Kind::Secondary).clicked() {
+                            result = Some(AppDialogResult::Conflict(theirs.clone(), ConflictAction::Merge));
+                        }
+                        if crate::components::button(ui, t("Use disk version"), crate::components::Kind::Danger).clicked() {
+                            result = Some(AppDialogResult::Conflict(theirs.clone(), ConflictAction::TakeDisk));
+                        }
+                    });
+                }
+                if crate::components::button(ui, t("Close"), crate::components::Kind::Secondary).clicked() {
+                    cancelled = true;
+                }
+            }
+            AppDialog::MergePreview { merged, conflict, token } => {
+                if *conflict {
+                    ui.label(egui::RichText::new(t("Conflicts need a manual choice; the merge was not applied.")).color(crate::theme::error(ui)));
+                } else {
+                    ui.label(t("The changes merge cleanly."));
+                }
+                egui::ScrollArea::vertical().id_salt("merge-preview").max_height(320.0).show(ui, |ui| {
+                    ui.add(egui::Label::new(egui::RichText::new(merged.as_str()).monospace().small()).wrap());
+                });
+                ui.label(egui::RichText::new(t("Only the editor buffer changes; saving writes it.")).small().weak());
+                let (cancel, apply) =
+                    crate::components::dialog_footer(ui, t("Cancel"), t("Apply merge"), crate::components::Confirm::Primary, !*conflict);
+                if cancel.clicked() {
+                    cancelled = true;
+                }
+                if apply.clicked() && !*conflict {
+                    result = Some(AppDialogResult::MergeApply(*token));
+                }
+            }
+            AppDialog::TableDesigner { state } => {
+                state.resize(state.rows, state.cols);
+                for (label, add, remove) in [("Rows", "Add row", "Remove row"), ("Columns", "Add column", "Remove column")] {
+                    ui.horizontal(|ui| {
+                        ui.label(format!("{}: {}", t(label), if label == "Rows" { state.rows } else { state.cols }));
+                        let (rows, cols) = (state.rows, state.cols);
+                        if crate::components::button_icon(ui, t(remove), crate::components::Kind::Ghost, crate::icons::MINUS).clicked() {
+                            if label == "Rows" {
+                                state.resize(rows.saturating_sub(1), cols);
+                            } else {
+                                state.resize(rows, cols.saturating_sub(1));
+                            }
+                        }
+                        if crate::components::button_icon(ui, t(add), crate::components::Kind::Ghost, crate::icons::PLUS).clicked() {
+                            if label == "Rows" {
+                                state.resize(rows + 1, cols);
+                            } else {
+                                state.resize(rows, cols + 1);
+                            }
+                        }
+                    });
+                }
+                crate::components::checkbox(ui, t("Header row"), &mut state.header);
+                crate::components::checkbox(ui, t("Booktabs rules (requires booktabs)"), &mut state.booktabs);
+                ui.label(t("Caption"));
+                crate::components::field(ui, t("Caption"), &mut state.caption, crate::components::FieldOptions::default());
+                ui.label(t("Label"));
+                crate::components::field(ui, t("Label"), &mut state.label, crate::components::FieldOptions { mono: true, ..Default::default() });
+                state.resize(state.rows, state.cols);
+                egui::ScrollArea::vertical().id_salt("table-designer-cells").max_height(220.0).show(ui, |ui| {
+                    egui::Grid::new("table-designer-grid").num_columns(state.cols).show(ui, |ui| {
+                        for row in 0..state.rows {
+                            for column in 0..state.cols {
+                                let label = tf("Cell {row} {column}", &[("row", &(row + 1).to_string()), ("column", &(column + 1).to_string())]);
+                                crate::components::field(
+                                    ui,
+                                    &label,
+                                    &mut state.cells[row][column],
+                                    crate::components::FieldOptions { chars: Some(10), ..Default::default() },
+                                );
+                            }
+                            ui.end_row();
+                        }
+                    });
+                });
+                ui.label(t("Only new tables are built; existing source is not edited."));
+                let (cancel, insert) = crate::components::dialog_footer(ui, t("Cancel"), t("Insert"), crate::components::Confirm::Primary, true);
+                if cancel.clicked() {
+                    cancelled = true;
+                }
+                if insert.clicked() {
+                    result = Some(AppDialogResult::TableSnippet(state.source()));
+                }
+            }
+            AppDialog::EquationDesigner { state, preview, preview_enabled } => {
+                ui.label(t("Formula"));
+                crate::components::field(
+                    ui,
+                    t("Formula"),
+                    &mut state.formula,
+                    crate::components::FieldOptions { mono: true, fill: true, ..Default::default() },
+                );
+                match preview {
+                    Some(Ok(texture)) => {
+                        let size = texture.size_vec2() / ui.ctx().pixels_per_point();
+                        let scale = (ui.available_width() / size.x.max(1.0)).min(1.0);
+                        let image = ui.add(egui::Image::new((texture.id(), egui::vec2(size.x * scale, size.y * scale))));
+                        ui.ctx().accesskit_node_builder(image.id, |node| node.set_label(t("Equation preview")));
+                    }
+                    Some(Err(error)) => {
+                        let response = ui.label(egui::RichText::new(error.as_str()).small().color(crate::theme::error(ui)));
+                        ui.ctx().accesskit_node_builder(response.id, |node| node.set_live(egui::accesskit::Live::Polite));
+                    }
+                    None => {
+                        let text =
+                            if *preview_enabled { t("Preview appears after a moment.") } else { t("Approve compiling to see equation previews") };
+                        ui.label(egui::RichText::new(text).small().weak());
+                    }
+                }
+                crate::components::checkbox(ui, t("Numbered equation"), &mut state.numbered);
+                if state.numbered {
+                    ui.label(t("Label"));
+                    crate::components::field(ui, t("Label"), &mut state.label, crate::components::FieldOptions { mono: true, ..Default::default() });
+                }
+                ui.label(t("Only a new equation is inserted; existing source is not edited."));
+                let ready = !state.formula.trim().is_empty();
+                let (cancel, insert) = crate::components::dialog_footer(ui, t("Cancel"), t("Insert"), crate::components::Confirm::Primary, ready);
+                if cancel.clicked() {
+                    cancelled = true;
+                }
+                if insert.clicked() {
+                    result = Some(AppDialogResult::EquationSnippet(state.source()));
+                }
+            }
+            AppDialog::FigureDesigner { state, root } => {
+                ui.label(t("Image"));
+                crate::components::field(
+                    ui,
+                    t("Image"),
+                    &mut state.path,
+                    crate::components::FieldOptions { mono: true, fill: true, ..Default::default() },
+                );
+                if crate::components::button(ui, t("Choose image…"), crate::components::Kind::Secondary).clicked()
+                    && let Some(file) = rfd::FileDialog::new().add_filter("Images", &["png", "jpg", "jpeg", "pdf", "svg", "eps"]).pick_file()
+                {
+                    state.path = file
+                        .strip_prefix(root)
+                        .map(|relative| relative.to_string_lossy().into_owned())
+                        .unwrap_or_else(|_| file.display().to_string());
+                }
+                ui.label(t("Caption"));
+                crate::components::field(ui, t("Caption"), &mut state.caption, crate::components::FieldOptions::default());
+                ui.label(t("Label"));
+                crate::components::field(ui, t("Label"), &mut state.label, crate::components::FieldOptions { mono: true, ..Default::default() });
+                let entries = [
+                    craft_ui::contract::Entry::new(0_u32, t("Full width").to_owned()),
+                    craft_ui::contract::Entry::new(1_u32, t("Half width").to_owned()),
+                    craft_ui::contract::Entry::new(2_u32, t("Natural size").to_owned()),
+                ];
+                let mut width = u32::from(state.width);
+                crate::components::select(ui, t("Width"), &mut width, &entries);
+                state.width = width.min(2) as u8;
+                let path_ok = state.relative_path().is_some();
+                if !state.path.trim().is_empty() && !path_ok {
+                    let response = ui.label(egui::RichText::new(t("Choose an image inside the project folder.")).color(crate::theme::error(ui)));
+                    ui.ctx().accesskit_node_builder(response.id, |node| node.set_live(egui::accesskit::Live::Polite));
+                }
+                ui.label(t("Only a new figure is inserted; existing source is not edited."));
+                let (cancel, insert) = crate::components::dialog_footer(ui, t("Cancel"), t("Insert"), crate::components::Confirm::Primary, path_ok);
+                if cancel.clicked() {
+                    cancelled = true;
+                }
+                if insert.clicked() && path_ok {
+                    result = Some(AppDialogResult::FigureSnippet(state.path.trim().to_owned(), state.source()));
+                }
+            }
+            AppDialog::Preflight { issues } => {
+                if issues.is_empty() {
+                    ui.label(t("No unresolved citations, references or figures found."));
+                } else {
+                    egui::ScrollArea::vertical().id_salt("preflight-issues").max_height(320.0).show(ui, |ui| {
+                        for issue in issues {
+                            let label = match issue.file.as_ref() {
+                                Some(file) => {
+                                    let name = file.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+                                    format!("{} · {name}:{}", issue.message, issue.line)
+                                }
+                                None => issue.message.clone(),
+                            };
+                            let icon = if issue.file.is_some() { crate::icons::ERROR } else { crate::icons::INFO };
+                            if crate::widgets::row(ui, crate::widgets::Row::new(&label).icon(icon)).response.clicked()
+                                && let Some(file) = &issue.file
+                            {
+                                result = Some(AppDialogResult::PreflightOpen(file.clone(), issue.line));
+                            }
+                        }
+                    });
+                }
+                ui.label(egui::RichText::new(t("Conservative source scan; it does not prove the PDF is submission-ready.")).small().weak());
+                if crate::components::button(ui, t("Close"), crate::components::Kind::Secondary).clicked() {
+                    cancelled = true;
+                }
+            }
+            AppDialog::Git { available, repository, status, history, diff, message, focus } => {
+                if !*available {
+                    ui.label(t("Git is not installed. Install it and reopen this dialog."));
+                } else if !*repository {
+                    ui.label(t("This project is not a Git repository. Creating one is local and changes no files."));
+                    ui.label(egui::RichText::new(t("Commits stay local; TypesetCraft does not push or store credentials.")).small().weak());
+                    if crate::components::button(ui, t("Create repository"), crate::components::Kind::Secondary).clicked() {
+                        result = Some(AppDialogResult::GitInit);
+                    }
+                } else {
+                    crate::components::section_title(ui, t("Status"));
+                    egui::ScrollArea::vertical().id_salt("git-status").max_height(240.0).show(ui, |ui| {
+                        let text = if status.is_empty() { t("Working tree clean.") } else { status.as_str() };
+                        ui.add(egui::Label::new(egui::RichText::new(text).monospace().small()).wrap());
+                    });
+                    if !diff.is_empty() {
+                        crate::components::section_title(ui, t("Diff"));
+                        egui::ScrollArea::vertical().id_salt("git-diff").max_height(200.0).show(ui, |ui| {
+                            ui.add(egui::Label::new(egui::RichText::new(diff.as_str()).monospace().small()).wrap());
+                        });
+                    }
+                    crate::components::section_title(ui, t("Recent commits"));
+                    egui::ScrollArea::vertical().id_salt("git-history").max_height(120.0).show(ui, |ui| {
+                        let text = if history.is_empty() { t("No commits yet.") } else { history.as_str() };
+                        ui.add(egui::Label::new(egui::RichText::new(text).monospace().small()).wrap());
+                    });
+                    ui.label(t("Commit message"));
+                    crate::components::field(
+                        ui,
+                        t("Commit message"),
+                        message,
+                        crate::components::FieldOptions { focus: std::mem::take(focus), fill: true, ..Default::default() },
+                    );
+                    let ready = !message.trim().is_empty();
+                    let (cancel, commit) = crate::components::dialog_footer(ui, t("Cancel"), t("Commit"), crate::components::Confirm::Primary, ready);
+                    if cancel.clicked() {
+                        cancelled = true;
+                    }
+                    if commit.clicked() {
+                        result = Some(AppDialogResult::GitCommit(message.clone()));
+                    }
+                    ui.label(egui::RichText::new(t("Commits stay local; TypesetCraft does not push or store credentials.")).small().weak());
+                }
+                if crate::components::button(ui, t("Close"), crate::components::Kind::Secondary).clicked() {
+                    cancelled = true;
+                }
+            }
+            AppDialog::RenameCitation { from, to, focus } => {
+                ui.label(tf("Rename {key} in open files only.", &[("key", from)]));
+                ui.label(t("New citation key"));
+                crate::components::field(
+                    ui,
+                    t("New citation key"),
+                    to,
+                    crate::components::FieldOptions { focus: std::mem::take(focus), mono: true, ..Default::default() },
+                );
+                let trimmed = to.trim();
+                let valid = !trimmed.is_empty()
+                    && trimmed != from
+                    && !trimmed.chars().any(|ch| ch.is_whitespace() || matches!(ch, ',' | '{' | '}' | '%' | '#'));
+                if !trimmed.is_empty() && !valid {
+                    let response = ui.label(
+                        egui::RichText::new(t("Use letters, digits, ':', '-', '_' or '.' only, and a new name.")).color(crate::theme::error(ui)),
+                    );
+                    ui.ctx().accesskit_node_builder(response.id, |node| node.set_live(egui::accesskit::Live::Polite));
+                }
+                ui.label(egui::RichText::new(t("Only open files change now; saving writes them.")).small().weak());
+                let (cancel, rename) = crate::components::dialog_footer(ui, t("Cancel"), t("Rename"), crate::components::Confirm::Primary, valid);
+                if cancel.clicked() {
+                    cancelled = true;
+                }
+                if rename.clicked() && valid {
+                    result = Some(AppDialogResult::RenameCitation(from.clone(), trimmed.to_owned()));
+                }
+            }
+            AppDialog::ReplaceInProject { query, replacement, regex, focus } => {
+                ui.label(t("Find"));
+                crate::components::field(
+                    ui,
+                    t("Find"),
+                    query,
+                    crate::components::FieldOptions { focus: std::mem::take(focus), mono: true, fill: true, ..Default::default() },
+                );
+                ui.label(t("Replace with"));
+                crate::components::field(
+                    ui,
+                    t("Replace with"),
+                    replacement,
+                    crate::components::FieldOptions { mono: true, fill: true, ..Default::default() },
+                );
+                crate::components::checkbox(ui, t("Use regular expression"), regex);
+                if *regex {
+                    ui.label(egui::RichText::new(t("$1 refers to captured groups.")).small().weak());
+                }
+                let ready = !query.trim().is_empty();
+                ui.label(egui::RichText::new(t("Only open files change now; saving writes them.")).small().weak());
+                let (cancel, replace) = crate::components::dialog_footer(ui, t("Cancel"), t("Replace"), crate::components::Confirm::Primary, ready);
+                if cancel.clicked() {
+                    cancelled = true;
+                }
+                if replace.clicked() && ready {
+                    result = Some(AppDialogResult::ReplaceProject(query.clone(), replacement.clone(), *regex));
+                }
+            }
+            AppDialog::Headings { file, headings, selected, title } => {
+                ui.label(tf("Headings in {file}", &[("file", file)]));
+                egui::ScrollArea::vertical().id_salt("heading-list").max_height(220.0).show(ui, |ui| {
+                    for (index, heading) in headings.iter().enumerate() {
+                        let label = format!("{}{}", "  ".repeat(usize::from(heading.level.saturating_sub(1))), heading.title);
+                        let chosen = *selected == Some(index);
+                        let row = crate::widgets::row(ui, crate::widgets::Row::new(&label).depth(usize::from(heading.level > 1)).selected(chosen));
+                        let response = row.response.on_hover_text(tf("Line {line}", &[("line", &heading.line.to_string())]));
+                        if response.clicked() {
+                            *selected = Some(index);
+                            title.clone_from(&heading.title);
+                        }
+                    }
+                });
+                if let Some(index) = *selected {
+                    ui.label(t("Heading title"));
+                    crate::components::field(
+                        ui,
+                        t("Heading title"),
+                        title,
+                        crate::components::FieldOptions { mono: true, fill: true, ..Default::default() },
+                    );
+                    let heading = &headings[index];
+                    let ready = !title.trim().is_empty() && title != &heading.title;
+                    let (cancel, rename) = crate::components::dialog_footer(ui, t("Cancel"), t("Rename"), crate::components::Confirm::Primary, ready);
+                    if cancel.clicked() {
+                        cancelled = true;
+                    }
+                    if rename.clicked() && ready {
+                        result = Some(AppDialogResult::RenameHeading {
+                            start: heading.start,
+                            end: heading.end,
+                            original: heading.title.clone(),
+                            title: title.trim().to_owned(),
+                        });
+                    }
+                } else {
+                    ui.label(egui::RichText::new(t("Choose a heading to rename its title.")).small().weak());
+                    if crate::components::button(ui, t("Close"), crate::components::Kind::Secondary).clicked() {
+                        cancelled = true;
+                    }
+                }
+            }
+            AppDialog::TableCells { file, cells, selected, text } => {
+                ui.label(tf("Table cells in {file}", &[("file", file)]));
+                egui::ScrollArea::vertical().id_salt("table-cell-list").max_height(240.0).show(ui, |ui| {
+                    for (index, cell) in cells.iter().enumerate() {
+                        let label = tf(
+                            "Table {table}, row {row}, column {column}: {text}",
+                            &[
+                                ("table", &cell.table.to_string()),
+                                ("row", &cell.row.to_string()),
+                                ("column", &cell.column.to_string()),
+                                ("text", &cell.text),
+                            ],
+                        );
+                        let chosen = *selected == Some(index);
+                        if crate::widgets::row(ui, crate::widgets::Row::new(&label).selected(chosen)).response.clicked() {
+                            *selected = Some(index);
+                            text.clone_from(&cell.text);
+                        }
+                    }
+                });
+                if let Some(index) = *selected {
+                    ui.label(t("Cell text"));
+                    crate::components::field(
+                        ui,
+                        t("Cell text"),
+                        text,
+                        crate::components::FieldOptions { mono: true, fill: true, ..Default::default() },
+                    );
+                    let cell = &cells[index];
+                    ui.horizontal(|ui| {
+                        if crate::components::button(ui, t("Insert row below"), crate::components::Kind::Secondary).clicked() {
+                            result = Some(AppDialogResult::InsertTableRow(cell.start));
+                        }
+                        if crate::components::button(ui, t("Delete row"), crate::components::Kind::Ghost).clicked() {
+                            result = Some(AppDialogResult::DeleteTableRow(cell.start));
+                        }
+                        if crate::components::button(ui, t("Insert column right"), crate::components::Kind::Secondary).clicked() {
+                            result = Some(AppDialogResult::InsertTableColumn(cell.start));
+                        }
+                        if crate::components::button(ui, t("Delete column"), crate::components::Kind::Ghost).clicked() {
+                            result = Some(AppDialogResult::DeleteTableColumn(cell.start));
+                        }
+                    });
+                    if result.is_none() {
+                        let ready = text.trim() != cell.text && !text.trim().is_empty();
+                        let (cancel, set) = crate::components::dialog_footer(ui, t("Cancel"), t("Apply"), crate::components::Confirm::Primary, ready);
+                        if cancel.clicked() {
+                            cancelled = true;
+                        }
+                        if set.clicked() && ready {
+                            result = Some(AppDialogResult::SetTableCell {
+                                start: cell.start,
+                                end: cell.end,
+                                original: cell.text.clone(),
+                                text: text.trim().to_owned(),
+                            });
+                        }
+                    }
+                } else {
+                    ui.label(egui::RichText::new(t("Choose a cell to edit its text.")).small().weak());
+                    if crate::components::button(ui, t("Close"), crate::components::Kind::Secondary).clicked() {
+                        cancelled = true;
+                    }
+                }
+            }
+            AppDialog::Snippets { list, name, body, selected, focus } => {
+                egui::ScrollArea::vertical().id_salt("snippet-list").max_height(180.0).show(ui, |ui| {
+                    for (index, snippet) in list.iter().enumerate() {
+                        let chosen = *selected == Some(index);
+                        if crate::widgets::row(ui, crate::widgets::Row::new(&snippet.name).selected(chosen)).response.clicked() {
+                            *selected = Some(index);
+                            name.clone_from(&snippet.name);
+                            body.clone_from(&snippet.body);
+                        }
+                    }
+                });
+                ui.label(t("Name"));
+                crate::components::field(
+                    ui,
+                    t("Name"),
+                    name,
+                    crate::components::FieldOptions { focus: std::mem::take(focus), fill: true, ..Default::default() },
+                );
+                ui.label(t("Snippet text"));
+                crate::components::field(
+                    ui,
+                    t("Snippet text"),
+                    body,
+                    crate::components::FieldOptions { mono: true, fill: true, ..Default::default() },
+                );
+                ui.horizontal(|ui| {
+                    let ready = !body.trim().is_empty();
+                    if crate::components::button(ui, t("Save snippet"), crate::components::Kind::Secondary).clicked() && ready {
+                        let snippet = crate::snippets_store::Snippet {
+                            name: if name.trim().is_empty() { t("Snippet").to_owned() } else { name.trim().to_owned() },
+                            body: body.trim().to_owned(),
+                        };
+                        match *selected {
+                            Some(index) if index < list.len() => list[index] = snippet,
+                            _ => list.push(snippet),
+                        }
+                        *selected = None;
+                        name.clear();
+                        body.clear();
+                        *focus = true;
+                    }
+                    if crate::components::button(ui, t("Delete snippet"), crate::components::Kind::Ghost).clicked()
+                        && let Some(index) = selected.take()
+                        && index < list.len()
+                    {
+                        list.remove(index);
+                        name.clear();
+                        body.clear();
+                    }
+                });
+                ui.label(egui::RichText::new(t("Use backslash n in the text for a new line.")).small().weak());
+                let insert_ready = selected.is_some_and(|index| list.get(index).is_some());
+                let (cancel, insert) =
+                    crate::components::dialog_footer(ui, t("Close"), t("Insert"), crate::components::Confirm::Primary, insert_ready);
+                if cancel.clicked() {
+                    result = Some(AppDialogResult::Snippets(list.clone(), None));
+                }
+                if insert.clicked()
+                    && let Some(snippet) = selected.and_then(|index| list.get(index))
+                {
+                    result = Some(AppDialogResult::Snippets(list.clone(), Some(snippet.body.clone())));
+                }
+            }
+            AppDialog::TemplatePreview { texture } => {
+                ui.label(t("First page of the compiled template."));
+                let size = texture.size_vec2();
+                let width = size.x.min(ui.available_width()).max(1.0);
+                ui.image((texture.id(), egui::vec2(width, size.y * width / size.x.max(1.0))));
+                if crate::components::button(ui, t("Close"), crate::components::Kind::Secondary).clicked() {
+                    cancelled = true;
+                }
+            }
+            AppDialog::SemanticInfo { text } => {
+                egui::ScrollArea::vertical().id_salt("semantic-info").max_height(200.0).show(ui, |ui| {
+                    ui.add(egui::Label::new(egui::RichText::new(text.as_str()).monospace()).wrap());
+                });
+                if crate::components::button(ui, t("Close"), crate::components::Kind::Secondary).clicked() {
+                    cancelled = true;
+                }
+            }
+            AppDialog::Comments { list, stale, selected, text, anchor, focus } => {
+                egui::ScrollArea::vertical().id_salt("comment-list").max_height(200.0).show(ui, |ui| {
+                    for (index, comment) in list.iter().enumerate() {
+                        let mut label = comment.text.clone();
+                        if comment.resolved {
+                            label.push_str(&format!(" ({})", t("resolved")));
+                        }
+                        if stale.get(index).copied().unwrap_or(false) {
+                            label.push_str(&format!(" ({})", t("moved")));
+                        }
+                        let chosen = *selected == Some(index);
+                        let row = crate::widgets::row(ui, crate::widgets::Row::new(&label).selected(chosen));
+                        let row = row.response.on_hover_text(format!("{} · {}", comment.file, comment.quote));
+                        if row.clicked() {
+                            *selected = Some(index);
+                        }
+                    }
+                });
+                if let Some(index) = *selected
+                    && index < list.len()
+                {
+                    ui.horizontal(|ui| {
+                        let toggle = if list[index].resolved { "Reopen" } else { "Resolve" };
+                        if crate::components::button(ui, t(toggle), crate::components::Kind::Secondary).clicked() {
+                            list[index].resolved = !list[index].resolved;
+                        }
+                        if crate::components::button(ui, t("Delete comment"), crate::components::Kind::Ghost).clicked() {
+                            list.remove(index);
+                            stale.remove(index);
+                            *selected = None;
+                        }
+                        if crate::components::button(ui, t("Go to comment"), crate::components::Kind::Ghost).clicked()
+                            && let Some(comment) = list.get(index)
+                        {
+                            result = Some(AppDialogResult::CommentJump(comment.file.clone(), comment.start));
+                        }
+                    });
+                }
+                if let Some((file, start, end, quote)) = anchor.clone() {
+                    ui.label(tf("Comment on “{quote}” in {file}", &[("quote", &quote), ("file", &file)]));
+                    ui.label(t("New comment"));
+                    crate::components::field(
+                        ui,
+                        t("New comment"),
+                        text,
+                        crate::components::FieldOptions { focus: std::mem::take(focus), fill: true, ..Default::default() },
+                    );
+                    let ready = !text.trim().is_empty();
+                    if crate::components::button(ui, t("Add comment"), crate::components::Kind::Primary).clicked() && ready {
+                        list.push(crate::comments_store::Comment { file, start, end, quote, text: text.trim().to_owned(), resolved: false });
+                        stale.push(false);
+                        text.clear();
+                        *anchor = None;
+                    }
+                } else {
+                    ui.label(egui::RichText::new(t("Select text in the editor to add a comment.")).small().weak());
+                }
+                if crate::components::button(ui, t("Close"), crate::components::Kind::Secondary).clicked() {
+                    result = Some(AppDialogResult::Comments(list.clone()));
                 }
             }
             AppDialog::WordCount { stats } => {

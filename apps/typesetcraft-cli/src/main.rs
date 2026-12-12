@@ -46,6 +46,10 @@ impl From<bool> for Outcome {
 }
 
 fn main() -> ExitCode {
+    // The retex worker starts this program again; this must be first.
+    if let Some(code) = typesetcraft_tex::worker_entry() {
+        return code;
+    }
     match run() {
         Ok(Outcome::Success) => ExitCode::SUCCESS,
         Ok(Outcome::Failure) => ExitCode::FAILURE,
@@ -74,8 +78,10 @@ fn run() -> Result<Outcome, String> {
     let args = parse_args()?;
     match args.command.as_str() {
         "build" => build(args),
+        "retex" => retex(args),
         "diagnose" => diagnose(args).map(Outcome::from),
         "bib" => bibliography(args).map(Outcome::from),
+        "mcp" => mcp(args),
         other => Err(format!("unknown command `{other}`; try `typesetcraft-cli help`")),
     }
 }
@@ -140,6 +146,15 @@ fn project_from(args: &Args) -> Result<Project, String> {
         Project::open_with_main(&args.path, args.main.as_deref())
     }
     .map_err(|error| error.to_string())
+}
+
+/// Read-only MCP server over stdio; no write, shell or network tool is exposed.
+fn mcp(args: Args) -> Result<Outcome, String> {
+    let project = project_from(&args)?;
+    let stdin = std::io::stdin();
+    let stdout = std::io::stdout();
+    typesetcraft_mcp::serve(&project, stdin.lock(), stdout.lock()).map_err(|error| format!("mcp: {error}"))?;
+    Ok(Outcome::Success)
 }
 
 fn build(args: Args) -> Result<Outcome, String> {
@@ -221,6 +236,88 @@ fn build(args: Args) -> Result<Outcome, String> {
         println!("{verdict} in {:.1}s", outcome.duration.as_secs_f64());
         if success {
             println!("PDF: {}", plan.pdf_path.display());
+        }
+        print_diagnostics(&diagnostics);
+    }
+    Ok(if timed_out {
+        Outcome::TimedOut
+    } else if interrupted {
+        Outcome::Interrupted
+    } else {
+        success.into()
+    })
+}
+
+/// Compiles with the experimental in-process engine (retex). Not the default: it needs the
+/// worker sandbox and the machine's TeX Live, and still asks for `--trust-project`.
+fn retex(args: Args) -> Result<Outcome, String> {
+    use typesetcraft_engine::{Backend, BuildStatus, Session};
+
+    let project = project_from(&args)?;
+    if !args.trusted {
+        return Err("retex requires --trust-project; only use it for projects you trust".into());
+    }
+    if project.is_typst() {
+        return Err("the retex backend compiles LaTeX only; use build for Typst".into());
+    }
+    let artifacts = typesetcraft_build::artifact_paths(&project).map_err(|error| error.to_string())?;
+    let root = project.root().to_path_buf();
+    let mut session = Session::new();
+    session.open_project(&root).map_err(|error| error.to_string())?;
+    let cancel = Arc::new(AtomicBool::new(false));
+    let interrupted = Arc::new(AtomicBool::new(false));
+    {
+        let (cancel, interrupted) = (cancel.clone(), interrupted.clone());
+        ctrlc::set_handler(move || {
+            if interrupted.swap(true, Ordering::SeqCst) {
+                std::process::exit(130);
+            }
+            cancel.store(true, Ordering::SeqCst);
+        })
+        .map_err(|error| format!("could not install the Ctrl+C handler: {error}"))?;
+    }
+    session.start_build_with_timeout(true, Backend::Retex, args.timeout).map_err(|error| error.to_string())?;
+    while session.status().is_running() {
+        if cancel.load(Ordering::SeqCst) {
+            session.cancel_build();
+        }
+        session.poll_build();
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let success = session.status() == BuildStatus::Succeeded;
+    let timed_out = session.build_timed_out();
+    let interrupted = session.status() == BuildStatus::Cancelled && interrupted.load(Ordering::SeqCst) && !timed_out;
+    let diagnostics = session.diagnostics().to_vec();
+    let confinement = session.retex_confinement().unwrap_or("unknown");
+    if args.json {
+        println!(
+            "{}",
+            json!({
+                "ok": success,
+                "backend": "retex",
+                "confinement": confinement,
+                "cancelled": session.status() == BuildStatus::Cancelled,
+                "timedOut": timed_out,
+                "pdf": success.then(|| artifacts.pdf_path.display().to_string()),
+                "log": artifacts.log_path.display().to_string(),
+                "durationMs": session.last_duration().as_millis(),
+                "diagnostics": diagnostics,
+            })
+        );
+    } else {
+        println!("retex worker (sandbox: {confinement})");
+        let verdict = if success {
+            "Build succeeded"
+        } else if timed_out {
+            "Build timed out"
+        } else if interrupted {
+            "Build interrupted"
+        } else {
+            "Build failed"
+        };
+        println!("{verdict} in {:.1}s", session.last_duration().as_secs_f64());
+        if success {
+            println!("PDF: {}", artifacts.pdf_path.display());
         }
         print_diagnostics(&diagnostics);
     }
@@ -451,13 +548,17 @@ fn print_help() {
     println!();
     println!("Usage:");
     println!("  typesetcraft-cli build <project-or-file> --trust-project [--main FILE] [--engine ENGINE] [--timeout SECONDS] [--json]");
+    println!("  typesetcraft-cli retex <project-or-file> --trust-project [--main FILE] [--timeout SECONDS] [--json]   (experimental)");
     println!("  typesetcraft-cli diagnose <project-or-file> [--main FILE] [--json]");
     println!("  typesetcraft-cli bib <project-or-file> [--json]");
+    println!("  typesetcraft-cli mcp <project-or-file>   (read-only MCP server over stdio)");
     println!("  typesetcraft-cli setup [typst|tinytex|biber] [--yes] [--json]");
     println!("  typesetcraft-cli version");
     println!();
     println!("Engines: latexmk, pdflatex, xelatex, lualatex (.tex); typst (.typ).");
     println!("The CLI uses external TeX and Typst compilers. Only build projects you trust.");
+    println!("`retex` is experimental: it runs the in-process engine in a sandbox with downloads off,");
+    println!("using the TeX Live already installed, and keeps the same --trust-project gate.");
     println!();
     println!("Ctrl+C stops a build and its compiler processes (exit code 130); --timeout stops it");
     println!("after SECONDS (exit code 124).");

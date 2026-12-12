@@ -12,7 +12,9 @@ pub(crate) fn pdf_fingerprint(project: &Project) -> String {
         })
     };
     // Every scanned input, including `.latexmkrc`/data files of kind Other, except the outputs.
-    let mut files: Vec<_> = project.files().iter().filter(|file| !is_artifact(&file.path)).collect();
+    // A fresh scan sees sources added outside the app; the cached list would miss them.
+    let scanned = typesetcraft_project::scan_root(project.root()).unwrap_or_else(|_| project.files().to_vec());
+    let mut files: Vec<_> = scanned.iter().filter(|file| !is_artifact(&file.path)).collect();
     files.sort_by(|a, b| a.path.cmp(&b.path));
     let mut values = Vec::new();
     for file in files {
@@ -42,6 +44,34 @@ fn digest(path: &Path, content: bool) -> String {
     }
     format!("{}:{}:{modified}", path.display(), meta.len())
 }
+
+/// Read a PDF only when the path is a regular file within `limit`; a FIFO or device would
+/// otherwise block the UI thread. A file replaced between the path check and open can still
+/// reach the parser; the handle's own metadata bounds what is read.
+fn read_regular_pdf(path: &Path, limit: u64) -> std::io::Result<Vec<u8>> {
+    use std::io::Read as _;
+    if !std::fs::metadata(path)?.is_file() {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "not a regular file"));
+    }
+    let file = std::fs::File::open(path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "not a regular file"));
+    }
+    if metadata.len() > limit {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "file is larger than the preview limit"));
+    }
+    let mut bytes = Vec::with_capacity(usize::try_from(metadata.len()).unwrap_or(0));
+    file.take(limit + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 != metadata.len() {
+        return Err(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "file changed while reading"));
+    }
+    Ok(bytes)
+}
+
+/// Files a PDF preview may load; larger PDFs stay on disk until a bounded/worker load exists.
+// ponytail: 256 MiB ceiling; raise only with measured memory/RAM budgets, or move to a worker.
+pub(crate) const PDF_PREVIEW_LIMIT: u64 = 256 * 1024 * 1024;
 
 impl TypesetCraftApp {
     pub(crate) fn show_right_panel(&mut self, ui: &mut Ui) -> egui::Rect {
@@ -176,12 +206,21 @@ impl TypesetCraftApp {
             }
             PdfFreshness::UpToDate | PdfFreshness::Unknown => {}
         }
+        if self.presenting
+            && let Some(notes) = self.slide_notes.clone()
+        {
+            Frame::new().fill(theme::tokens(ui).raised).inner_margin(Margin::symmetric(theme::spacing::SM as i8, theme::spacing::XS as i8)).show(
+                ui,
+                |ui| {
+                    ui.add(egui::Label::new(egui::RichText::new(notes).small().color(theme::tokens(ui).text_secondary)).wrap());
+                },
+            );
+        }
         self.pdf.body(ui, !self.is_typst());
-        if let Some((page, x, y)) = self.pdf.take_click() {
-            self.refresh_pdf_freshness();
-            if self.pdf_freshness != PdfFreshness::UpToDate {
-                self.notify_error(i18n::t("SyncTeX is unavailable for a PDF that is not current"));
-            } else if let Some(point) = self.session.sync_inverse(page, x, y) {
+        if let Some((page, x, y)) = self.pdf.take_click()
+            && self.sync_ready()
+        {
+            if let Some(point) = self.session.sync_inverse(page, x, y) {
                 self.open_file_at(&point.file, point.line);
             } else {
                 self.notify_error(i18n::t("No SyncTeX entry at this position"));
@@ -216,6 +255,9 @@ impl TypesetCraftApp {
                             self.sync_forward();
                         }
                         if icons::icon_button(ui, icons::SYNC_TO_CODE, i18n::t("Go to PDF location in code")).clicked() {
+                            if !self.sync_ready() {
+                                return;
+                            }
                             match self.pdf.view_anchor().and_then(|(page, x, y)| self.session.sync_inverse(page, x, y)) {
                                 Some(point) => self.open_file_at(&point.file, point.line),
                                 None => self.notify_error(i18n::t("No SyncTeX entry at this position")),
@@ -354,7 +396,7 @@ impl TypesetCraftApp {
         let current = self.session.project().map(pdf_fingerprint);
         // Only a session build consumes the build-start fingerprint; a history restore must not.
         let fingerprint = if session_built { self.pdf_build_fingerprint.take() } else { None };
-        match std::fs::read(&path) {
+        match read_regular_pdf(&path, PDF_PREVIEW_LIMIT) {
             Ok(bytes) => {
                 self.pdf.load(bytes);
                 self.loaded_pdf = Some(path);
@@ -389,8 +431,10 @@ impl TypesetCraftApp {
         } else if !self.pdf_session_built {
             self.pdf_freshness = PdfFreshness::Unverified;
         } else {
+            // Unsaved buffers are inputs too: the PDF no longer matches what the editor shows.
+            let dirty = self.session.documents().iter().any(|document| document.dirty);
             let current = self.session.project().map(pdf_fingerprint);
-            self.pdf_freshness = if current == self.pdf_fingerprint { PdfFreshness::UpToDate } else { PdfFreshness::Outdated };
+            self.pdf_freshness = if !dirty && current == self.pdf_fingerprint { PdfFreshness::UpToDate } else { PdfFreshness::Outdated };
         }
     }
 
@@ -423,7 +467,84 @@ impl TypesetCraftApp {
         }
     }
 
+    /// SyncTeX only maps a PDF built from the sources on disk, with no unsaved edits.
+    fn sync_ready(&mut self) -> bool {
+        self.refresh_pdf_freshness();
+        if self.pdf_freshness == PdfFreshness::UpToDate {
+            return true;
+        }
+        self.notify_error(i18n::t("SyncTeX is unavailable for a PDF that is not current"));
+        false
+    }
+
+    /// Full-window presentation of the current PDF; Escape restores the previous layout.
+    pub(crate) fn start_presenting(&mut self, ctx: &egui::Context) {
+        if self.loaded_pdf.is_none() || self.pdf.page_count() == 0 {
+            self.notify_error(i18n::t("Compile the project before presenting"));
+            return;
+        }
+        if self.presenting {
+            return;
+        }
+        self.presenting_return = Some((self.pane_layout, self.right_tab));
+        self.pane_layout = PaneLayout::PdfOnly;
+        self.right_tab = RightTab::Preview;
+        self.presenting = true;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
+        self.refresh_slide_notes();
+    }
+
+    pub(crate) fn stop_presenting(&mut self, ctx: &egui::Context) {
+        if !self.presenting {
+            return;
+        }
+        self.presenting = false;
+        if let Some((layout, tab)) = self.presenting_return.take() {
+            self.pane_layout = layout;
+            self.right_tab = tab;
+        }
+        self.slide_notes = None;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+    }
+
+    /// Slide keys while presenting: arrows/Page keys/Space move, Home/End jump, Escape exits.
+    pub(crate) fn presenter_keys(&mut self, ctx: &egui::Context) {
+        let key = |key: egui::Key| ctx.input(|input| input.key_pressed(key));
+        if key(egui::Key::Escape) {
+            self.stop_presenting(ctx);
+        } else if key(egui::Key::ArrowRight) || key(egui::Key::PageDown) || key(egui::Key::Space) {
+            self.pdf.next_page();
+        } else if key(egui::Key::ArrowLeft) || key(egui::Key::PageUp) {
+            self.pdf.previous_page();
+        } else if key(egui::Key::Home) {
+            self.pdf.go_to_page(1);
+        } else if key(egui::Key::End) {
+            self.pdf.go_to_page(self.pdf.page_count());
+        }
+        self.refresh_slide_notes();
+        ctx.request_repaint();
+    }
+
+    /// Notes for the frame SyncTeX maps to the visible page, if any.
+    fn refresh_slide_notes(&mut self) {
+        let Some((page, x, y)) = self.pdf.view_anchor() else {
+            self.slide_notes = None;
+            return;
+        };
+        let Ok(value) = self.session.execute("slides.notes", &serde_json::json!({ "page": page, "x": x, "y": y })) else {
+            self.slide_notes = None;
+            return;
+        };
+        self.slide_notes = value["notes"]
+            .as_array()
+            .map(|notes| notes.iter().filter_map(|note| note.as_str()).collect::<Vec<_>>().join("\n"))
+            .filter(|notes| !notes.is_empty());
+    }
+
     pub(crate) fn sync_forward(&mut self) {
+        if !self.sync_ready() {
+            return;
+        }
         let Some(document) = self.session.active_document() else {
             self.notify_error(i18n::t("No file is open"));
             return;
@@ -463,6 +584,24 @@ fn log_line_job(line: &str, query: &str, font: &egui::FontId, color: egui::Color
     }
     job.append(&line[at..], 0.0, plain);
     job
+}
+
+#[test]
+fn pdf_reads_refuse_non_regular_and_oversized_paths() {
+    let dir = tempfile::tempdir().unwrap();
+    let pdf = dir.path().join("main.pdf");
+    std::fs::write(&pdf, b"%PDF-1.7").unwrap();
+    assert_eq!(read_regular_pdf(&pdf, 16).unwrap(), b"%PDF-1.7");
+    std::fs::write(&pdf, b"too large").unwrap();
+    assert!(read_regular_pdf(&pdf, 4).is_err());
+    assert!(read_regular_pdf(&dir.path().join("missing.pdf"), 16).is_err());
+    #[cfg(unix)]
+    {
+        let fifo = dir.path().join("blocked.pdf");
+        assert!(std::process::Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+        // Metadata identifies the FIFO before open, so the UI thread never waits for a writer.
+        assert!(read_regular_pdf(&fifo, 16).is_err());
+    }
 }
 
 #[test]

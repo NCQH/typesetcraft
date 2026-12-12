@@ -3,6 +3,459 @@
 use super::*;
 
 impl TypesetCraftApp {
+    /// The buffer was replaced or kept after an external change: old undo must not restore it.
+    pub(crate) fn reset_editor_after_disk_change(&mut self, ctx: &egui::Context, path: PathBuf) {
+        ctx.data_mut(|data| data.insert_temp(egui::Id::unique(("external-reload", &path)), true));
+        if let Some((editor_path, id)) = &self.editor_id
+            && *editor_path == path
+        {
+            egui::text_edit::TextEditState::default().store(ctx, *id);
+        }
+        self.visual_editor.forget_document(&path);
+        if let Some(editor) = self.line_editor.as_mut() {
+            editor.forget_document(&path);
+        }
+        self.selection = None;
+        self.search.invalidate_match();
+        self.activate_document();
+    }
+
+    pub(crate) fn resolve_conflict(&mut self, ctx: &egui::Context, theirs: &str, action: dialogs::ConflictAction) {
+        let Some(path) = self.session.active_document().map(|document| document.path.clone()) else { return };
+        if action == dialogs::ConflictAction::Merge {
+            match self.session.execute("file.merge_preview", &serde_json::json!({})) {
+                Ok(value) => {
+                    self.dialogs.open(dialogs::AppDialog::MergePreview {
+                        merged: value["merged"].as_str().unwrap_or_default().to_owned(),
+                        conflict: value["conflict"] == true,
+                        token: value["token"].as_u64().unwrap_or_default(),
+                    });
+                }
+                Err(error) => self.notify_error(error.to_string()),
+            }
+            return;
+        }
+        let command = match action {
+            dialogs::ConflictAction::TakeDisk => "file.take_disk",
+            dialogs::ConflictAction::KeepMine => "file.keep_mine",
+            dialogs::ConflictAction::SaveCopy => "file.save_conflict_copy",
+            dialogs::ConflictAction::Merge => return,
+        };
+        match self.session.execute(command, &serde_json::json!({ "theirs": theirs })) {
+            Ok(result) => match action {
+                dialogs::ConflictAction::TakeDisk if result["changed"] == true => {
+                    self.reset_editor_after_disk_change(ctx, path);
+                    self.notify(i18n::t("Loaded the disk version."));
+                }
+                dialogs::ConflictAction::KeepMine if result["changed"] == true => {
+                    self.reset_editor_after_disk_change(ctx, path);
+                    self.notify(i18n::t("Saved your version over the disk file."));
+                }
+                dialogs::ConflictAction::SaveCopy => {
+                    self.notify(i18n::tf("Saved your version as {path}.", &[("path", result["path"].as_str().unwrap_or_default())]));
+                }
+                _ => {}
+            },
+            Err(error) => self.notify_error(error.to_string()),
+        }
+    }
+
+    /// Bounded background poll: reload clean files, announce a dirty conflict once.
+    pub(crate) fn poll_external_changes(&mut self, ctx: &egui::Context) {
+        if self.screen != Screen::Editor || self.pending.is_some() || self.quit_approved || !self.dialogs.open_dialogs().is_empty() {
+            return;
+        }
+        let now = Instant::now();
+        if self.external_check_due.is_some_and(|due| now < due) {
+            return;
+        }
+        self.external_check_due = Some(now + Duration::from_secs(2));
+        ctx.request_repaint_after(Duration::from_secs(2));
+        let Ok(status) = self.session.execute("file.external_status", &serde_json::json!({})) else { return };
+        let Some(rows) = status["documents"].as_array() else { return };
+        let mut still_changed = std::collections::HashSet::new();
+        for row in rows {
+            let Some(path) = row["path"].as_str().map(PathBuf::from) else { continue };
+            let Some(index) = row["index"].as_u64().and_then(|index| usize::try_from(index).ok()) else { continue };
+            if row["deleted"] == true && row["dirty"] == true {
+                still_changed.insert(path.clone());
+                if self.external_notified.insert(path.clone()) {
+                    self.notify_error(i18n::tf(
+                        "A source file was deleted on disk: {path}. Your unsaved edits are kept.",
+                        &[("path", &path.display().to_string())],
+                    ));
+                }
+                continue;
+            }
+            if row["changed"] != true {
+                continue;
+            }
+            if row["dirty"] == true {
+                still_changed.insert(path.clone());
+                if self.external_notified.insert(path.clone()) {
+                    self.notify_error(i18n::tf(
+                        "A source file changed on disk: {path}. Use File → Compare file with disk.",
+                        &[("path", &path.display().to_string())],
+                    ));
+                }
+            } else if self.session.execute("file.reload_clean", &serde_json::json!({ "index": index })).is_ok() {
+                if self.session.active_index() == Some(index) {
+                    self.reset_editor_after_disk_change(ctx, path.clone());
+                } else {
+                    self.visual_editor.forget_document(&path);
+                    if let Some(editor) = self.line_editor.as_mut() {
+                        editor.forget_document(&path);
+                    }
+                }
+            }
+        }
+        self.external_notified.retain(|path| still_changed.contains(path));
+    }
+
+    /// Insert a figure designer result only when its image is a real file inside the project.
+    pub(crate) fn insert_figure_snippet(&mut self, path: &str, source: &str) {
+        let Some(root) = self.session.project().map(|project| project.root().to_path_buf()) else {
+            self.notify_error(i18n::t("Open a project before inserting a figure"));
+            return;
+        };
+        let image = root.join(path);
+        let ok = image.canonicalize().ok().is_some_and(|image| image.starts_with(&root) && image.is_file());
+        if !ok {
+            self.notify_error(i18n::tf("Image not found in the project: {path}", &[("path", path)]));
+            return;
+        }
+        self.insert_text_at_cursor(source);
+    }
+
+    /// Semantic details for the citation or reference under the caret.
+    pub(crate) fn open_semantic_info(&mut self) {
+        match self.semantic_text(self.cursor_char) {
+            Ok(Some(text)) => {
+                self.dialogs.open(dialogs::AppDialog::SemanticInfo { text });
+            }
+            Ok(None) => {
+                self.dialogs.open(dialogs::AppDialog::SemanticInfo { text: i18n::t("Nothing under the caret.").to_owned() });
+            }
+            Err(error) => self.notify_error(error),
+        }
+    }
+
+    /// Citation or label information at char `offset`; `None` when the token is neither.
+    pub(crate) fn semantic_text(&mut self, offset: usize) -> Result<Option<String>, String> {
+        let result = self.session.execute("semantic.hover", &serde_json::json!({ "offset": offset })).map_err(|error| error.to_string())?;
+        let text = match &result["result"] {
+            serde_json::Value::Null => return Ok(None),
+            value if value["kind"] == "citation" => format!(
+                "{} ({})\n{}\n{}:{}",
+                value["title"].as_str().unwrap_or("Untitled"),
+                value["year"].as_str().unwrap_or(""),
+                value["author"].as_str().unwrap_or(""),
+                value["file"].as_str().unwrap_or(""),
+                value["line"].as_u64().unwrap_or(0)
+            ),
+            value => {
+                let key = value["key"].as_str().unwrap_or_default();
+                if value["defined"].as_bool() == Some(true) {
+                    i18n::tf("Label {key} is defined in the project.", &[("key", key)])
+                } else {
+                    i18n::tf("Label {key} is not defined in the project.", &[("key", key)])
+                }
+            }
+        };
+        Ok(Some(text))
+    }
+
+    /// Compile one built-in template in a throwaway folder and show its first page.
+    pub(crate) fn render_template_preview(&mut self, ctx: &egui::Context, kind: TemplateKind) {
+        // The templates are compiled into the binary, so one render per kind is good for the session.
+        if let Some(texture) = self.template_previews.get(&kind) {
+            self.dialogs.open(dialogs::AppDialog::TemplatePreview { texture: texture.clone() });
+            return;
+        }
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |age| age.as_nanos());
+        let dir = std::env::temp_dir().join(format!("typesetcraft-template-{}-{stamp}", std::process::id()));
+        let build = (|| -> Result<egui::TextureHandle, String> {
+            std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+            std::fs::write(dir.join(kind.file()), kind.content()).map_err(|error| error.to_string())?;
+            for (relative, body) in kind.files() {
+                let path = dir.join(relative);
+                if let Some(parent) = path.parent() {
+                    std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+                }
+                std::fs::write(path, body).map_err(|error| error.to_string())?;
+            }
+            let project = typesetcraft_project::Project::open(&dir).map_err(|error| error.to_string())?;
+            let toolchain = typesetcraft_build::Toolchain::detect();
+            let plan = typesetcraft_build::plan_trusted(&project, &toolchain, None).map_err(|error| error.to_string())?;
+            let outcome =
+                typesetcraft_build::run(&plan, std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false))).map_err(|error| error.to_string())?;
+            if !outcome.success || !outcome.pdf_ready {
+                return Err("the template did not compile; check the compiler is installed".into());
+            }
+            let bytes = std::fs::read(&plan.pdf_path).map_err(|error| error.to_string())?;
+            let image = crate::math_preview::rasterize_width(&bytes, 480.0)?;
+            Ok(ctx.load_texture("template-preview", image, egui::TextureOptions::LINEAR))
+        })();
+        let _ = std::fs::remove_dir_all(&dir);
+        match build {
+            Ok(texture) => {
+                self.template_previews.insert(kind, texture.clone());
+                self.dialogs.open(dialogs::AppDialog::TemplatePreview { texture });
+            }
+            Err(error) => self.notify_error(i18n::tf("Could not render the template: {error}", &[("error", &error)])),
+        }
+    }
+
+    /// Import a ZIP as a new project folder, then open it through the normal close guard.
+    pub(crate) fn import_zip_project(&mut self, ctx: &egui::Context) {
+        let Some(zip) = rfd::FileDialog::new().add_filter(i18n::t("ZIP archive"), &["zip"]).pick_file() else { return };
+        let Some(parent) = rfd::FileDialog::new().set_title(i18n::t("Choose where to create the project")).pick_folder() else { return };
+        let stem = zip.file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_else(|| "project".into());
+        let dest = parent.join(stem);
+        match self.session.execute("project.import_zip", &serde_json::json!({ "zip": zip, "dest": dest })) {
+            Ok(value) => {
+                let count = value["files"].as_u64().unwrap_or(0);
+                self.notify(i18n::tf("Imported {count} file(s)", &[("count", &count.to_string())]));
+                self.request_release(ctx, Release::Open { root: dest, main: None });
+            }
+            Err(error) => self.notify_error(error.to_string()),
+        }
+    }
+
+    /// Move stored comment anchors after a transaction that changed these files.
+    pub(crate) fn relocate_comment_anchors(&mut self, paths: &[PathBuf]) {
+        let (Some(root), Some(directory)) = (self.session.project().map(|project| project.root().to_path_buf()), crate::recovery_directory()) else {
+            return;
+        };
+        let file = crate::comments_store::path(&directory, &root);
+        let mut comments = crate::comments_store::load(&file);
+        if comments.is_empty() {
+            return;
+        }
+        let mut changed = false;
+        for comment in &mut comments {
+            let Some(target) =
+                paths.iter().find(|path| path.strip_prefix(&root).ok().is_some_and(|relative| relative.to_string_lossy() == comment.file))
+            else {
+                continue;
+            };
+            let text = self
+                .session
+                .documents()
+                .iter()
+                .find(|document| &document.path == target)
+                .map(|document| document.text.clone())
+                .or_else(|| self.session.project().and_then(|project| project.read_text(target).ok()));
+            let Some(text) = text else { continue };
+            let moved = crate::comments_store::relocate(comment, &text);
+            if moved != *comment {
+                *comment = moved;
+                changed = true;
+            }
+        }
+        if changed {
+            let _ = crate::comments_store::save(&file, &comments);
+        }
+    }
+
+    /// Local review comments with quote anchors and visible stale state.
+    pub(crate) fn open_comments(&mut self) {
+        let (Some(root), Some(directory)) = (self.session.project().map(|project| project.root().to_path_buf()), crate::recovery_directory()) else {
+            self.notify_error(i18n::t("Open a project before adding comments"));
+            return;
+        };
+        let path = crate::comments_store::path(&directory, &root);
+        let list = crate::comments_store::load(&path);
+        let anchor = self.selection.as_ref().and_then(|(path, start, end)| {
+            let document = self.session.active_document()?;
+            if document.path != *path || end <= start {
+                return None;
+            }
+            let chars: Vec<char> = document.text.chars().collect();
+            if *end > chars.len() {
+                return None;
+            }
+            Some((document.relative.clone(), *start, *end, chars[*start..*end].iter().collect()))
+        });
+        let stale: Vec<bool> = list
+            .iter()
+            .map(|comment| {
+                let text = self
+                    .session
+                    .documents()
+                    .iter()
+                    .find(|document| document.relative == comment.file)
+                    .map(|document| document.text.clone())
+                    .or_else(|| self.session.project().and_then(|project| project.read_text(&root.join(&comment.file)).ok()));
+                text.is_none_or(|text| !crate::comments_store::anchored(comment, &text))
+            })
+            .collect();
+        self.dialogs.open(dialogs::AppDialog::Comments { list, stale, selected: None, text: String::new(), anchor, focus: true });
+    }
+
+    /// User snippets stored next to the recovery drafts.
+    pub(crate) fn open_snippets(&mut self) {
+        let Some(path) = crate::recovery_directory().map(|directory| directory.join("snippets.json")) else {
+            self.notify_error(i18n::t("The user settings folder is unavailable"));
+            return;
+        };
+        let list = crate::snippets_store::load(&path);
+        self.dialogs.open(dialogs::AppDialog::Snippets { list, name: String::new(), body: String::new(), selected: None, focus: true });
+    }
+
+    /// Structured table-cell editor: only the chosen cell's bytes change.
+    pub(crate) fn open_table_cells(&mut self) {
+        let value = match self.session.execute("tables.cells", &serde_json::json!({})) {
+            Ok(value) => value,
+            Err(error) => {
+                self.notify_error(error.to_string());
+                return;
+            }
+        };
+        let file = value["file"].as_str().unwrap_or_default().to_owned();
+        let mut cells = Vec::new();
+        for table in value["tables"].as_array().into_iter().flatten() {
+            let number = table["index"].as_u64().unwrap_or(1) as usize;
+            for cell in table["cells"].as_array().into_iter().flatten() {
+                cells.push(dialogs::TableCellRow {
+                    table: number,
+                    row: cell["row"].as_u64().unwrap_or(1) as usize,
+                    column: cell["column"].as_u64().unwrap_or(1) as usize,
+                    text: cell["text"].as_str().unwrap_or_default().to_owned(),
+                    start: cell["start"].as_u64().unwrap_or(0) as usize,
+                    end: cell["end"].as_u64().unwrap_or(0) as usize,
+                });
+            }
+        }
+        if cells.is_empty() {
+            self.notify_error(i18n::t("No editable table cells found"));
+            return;
+        }
+        self.dialogs.open(dialogs::AppDialog::TableCells { file, cells, selected: None, text: String::new() });
+    }
+
+    /// Structured section-title editor: only the heading's title bytes change.
+    pub(crate) fn open_headings(&mut self) {
+        let value = match self.session.execute("headings.list", &serde_json::json!({})) {
+            Ok(value) => value,
+            Err(error) => {
+                self.notify_error(error.to_string());
+                return;
+            }
+        };
+        let file = value["file"].as_str().unwrap_or_default().to_owned();
+        let headings: Vec<dialogs::HeadingRow> = value["headings"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|heading| dialogs::HeadingRow {
+                line: heading["line"].as_u64().unwrap_or(0) as u32,
+                level: heading["level"].as_u64().unwrap_or(1) as u8,
+                title: heading["title"].as_str().unwrap_or_default().to_owned(),
+                start: heading["start"].as_u64().unwrap_or(0) as usize,
+                end: heading["end"].as_u64().unwrap_or(0) as usize,
+            })
+            .collect();
+        if headings.is_empty() {
+            self.notify_error(i18n::t("No section headings found"));
+            return;
+        }
+        self.dialogs.open(dialogs::AppDialog::Headings { file, headings, selected: None, title: String::new() });
+    }
+
+    /// Keeps the Equation designer's live preview in step with the formula typed there; stale
+    /// runs are cancelled by [`math_preview::MathPreview`] and never touch the source.
+    pub(crate) fn poll_equation_preview(&mut self, ctx: &egui::Context) {
+        let dialog = craft_ui::dialog::dialog_id("equation-designer");
+        // Compiling is a build action: without the project's approval the dialog keeps its hint.
+        let trusted = self.build_trusted;
+        let formula = self.dialogs.get_mut_by_id::<dialogs::AppDialog>(dialog).and_then(|dialog| match dialog {
+            dialogs::AppDialog::EquationDesigner { state, .. } => Some(state.formula.clone()),
+            _ => None,
+        });
+        let body = if trusted { formula } else { None }.filter(|formula| !formula.trim().is_empty()).map(|formula| {
+            let formula = formula.trim();
+            if formula.starts_with("\\begin{") { format!("\n{formula}\n") } else { format!("\\[\n{formula}\n\\]\n") }
+        });
+        let TypesetCraftApp { equation_designer_preview, session, .. } = self;
+        if trusted {
+            equation_designer_preview.update(ctx, body, || math_inputs(session));
+        } else {
+            equation_designer_preview.clear();
+        }
+        let shown = equation_designer_preview.shown().cloned();
+        if let Some(dialogs::AppDialog::EquationDesigner { preview, preview_enabled, .. }) = self.dialogs.get_mut_by_id::<dialogs::AppDialog>(dialog)
+        {
+            *preview = shown;
+            *preview_enabled = trusted;
+        }
+    }
+
+    /// Show local Git status; every action stays local and opt-in.
+    pub(crate) fn open_git(&mut self) {
+        let value = match self.session.execute("git.status", &serde_json::json!({})) {
+            Ok(value) => value,
+            Err(error) => {
+                self.notify_error(error.to_string());
+                return;
+            }
+        };
+        self.dialogs.open(dialogs::AppDialog::Git {
+            available: value["available"] == true,
+            repository: value["repository"] == true,
+            status: value["status"].as_str().unwrap_or_default().to_owned(),
+            history: value["history"].as_str().unwrap_or_default().to_owned(),
+            diff: value["diff"].as_str().unwrap_or_default().to_owned(),
+            message: String::new(),
+            focus: true,
+        });
+    }
+
+    /// Run the conservative submission scan and open its issue list.
+    pub(crate) fn open_preflight(&mut self) {
+        self.refresh_pdf_freshness();
+        let stale = self.loaded_pdf.is_some() && self.pdf_freshness != PdfFreshness::UpToDate;
+        let value = match self.session.execute("project.preflight", &serde_json::json!({})) {
+            Ok(value) => value,
+            Err(error) => {
+                self.notify_error(error.to_string());
+                return;
+            }
+        };
+        let Some(root) = self.session.project().map(|project| project.root().to_path_buf()) else { return };
+        let mut issues = Vec::new();
+        for issue in value["issues"].as_array().into_iter().flatten() {
+            let key = issue["key"].as_str().unwrap_or_default();
+            let message = match issue["kind"].as_str() {
+                Some("citation") => i18n::tf("Citation {key} is not in the bibliography", &[("key", key)]),
+                Some("reference") => i18n::tf("Reference {key} has no label", &[("key", key)]),
+                Some("writing") => i18n::tf("Repeated word “{key}”", &[("key", key)]),
+                Some("typeset") => key.to_owned(),
+                _ => i18n::tf("Image {path} does not exist", &[("path", key)]),
+            };
+            let file = issue["file"].as_str().map(|relative| root.join(relative));
+            issues.push(dialogs::PreflightIssue { message, file, line: issue["line"].as_u64().unwrap_or(0) as u32 });
+        }
+        if stale {
+            issues.push(dialogs::PreflightIssue {
+                message: i18n::t("The PDF is not current; compile before submitting.").to_owned(),
+                file: None,
+                line: 0,
+            });
+        }
+        self.dialogs.open(dialogs::AppDialog::Preflight { issues });
+    }
+
+    /// Reload the active file from disk when it is clean.
+    pub(crate) fn reload_clean_file(&mut self, ctx: &egui::Context) {
+        let Some(path) = self.session.active_document().map(|document| document.path.clone()) else { return };
+        match self.session.execute("file.reload_clean", &serde_json::json!({})) {
+            Ok(result) if result["changed"] == true => self.reset_editor_after_disk_change(ctx, path),
+            Ok(_) => {}
+            Err(error) => self.notify_error(error.to_string()),
+        }
+    }
+
     pub(crate) fn undo_redo(&mut self, ctx: &egui::Context, redo: bool) {
         let Some(active) = self.session.active_index() else { return };
         let Some((_, editor)) = self.editor_id.clone() else { return };
@@ -311,6 +764,9 @@ impl TypesetCraftApp {
 
         if let Some(path) = self.session.document(active).map(|document| document.path.clone()) {
             let id = ui.make_persistent_id(("typesetcraft-source", &path));
+            if ui.ctx().data_mut(|data| data.remove_temp::<bool>(egui::Id::unique(("external-reload", &path)))).unwrap_or(false) {
+                egui::text_edit::TextEditState::default().store(ui.ctx(), id);
+            }
             self.editor_id = Some((path.clone(), id));
             let search_target = match self.search.show(ui, id, &mut self.session) {
                 Ok(target) => target,
@@ -405,6 +861,7 @@ impl TypesetCraftApp {
             // (`palette.background`). A second filled frame here drew its own bottom corners over
             // the card's and left a half-tone square outside the 6 px curve.
             debug_assert_eq!(palette.background, theme::tokens(ui).surface, "the card fill must be the code colour");
+            let mut hover_probe: Option<(usize, egui::Pos2)> = None;
             ui.scope(|ui| {
                 let output = scroll.show(ui, |ui| {
                     ui.set_width(content_width);
@@ -526,6 +983,18 @@ impl TypesetCraftApp {
                         let rect = output.galley.pos_from_cursor(egui::text::CCursor::new(cursor_char));
                         math_found = Some((formula, output.galley_pos + rect.left_bottom().to_vec2() + vec2(0.0, 6.0)));
                     }
+                    // The token under the mouse; the engine lookup waits until the pointer rests.
+                    if !pending_draft
+                        && output.response.hovered()
+                        && !ui.input(|input| input.pointer.any_down())
+                        && let Some(pointer) = ui.input(|input| input.pointer.hover_pos())
+                    {
+                        let local = pointer - output.galley_pos;
+                        if local.x >= 0.0 && local.y >= 0.0 && local.x <= output.galley.size().x && local.y <= output.galley.size().y {
+                            let index: usize = output.galley.cursor_from_pos(local).index.into();
+                            hover_probe = Some((index, pointer));
+                        }
+                    }
                     let clip = output.response.rect.expand2(vec2(64.0, 0.0));
                     let painter = ui.painter().with_clip_rect(clip);
                     // With wrapping, one source line spans several galley rows: number only its first row and
@@ -575,6 +1044,34 @@ impl TypesetCraftApp {
                     tab.caret = cursor_char;
                 }
             });
+            match hover_probe {
+                Some((offset, pointer)) => {
+                    let key = (path.clone(), offset);
+                    if self.hover_key.as_ref() != Some(&key) {
+                        self.hover_key = Some(key);
+                        self.hover_since = Some(Instant::now());
+                        self.hover_semantic = None;
+                    }
+                    if self.hover_semantic.is_none()
+                        && let Some(since) = self.hover_since
+                    {
+                        let wait = Duration::from_millis(120).saturating_sub(since.elapsed());
+                        if wait.is_zero() {
+                            self.hover_semantic = self.semantic_text(offset).ok().flatten();
+                        } else {
+                            ui.ctx().request_repaint_after(wait);
+                        }
+                    }
+                    if let Some(text) = &self.hover_semantic {
+                        show_semantic_hover(ui.ctx(), pointer, text);
+                    }
+                }
+                None => {
+                    self.hover_key = None;
+                    self.hover_since = None;
+                    self.hover_semantic = None;
+                }
+            }
             // Visual's pictures: formulas once builds are approved, figures from the main file's folder.
             if self.editor_mode == EditorMode::Visual && !is_typst {
                 // Formulas are made again when the preamble's macros change.
@@ -825,6 +1322,26 @@ pub(crate) fn format_menu(ui: &mut Ui) -> Option<format::FormatAction> {
         chosen = Some(action);
     }
     chosen
+}
+
+/// A citation or label card beside the mouse, after the pointer rested on a token.
+fn show_semantic_hover(ctx: &egui::Context, pointer: egui::Pos2, text: &str) {
+    let tokens = crate::theme::tokens_ctx(ctx);
+    egui::Area::new(egui::Id::unique("typesetcraft-semantic-hover"))
+        .order(egui::Order::Tooltip)
+        .fixed_pos(pointer + vec2(12.0, 16.0))
+        .interactable(false)
+        .show(ctx, |ui| {
+            egui::Frame::new()
+                .fill(tokens.raised)
+                .stroke(egui::Stroke::new(1.0, tokens.separator))
+                .corner_radius(crate::theme::radius::MD)
+                .inner_margin(egui::Margin::same(crate::theme::spacing::SM as i8))
+                .show(ui, |ui| {
+                    ui.set_max_width(360.0);
+                    ui.label(egui::RichText::new(text).small().color(tokens.text_secondary));
+                });
+        });
 }
 
 /// What a formula needs to compile: the toolchain, and the macros the main file's preamble defines.

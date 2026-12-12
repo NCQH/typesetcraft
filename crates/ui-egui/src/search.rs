@@ -21,6 +21,11 @@ pub(crate) struct Search {
 }
 
 impl Search {
+    pub(crate) fn invalidate_match(&mut self) {
+        self.found = None;
+        self.status.clear();
+    }
+
     pub fn open(&mut self, replace: bool) {
         self.open = true;
         self.replace = replace;

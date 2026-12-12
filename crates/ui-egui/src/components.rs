@@ -59,6 +59,44 @@ impl Density {
     }
 }
 
+/// Read-only source snapshot; focus with Tab, scroll with arrows or Page Up/Down.
+pub fn source_snapshot(ui: &mut Ui, label: &str, text: &str) {
+    section_title(ui, label);
+    let id = ui.make_persistent_id(("source-snapshot", label));
+    let focused = ui.memory(|memory| memory.has_focus(id));
+    if focused {
+        ui.memory_mut(|memory| memory.set_focus_lock_filter(id, egui::EventFilter { vertical_arrows: true, ..Default::default() }));
+    }
+    let viewport = egui::ScrollArea::vertical().id_salt(label).max_height(theme::size::TEMPLATE_PREVIEW).show(ui, |ui| {
+        if focused {
+            let line_height = ui.text_style_height(&egui::TextStyle::Monospace);
+            let delta = ui.input_mut(|input| {
+                if input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown) {
+                    -line_height
+                } else if input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp) {
+                    line_height
+                } else if input.consume_key(egui::Modifiers::NONE, egui::Key::PageDown) {
+                    -theme::size::TEMPLATE_PREVIEW
+                } else if input.consume_key(egui::Modifiers::NONE, egui::Key::PageUp) {
+                    theme::size::TEMPLATE_PREVIEW
+                } else {
+                    0.0
+                }
+            });
+            ui.scroll_with_delta(egui::vec2(0.0, delta));
+        }
+        ui.add(egui::Label::new(egui::RichText::new(text).monospace()).wrap());
+    });
+    let response = ui.interact(viewport.inner_rect, id, egui::Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Group, true, label));
+    if response.clicked() {
+        response.request_focus();
+    }
+    if response.has_focus() {
+        ui.painter().rect_stroke(response.rect, theme::radius::FLOATING, ui.visuals().selection.stroke, egui::StrokeKind::Inside);
+    }
+}
+
 /// A text button.
 pub fn button(ui: &mut Ui, label: &str, kind: Kind) -> ButtonOutput {
     button_with(ui, label, kind, None, Density::Regular, true)

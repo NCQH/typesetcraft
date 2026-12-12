@@ -10,7 +10,7 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, TryRecvError},
     },
@@ -30,14 +30,20 @@ mod assist;
 mod bibimport;
 mod completion;
 mod doi;
+mod git;
+mod headings;
 mod history;
 mod nav;
 mod outline;
+mod preflight;
 mod recovery;
 mod rewrite;
 mod search;
 mod setup;
+mod slides;
 mod spell;
+mod tables;
+mod zipread;
 mod zotero;
 use recovery::{Draft, Recovery};
 pub use search::{SearchHit, SearchReport};
@@ -77,6 +83,28 @@ pub struct Document {
     pub text: String,
     pub dirty: bool,
     original: String,
+}
+
+/// One buffer replacement, with the text it replaces, so it can be applied or reverted.
+#[derive(Clone)]
+pub struct BufferEdit {
+    pub path: PathBuf,
+    pub before: String,
+    pub after: String,
+}
+
+/// A set of buffer edits applied atomically at one revision; reverting swaps before/after.
+#[derive(Clone)]
+pub struct Transaction {
+    pub edits: Vec<BufferEdit>,
+    pub revision: u64,
+}
+
+/// Which compiler a build asks for; `Retex` is opt-in and has no fallback.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Backend {
+    External,
+    Retex,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -122,7 +150,24 @@ impl Drop for AiJob {
 struct BuildJob {
     id: u64,
     rx: Receiver<BuildReport>,
+    /// Short progress lines from the retex worker; the external build sends none.
+    progress: Receiver<String>,
     cancel: Arc<AtomicBool>,
+}
+
+/// A build the scheduler can run: the external toolchain's plan or the retex worker's.
+enum BuildRun {
+    External(BuildPlan),
+    Retex(RetexPlan),
+}
+
+struct RetexPlan {
+    root: PathBuf,
+    main: String,
+    pdf_path: PathBuf,
+    log_path: PathBuf,
+    synctex_path: PathBuf,
+    timeout: Option<Duration>,
 }
 
 #[derive(Clone, Debug)]
@@ -130,6 +175,8 @@ pub struct BuildReport {
     pub id: u64,
     pub success: bool,
     pub cancelled: bool,
+    /// The backend's own time limit stopped the build (not a user cancel).
+    pub timed_out: bool,
     pub duration: Duration,
     pub pdf: Option<PathBuf>,
     pub synctex: Option<SyncIndex>,
@@ -149,6 +196,7 @@ pub struct Session {
     recovery_dir: Option<PathBuf>,
     recovery: Option<Recovery>,
     recovery_dirty: bool,
+    last_transaction: Option<Transaction>,
     search_job: Option<search::SearchJob>,
     ai_job: Option<AiJob>,
     rewrite_job: Option<AiJob>,
@@ -170,9 +218,13 @@ pub struct Session {
     engine: Option<Engine>,
     build_options: typesetcraft_build::BuildOptions,
     job: Option<BuildJob>,
-    queued_build: Option<(u64, BuildPlan)>,
+    queued_build: Option<(u64, BuildRun)>,
+    /// The retex worker, kept between builds so its preamble snapshot survives.
+    retex: Option<Arc<Mutex<typesetcraft_tex::Compiler>>>,
     current_build: Option<u64>,
     status: BuildStatus,
+    build_progress: Option<String>,
+    last_build_timed_out: bool,
     last_duration: Duration,
     diagnostics: Vec<Diagnostic>,
     log_text: String,
@@ -191,6 +243,7 @@ impl Default for Session {
             recovery_dir: None,
             recovery: None,
             recovery_dirty: false,
+            last_transaction: None,
             search_job: None,
             ai_job: None,
             rewrite_job: None,
@@ -210,8 +263,11 @@ impl Default for Session {
             build_options: typesetcraft_build::BuildOptions::default(),
             job: None,
             queued_build: None,
+            retex: None,
+            last_build_timed_out: false,
             current_build: None,
             status: BuildStatus::Idle,
+            build_progress: None,
             last_duration: Duration::ZERO,
             diagnostics: Vec::new(),
             log_text: String::new(),
@@ -1045,11 +1101,12 @@ impl Session {
         }
         let kind = FileKind::from_path(&doc.path);
         if let Some(reference) = completion::reference(&doc.text, cursor, kind) {
+            let bibliography = self.live_bibliography();
             let mut values = match reference.kind {
-                completion::ReferenceKind::Citation => self.bibliography.citation_keys().into_iter().map(str::to_string).collect::<Vec<_>>(),
+                completion::ReferenceKind::Citation => bibliography.citation_keys().into_iter().map(str::to_string).collect::<Vec<_>>(),
                 completion::ReferenceKind::Label => self.label_choices(),
                 completion::ReferenceKind::TypstAt => {
-                    let mut values: Vec<String> = self.bibliography.citation_keys().into_iter().map(str::to_string).collect();
+                    let mut values: Vec<String> = bibliography.citation_keys().into_iter().map(str::to_string).collect();
                     values.extend(self.label_choices());
                     values
                 }
@@ -1209,6 +1266,8 @@ impl Session {
         self.active = Some(0);
         self.toolchain = None;
         self.engine = None;
+        // The worker's sandbox names the old project, so it cannot build the new one.
+        self.retex = None;
         self.status = BuildStatus::Idle;
         self.last_duration = Duration::ZERO;
         self.diagnostics.clear();
@@ -1241,6 +1300,151 @@ impl Session {
         let index = self.documents.len() - 1;
         self.active = Some(index);
         Ok(index)
+    }
+
+    /// Apply whole-buffer replacements atomically: every `before` must still match. The set is
+    /// kept as the last transaction so [`Session::undo_last_transaction`] can revert it.
+    pub fn apply_transaction(&mut self, edits: Vec<BufferEdit>) -> Result<usize> {
+        if edits.is_empty() {
+            return Err(EngineError::Io("the transaction is empty".into()));
+        }
+        for edit in &edits {
+            let current = self
+                .documents
+                .iter()
+                .find(|document| document.path == edit.path)
+                .ok_or_else(|| EngineError::Io(format!("{} is not open", edit.path.display())))?;
+            if current.text != edit.before {
+                return Err(EngineError::SourceChanged(edit.path.clone()));
+            }
+        }
+        for edit in &edits {
+            if let Some(document) = self.documents.iter_mut().find(|document| document.path == edit.path) {
+                document.text.clone_from(&edit.after);
+                document.dirty = true;
+            }
+        }
+        self.revision = self.revision.wrapping_add(1);
+        self.recovery_dirty = true;
+        let count = edits.len();
+        self.last_transaction = Some(Transaction { edits, revision: self.revision });
+        self.refresh_labels();
+        self.refresh_bibliography();
+        Ok(count)
+    }
+
+    /// Revert the last transaction when no later edit has happened; buffers stay dirty.
+    pub fn undo_last_transaction(&mut self) -> Result<usize> {
+        {
+            let Some(transaction) = &self.last_transaction else { return Err(EngineError::Io("no transaction to undo".into())) };
+            if transaction.revision != self.revision {
+                return Err(EngineError::Io("the buffer changed after this transaction".into()));
+            }
+            for edit in &transaction.edits {
+                let Some(document) = self.documents.iter().find(|document| document.path == edit.path) else {
+                    return Err(EngineError::Io(format!("{} is no longer open", edit.path.display())));
+                };
+                if document.text != edit.after {
+                    return Err(EngineError::SourceChanged(edit.path.clone()));
+                }
+            }
+        }
+        let Some(transaction) = self.last_transaction.take() else { return Err(EngineError::Io("no transaction to undo".into())) };
+        for edit in &transaction.edits {
+            if let Some(document) = self.documents.iter_mut().find(|document| document.path == edit.path) {
+                document.text.clone_from(&edit.before);
+                document.dirty = true;
+            }
+        }
+        self.revision = self.revision.wrapping_add(1);
+        self.recovery_dirty = true;
+        let count = transaction.edits.len();
+        self.refresh_labels();
+        self.refresh_bibliography();
+        Ok(count)
+    }
+
+    /// Reload a clean document after an external edit. Dirty buffers are never discarded.
+    /// Returns whether content changed; deletion/read failure preserves the existing buffer.
+    pub fn reload_clean_document(&mut self, index: usize) -> Result<bool> {
+        let document = self.documents.get(index).ok_or(EngineError::NoProject)?;
+        if document.dirty {
+            return Err(EngineError::SourceChanged(document.path.clone()));
+        }
+        if document.path.canonicalize().ok().as_deref() != Some(document.path.as_path()) {
+            return Err(EngineError::SourceChanged(document.path.clone()));
+        }
+        let text = self.project.as_ref().ok_or(EngineError::NoProject)?.read_text(&document.path)?;
+        if text == document.text {
+            return Ok(false);
+        }
+        let document = &mut self.documents[index];
+        document.original.clone_from(&text);
+        document.text = text;
+        self.revision = self.revision.wrapping_add(1);
+        self.refresh_labels();
+        self.refresh_bibliography();
+        Ok(true)
+    }
+
+    /// Dirty conflict, take theirs: replace the buffer with disk content the user saw.
+    /// `theirs` is the snapshot from `file.compare_disk`; a newer disk edit invalidates it.
+    pub fn take_disk(&mut self, index: usize, theirs: &str) -> Result<bool> {
+        let document = self.documents.get(index).ok_or(EngineError::NoProject)?;
+        if !document.dirty {
+            return Ok(false);
+        }
+        if document.path.canonicalize().ok().as_deref() != Some(document.path.as_path()) {
+            return Err(EngineError::SourceChanged(document.path.clone()));
+        }
+        let disk = self.project.as_ref().ok_or(EngineError::NoProject)?.read_text(&document.path)?;
+        if disk != theirs {
+            return Err(EngineError::SourceChanged(document.path.clone()));
+        }
+        let document = &mut self.documents[index];
+        document.original.clone_from(&disk);
+        document.text = disk;
+        document.dirty = false;
+        self.revision = self.revision.wrapping_add(1);
+        self.recovery_dirty = true;
+        self.refresh_labels();
+        self.refresh_bibliography();
+        Ok(true)
+    }
+
+    /// Dirty conflict, keep mine: write the buffer over the disk only after the user chose it,
+    /// and only while disk still matches the snapshot they chose against.
+    pub fn keep_mine(&mut self, index: usize, theirs: &str) -> Result<bool> {
+        let document = self.documents.get(index).ok_or(EngineError::NoProject)?;
+        if !document.dirty {
+            return Ok(false);
+        }
+        if document.path.canonicalize().ok().as_deref() != Some(document.path.as_path()) {
+            return Err(EngineError::SourceChanged(document.path.clone()));
+        }
+        let disk = self.project.as_ref().ok_or(EngineError::NoProject)?.read_text(&document.path)?;
+        if disk != theirs {
+            return Err(EngineError::SourceChanged(document.path.clone()));
+        }
+        self.write_dirty_document(index)?;
+        self.capture_history();
+        Ok(true)
+    }
+
+    /// Dirty conflict, save copy: write the buffer beside the file without touching either side.
+    /// The `.conflict` suffix keeps the copy out of project scans and builds.
+    pub fn save_conflict_copy(&self, index: usize) -> Result<PathBuf> {
+        use std::io::Write as _;
+        let document = self.documents.get(index).ok_or(EngineError::NoProject)?;
+        let name = document.path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+        let path = document.path.with_file_name(format!("{name}.conflict"));
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .map_err(|error| EngineError::Io(format!("{}: {error}", path.display())))?;
+        file.write_all(document.text.as_bytes()).map_err(|error| EngineError::Io(format!("{}: {error}", path.display())))?;
+        Ok(path)
     }
 
     pub fn save_active(&mut self) -> Result<()> {
@@ -1291,6 +1495,65 @@ impl Session {
         if let Err(error) = history.capture(project) {
             self.last_error = Some(format!("history: {error}"));
         }
+    }
+
+    /// Conservative submission scan: unresolved citations/references and missing figures.
+    /// Open buffers win over disk; commented text is skipped. This is not a compliance check.
+    pub fn preflight(&mut self) -> Result<Value> {
+        self.refresh_labels();
+        let Some(project) = &self.project else { return Err(EngineError::NoProject) };
+        let root = project.root().to_path_buf();
+        let mut sources: Vec<(String, String)> = self
+            .documents
+            .iter()
+            .filter(|document| matches!(FileKind::from_path(&document.path), FileKind::Tex | FileKind::Typst))
+            .map(|document| (document.relative.clone(), document.text.clone()))
+            .collect();
+        for file in project.files().iter().filter(|file| matches!(file.kind, FileKind::Tex | FileKind::Typst)) {
+            if !self.documents.iter().any(|document| document.path == file.path)
+                && let Ok(text) = project.read_text(&file.path)
+            {
+                sources.push((file.relative.clone(), text));
+            }
+        }
+        let bibliography = self.live_bibliography();
+        let bibliography_keys: std::collections::HashSet<String> = bibliography.citation_keys().into_iter().map(str::to_string).collect();
+        let labels: std::collections::HashSet<String> = self.label_choices().into_iter().collect();
+        let mut issues = Vec::new();
+        for (relative, text) in &sources {
+            for finding in preflight::findings(text) {
+                match finding {
+                    preflight::Finding::Citation { line, key } if !bibliography_keys.contains(&key) => {
+                        issues.push(json!({ "kind": "citation", "file": relative, "line": line, "key": key }));
+                    }
+                    preflight::Finding::Reference { line, key } if !labels.contains(&key) => {
+                        issues.push(json!({ "kind": "reference", "file": relative, "line": line, "key": key }));
+                    }
+                    preflight::Finding::Image { line, path } if !root.join(&path).is_file() => {
+                        issues.push(json!({ "kind": "image", "file": relative, "line": line, "key": path }));
+                    }
+                    _ => {}
+                }
+            }
+            for (line, word) in preflight::doubled_words(text) {
+                issues.push(json!({ "kind": "writing", "file": relative, "line": line, "key": word }));
+            }
+        }
+        // Typesetting warnings from the last build already carry a file and line; they are the
+        // only overfull/underfull evidence the project has without a real validator.
+        for diagnostic in self.diagnostics() {
+            if diagnostic.severity == Severity::Warning
+                && (diagnostic.message.starts_with("Overfull ") || diagnostic.message.starts_with("Underfull "))
+            {
+                issues.push(json!({
+                    "kind": "typeset",
+                    "file": diagnostic.file,
+                    "line": diagnostic.line.unwrap_or(0),
+                    "key": diagnostic.message,
+                }));
+            }
+        }
+        Ok(json!({ "issues": issues }))
     }
 
     /// Writes the project's source files (not build artifacts) to a ZIP at `dest`.
@@ -1430,11 +1693,39 @@ impl Session {
             .as_ref()
             .map(|project| project.files().iter().filter(|file| file.kind == FileKind::Bib).map(|file| file.path.clone()).collect())
             .unwrap_or_default();
-        self.bibliography = Bibliography::load(paths);
+        // Open `.bib` buffers (including unsaved and restored drafts) win over disk.
+        let buffers: std::collections::HashMap<PathBuf, String> = self
+            .documents
+            .iter()
+            .filter(|document| document.path.extension().and_then(|extension| extension.to_str()) == Some("bib"))
+            .map(|document| (document.path.clone(), document.text.clone()))
+            .collect();
+        self.bibliography = Bibliography::load_with_buffers(paths, &buffers);
     }
 
     pub fn bibliography(&self) -> &Bibliography {
         &self.bibliography
+    }
+
+    /// The cached bibliography, or a fresh one when an open `.bib` buffer has unsaved edits.
+    /// Cached bibliography, or disk plus open `.bib` buffers when one has unsaved edits.
+    pub fn live_bibliography(&self) -> std::borrow::Cow<'_, Bibliography> {
+        let dirty: Vec<(PathBuf, String)> = self
+            .documents
+            .iter()
+            .filter(|document| document.dirty && document.path.extension().and_then(|extension| extension.to_str()) == Some("bib"))
+            .map(|document| (document.path.clone(), document.text.clone()))
+            .collect();
+        if dirty.is_empty() {
+            return std::borrow::Cow::Borrowed(&self.bibliography);
+        }
+        let paths: Vec<PathBuf> = self
+            .project
+            .as_ref()
+            .map(|project| project.files().iter().filter(|file| file.kind == FileKind::Bib).map(|file| file.path.clone()).collect())
+            .unwrap_or_default();
+        let buffers: std::collections::HashMap<PathBuf, String> = dirty.into_iter().collect();
+        std::borrow::Cow::Owned(Bibliography::load_with_buffers(paths, &buffers))
     }
 
     pub fn toolchain(&mut self) -> &Toolchain {
@@ -1460,6 +1751,20 @@ impl Session {
 
     pub fn last_duration(&self) -> Duration {
         self.last_duration
+    }
+
+    pub fn build_timed_out(&self) -> bool {
+        self.last_build_timed_out
+    }
+
+    /// The last progress line of the running build, when the backend reports any.
+    pub fn build_progress(&self) -> Option<&str> {
+        self.build_progress.as_deref()
+    }
+
+    /// The retex worker's confinement, once it has started.
+    pub fn retex_confinement(&self) -> Option<&'static str> {
+        self.retex.as_ref()?.lock().ok().map(|worker| worker.confinement())
     }
 
     pub fn status(&self) -> BuildStatus {
@@ -1505,44 +1810,98 @@ impl Session {
     }
 
     pub fn start_build(&mut self, trusted: bool) -> Result<u64> {
-        let project = self.project.as_ref().ok_or(EngineError::NoProject)?;
+        self.start_build_with(trusted, Backend::External)
+    }
+
+    /// Starts a build with the chosen backend. `Retex` starts its worker here, so a machine
+    /// without the sandbox or TeX Live fails instead of silently using the external toolchain.
+    pub fn start_build_with(&mut self, trusted: bool, backend: Backend) -> Result<u64> {
+        self.start_build_with_timeout(trusted, backend, None)
+    }
+
+    /// `timeout` is the retex backend's own time limit; the external toolchain keeps the CLI's
+    /// process-level timeout.
+    pub fn start_build_with_timeout(&mut self, trusted: bool, backend: Backend, timeout: Option<Duration>) -> Result<u64> {
+        if !self.setup_stopped() {
+            return Err(EngineError::Io("wait until the cancelled compiler install finishes stopping".into()));
+        }
+        if self.project.is_none() {
+            return Err(EngineError::NoProject);
+        }
         if !trusted {
             return Err(EngineError::UntrustedProject);
         }
         if self.setup_job.is_some() {
             return Err(EngineError::Io("wait until the compiler install finishes, or cancel it".into()));
         }
-        let toolchain = self.toolchain.get_or_insert_with(Toolchain::detect);
-        let plan = typesetcraft_build::plan_trusted_with(project, toolchain, self.engine, self.build_options)?;
-        self.start_build_with_plan(plan)
+        match backend {
+            Backend::External => {
+                let project = self.project.as_ref().ok_or(EngineError::NoProject)?;
+                let toolchain = self.toolchain.get_or_insert_with(Toolchain::detect);
+                let plan = typesetcraft_build::plan_trusted_with(project, toolchain, self.engine, self.build_options)?;
+                self.start_build_run(BuildRun::External(plan))
+            }
+            Backend::Retex => {
+                let (root, main, artifacts) = {
+                    let project = self.project.as_ref().ok_or(EngineError::NoProject)?;
+                    if project.is_typst() {
+                        return Err(EngineError::Io("the retex backend compiles LaTeX only".into()));
+                    }
+                    let root = project.root().to_path_buf();
+                    let main = project.main().strip_prefix(&root).unwrap_or(project.main()).to_string_lossy().into_owned();
+                    let artifacts = typesetcraft_build::artifact_paths(project).map_err(|error| EngineError::Io(error.to_string()))?;
+                    (root, main, artifacts)
+                };
+                if self.retex.is_none() {
+                    let compiler = typesetcraft_tex::Compiler::spawn(&root).map_err(EngineError::Io)?;
+                    self.retex = Some(Arc::new(Mutex::new(compiler)));
+                }
+                self.start_build_run(BuildRun::Retex(RetexPlan {
+                    root,
+                    main,
+                    pdf_path: artifacts.pdf_path,
+                    log_path: artifacts.log_path,
+                    synctex_path: artifacts.synctex_path,
+                    timeout,
+                }))
+            }
+        }
     }
 
+    #[cfg(test)]
     fn start_build_with_plan(&mut self, plan: BuildPlan) -> Result<u64> {
+        self.start_build_run(BuildRun::External(plan))
+    }
+
+    fn start_build_run(&mut self, run: BuildRun) -> Result<u64> {
         let id = self.next_id;
         self.next_id += 1;
+        self.build_progress = None;
         if let Some(job) = &self.job {
             job.cancel.store(true, Ordering::Relaxed);
-            self.queued_build = Some((id, plan));
+            self.queued_build = Some((id, run));
             self.status = BuildStatus::Cancelling;
         } else {
-            self.spawn_build(id, plan)?;
+            self.spawn_build(id, run)?;
         }
         self.current_build = Some(id);
         self.last_error = None;
         Ok(id)
     }
 
-    fn spawn_build(&mut self, id: u64, plan: BuildPlan) -> Result<()> {
+    fn spawn_build(&mut self, id: u64, run: BuildRun) -> Result<()> {
         let cancel = Arc::new(AtomicBool::new(false));
         let (tx, rx) = mpsc::channel();
+        let (progress, progress_rx) = mpsc::channel();
         let worker_cancel = cancel.clone();
+        let retex = self.retex.clone();
         std::thread::Builder::new()
             .name("typesetcraft-build".into())
             .spawn(move || {
-                let _ = tx.send(run_build(id, plan, worker_cancel));
+                let _ = tx.send(run_build(id, run, worker_cancel, retex, progress));
             })
             .map_err(|error| EngineError::Io(error.to_string()))?;
-        self.job = Some(BuildJob { id, rx, cancel });
+        self.job = Some(BuildJob { id, rx, progress: progress_rx, cancel });
         self.status = BuildStatus::Running;
         Ok(())
     }
@@ -1550,10 +1909,15 @@ impl Session {
     /// Drain the worker channel. Returns true when the visible state changed.
     pub fn poll_build(&mut self) -> bool {
         let Some(job) = self.job.take() else { return false };
+        let mut changed = false;
+        while let Ok(line) = job.progress.try_recv() {
+            self.build_progress = Some(line);
+            changed = true;
+        }
         let result = match job.rx.try_recv() {
             Err(TryRecvError::Empty) => {
                 self.job = Some(job);
-                return false;
+                return changed;
             }
             result => result,
         };
@@ -1570,7 +1934,7 @@ impl Session {
                 self.status = BuildStatus::Cancelled;
                 return true;
             }
-            return false;
+            return changed;
         }
         self.current_build = None;
         if job.cancel.load(Ordering::Relaxed) {
@@ -1600,6 +1964,7 @@ impl Session {
 
     fn apply_report(&mut self, report: BuildReport) {
         self.last_duration = report.duration;
+        self.last_build_timed_out = report.timed_out;
         self.log_text = report.log;
         self.diagnostics = report.diagnostics;
         self.last_error = report.error;
@@ -1680,6 +2045,92 @@ impl Session {
                 }
                 self.write_recovery(Some(index), true)?;
                 Ok(json!({ "closed": self.close_document_with_discard(index, discard) }))
+            }
+            "file.compare_disk" => {
+                let document = self.active_document().ok_or(EngineError::NoProject)?;
+                if document.path.canonicalize().ok().as_deref() != Some(document.path.as_path()) {
+                    return Err(EngineError::SourceChanged(document.path.clone()));
+                }
+                let disk = self.project.as_ref().ok_or(EngineError::NoProject)?.read_text(&document.path)?;
+                Ok(json!({
+                    "path": document.path, "revision": self.revision,
+                    "base": document.original, "ours": document.text, "theirs": disk,
+                    "dirty": document.dirty,
+                }))
+            }
+            "file.take_disk" | "file.keep_mine" => {
+                let theirs = string_param(params, "theirs")?;
+                let index = self.active.ok_or(EngineError::NoProject)?;
+                let changed = if id == "file.take_disk" { self.take_disk(index, &theirs)? } else { self.keep_mine(index, &theirs)? };
+                Ok(json!({ "changed": changed, "revision": self.revision }))
+            }
+            "file.save_conflict_copy" => {
+                let index = self.active.ok_or(EngineError::NoProject)?;
+                Ok(json!({ "path": self.save_conflict_copy(index)? }))
+            }
+            "file.merge_preview" | "file.merge_apply" => {
+                let (path, base, ours) = {
+                    let document = self.active_document().ok_or(EngineError::NoProject)?;
+                    (document.path.clone(), document.original.clone(), document.text.clone())
+                };
+                let disk = self.project.as_ref().ok_or(EngineError::NoProject)?.read_text(&path)?;
+                let token = merge_token(&base, &ours, &disk);
+                let merged = diffy::merge(&base, &ours, &disk);
+                if id == "file.merge_preview" {
+                    return Ok(json!({
+                        "base": base, "ours": ours, "theirs": disk,
+                        "merged": merged.as_ref().unwrap_or_else(|conflict| conflict),
+                        "conflict": merged.is_err(), "token": token, "revision": self.revision,
+                    }));
+                }
+                let expected = params
+                    .get("token")
+                    .and_then(Value::as_u64)
+                    .ok_or(EngineError::BadParams { cmd: id.into(), message: "missing merge token".into() })?;
+                if expected != token {
+                    return Err(EngineError::Io("the file or buffer changed since the merge preview".into()));
+                }
+                let Ok(after) = merged else {
+                    return Err(EngineError::Io("the merge has conflicts; resolve them by hand or keep one version".into()));
+                };
+                if after == ours {
+                    return Ok(json!({ "changed": false, "revision": self.revision }));
+                }
+                self.apply_transaction(vec![BufferEdit { path, before: ours, after }])?;
+                Ok(json!({ "changed": true, "revision": self.revision }))
+            }
+            "file.external_status" => {
+                let project = self.project.as_ref().ok_or(EngineError::NoProject)?;
+                let documents: Vec<Value> = self
+                    .documents
+                    .iter()
+                    .enumerate()
+                    .map(|(index, document)| {
+                        let exists = document.path.is_file();
+                        let disk = (exists && document.path.canonicalize().ok().as_deref() == Some(document.path.as_path()))
+                            .then(|| project.read_text(&document.path).ok())
+                            .flatten();
+                        json!({
+                            "index": index,
+                            "path": document.path,
+                            "dirty": document.dirty,
+                            "deleted": !exists,
+                            "unreadable": exists && disk.is_none(),
+                            "changed": disk.as_deref().is_some_and(|text| text != document.text),
+                        })
+                    })
+                    .collect();
+                Ok(json!({ "documents": documents }))
+            }
+            "file.reload_clean" => {
+                let index = params
+                    .get("index")
+                    .and_then(Value::as_u64)
+                    .and_then(|index| usize::try_from(index).ok())
+                    .or(self.active)
+                    .ok_or(EngineError::NoProject)?;
+                let changed = self.reload_clean_document(index)?;
+                Ok(json!({ "changed": changed, "revision": self.revision }))
             }
             "file.save" => {
                 self.save_active()?;
@@ -1792,6 +2243,350 @@ impl Session {
                 self.restore_history(&id)
             }
             "project.outline" => self.project_outline(),
+            "project.import_zip" => {
+                let zip = string_param(params, "zip")?;
+                let dest = string_param(params, "dest")?;
+                let zip = PathBuf::from(zip);
+                let dest = PathBuf::from(dest);
+                if dest.exists() {
+                    return Err(EngineError::Io(format!("{} already exists; choose a new folder", dest.display())));
+                }
+                let metadata = std::fs::metadata(&zip).map_err(|error| EngineError::Io(format!("{}: {error}", zip.display())))?;
+                if !metadata.is_file() || metadata.len() > 256 * 1024 * 1024 {
+                    return Err(EngineError::Io("the archive must be a file no larger than 256 MiB".into()));
+                }
+                let entries = zipread::read(&std::fs::read(&zip).map_err(|error| EngineError::Io(format!("{}: {error}", zip.display())))?)
+                    .map_err(EngineError::Io)?;
+                if entries.is_empty() {
+                    return Err(EngineError::Io("the archive has no files".into()));
+                }
+                let mut seen = std::collections::HashSet::new();
+                let mut plan = Vec::new();
+                for entry in entries {
+                    let relative =
+                        zipread::relative_path(&entry.name).ok_or_else(|| EngineError::Io(format!("unsafe archive path: {}", entry.name)))?;
+                    if !seen.insert(relative.clone()) {
+                        return Err(EngineError::Io(format!("duplicate archive path: {}", entry.name)));
+                    }
+                    plan.push((relative, entry.data));
+                }
+                let create = (|| -> std::io::Result<()> {
+                    std::fs::create_dir_all(&dest)?;
+                    for (relative, data) in &plan {
+                        let target = dest.join(relative);
+                        if let Some(parent) = target.parent() {
+                            std::fs::create_dir_all(parent)?;
+                        }
+                        std::fs::write(&target, data)?;
+                    }
+                    Ok(())
+                })();
+                if let Err(error) = create {
+                    let _ = std::fs::remove_dir_all(&dest);
+                    return Err(EngineError::Io(format!("{}: {error}", dest.display())));
+                }
+                Ok(json!({ "files": plan.len(), "dest": dest }))
+            }
+            "tables.cells" => {
+                let document = self.active_document().ok_or(EngineError::NoProject)?;
+                let tables: Vec<Value> = tables::scan(&document.text)
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, table)| {
+                        let cells: Vec<Value> = table
+                            .cells
+                            .into_iter()
+                            .map(|cell| json!({ "row": cell.row + 1, "column": cell.column + 1, "text": cell.text, "start": cell.start, "end": cell.end }))
+                            .collect();
+                        json!({ "index": index + 1, "start": table.start, "end": table.end, "cells": cells })
+                    })
+                    .collect();
+                Ok(json!({ "tables": tables, "file": document.relative }))
+            }
+            "tables.set_cell" => {
+                let start = params
+                    .get("start")
+                    .and_then(Value::as_u64)
+                    .and_then(|value| usize::try_from(value).ok())
+                    .ok_or(EngineError::BadParams { cmd: id.into(), message: "missing cell range".into() })?;
+                let end = params
+                    .get("end")
+                    .and_then(Value::as_u64)
+                    .and_then(|value| usize::try_from(value).ok())
+                    .ok_or(EngineError::BadParams { cmd: id.into(), message: "missing cell range".into() })?;
+                let original = string_param(params, "original")?;
+                let text = string_param(params, "text")?;
+                if text.contains(['\n', '\r']) || text.contains('&') {
+                    return Err(EngineError::BadParams { cmd: id.into(), message: "a cell cannot contain a newline or an unescaped &".into() });
+                }
+                let mut depth = 0i32;
+                for ch in text.chars() {
+                    match ch {
+                        '{' => depth += 1,
+                        '}' => depth -= 1,
+                        _ => {}
+                    }
+                    if depth < 0 {
+                        break;
+                    }
+                }
+                if depth != 0 {
+                    return Err(EngineError::BadParams { cmd: id.into(), message: "the cell has unbalanced braces".into() });
+                }
+                let (path, before) = {
+                    let document = self.active_document().ok_or(EngineError::NoProject)?;
+                    (document.path.clone(), document.text.clone())
+                };
+                if before.get(start..end) != Some(original.as_str()) {
+                    return Err(EngineError::SourceChanged(path));
+                }
+                let after = format!("{}{}{}", &before[..start], text.trim(), &before[end..]);
+                self.apply_transaction(vec![BufferEdit { path, before, after }])?;
+                Ok(json!({ "text": text.trim() }))
+            }
+            "tables.insert_row" | "tables.delete_row" | "tables.insert_column" | "tables.delete_column" => {
+                let start = params
+                    .get("start")
+                    .and_then(Value::as_u64)
+                    .and_then(|value| usize::try_from(value).ok())
+                    .ok_or(EngineError::BadParams { cmd: id.into(), message: "missing cell offset".into() })?;
+                let (path, before) = {
+                    let document = self.active_document().ok_or(EngineError::NoProject)?;
+                    (document.path.clone(), document.text.clone())
+                };
+                let scanned = tables::scan(&before);
+                let (table, cell) = scanned
+                    .iter()
+                    .find_map(|table| table.cells.iter().find(|cell| cell.start == start).map(|cell| (table, cell)))
+                    .ok_or(EngineError::BadParams { cmd: id.into(), message: "the cell is no longer in a table".into() })?;
+                let after = match id {
+                    "tables.insert_row" => tables::insert_row(&before, table, cell.row),
+                    "tables.delete_row" => tables::delete_row(&before, table, cell.row),
+                    "tables.insert_column" => tables::insert_column(&before, table, cell.column),
+                    _ => tables::delete_column(&before, table, cell.column),
+                }
+                .ok_or(EngineError::BadParams {
+                    cmd: id.into(),
+                    message: "the table is not line-formatted, has only one row or column, or its column spec is too complex".into(),
+                })?;
+                self.apply_transaction(vec![BufferEdit { path, before, after }])?;
+                Ok(json!({ "row": cell.row + 1, "column": cell.column + 1 }))
+            }
+            "slides.notes" => {
+                let page = params.get("page").and_then(Value::as_u64).and_then(|value| u32::try_from(value).ok()).unwrap_or(1);
+                let x = params.get("x").and_then(Value::as_f64).unwrap_or(0.0) as f32;
+                let y = params.get("y").and_then(Value::as_f64).unwrap_or(0.0) as f32;
+                let Some(point) = self.sync_inverse(page, x, y) else {
+                    return Ok(json!({ "line": Value::Null, "notes": [] }));
+                };
+                let text = self
+                    .documents
+                    .iter()
+                    .find(|document| document.path == point.file)
+                    .map(|document| document.text.clone())
+                    .or_else(|| self.project.as_ref().and_then(|project| project.read_text(&point.file).ok()));
+                let notes = text.map(|text| slides::notes_in_frame(&text, point.line)).unwrap_or_default();
+                let relative = self.project.as_ref().map(|project| project.relative(&point.file));
+                Ok(json!({ "file": relative, "line": point.line, "notes": notes }))
+            }
+            "semantic.hover" | "semantic.definition" => {
+                let offset = params
+                    .get("offset")
+                    .and_then(Value::as_u64)
+                    .and_then(|value| usize::try_from(value).ok())
+                    .ok_or(EngineError::BadParams { cmd: id.into(), message: "missing caret offset".into() })?;
+                let document = self.active_document().ok_or(EngineError::NoProject)?;
+                let Some(target) = nav::target(&document.text, offset, FileKind::from_path(&document.path)) else {
+                    return Ok(json!({ "revision": self.revision, "result": Value::Null }));
+                };
+                let result = match target.kind {
+                    nav::TargetKind::Citation => self
+                        .live_bibliography()
+                        .find(&target.key)
+                        .map(|(file, entry)| {
+                            json!({
+                                "kind": "citation",
+                                "key": target.key,
+                                "title": entry.title(),
+                                "author": entry.author(),
+                                "year": entry.year(),
+                                "file": file.path,
+                                "line": entry.start_line,
+                            })
+                        })
+                        .unwrap_or(Value::Null),
+                    nav::TargetKind::Label => {
+                        json!({ "kind": "reference", "key": target.key, "defined": self.label_choices().contains(&target.key) })
+                    }
+                    _ => Value::Null,
+                };
+                Ok(json!({ "revision": self.revision, "result": result }))
+            }
+            "headings.list" => {
+                let document = self.active_document().ok_or(EngineError::NoProject)?;
+                let entries: Vec<Value> = headings::scan(&document.text)
+                    .into_iter()
+                    .map(|heading| json!({ "line": heading.line, "level": heading.level, "title": heading.title, "start": heading.start, "end": heading.end }))
+                    .collect();
+                Ok(json!({ "headings": entries, "file": document.relative }))
+            }
+            "headings.rename" => {
+                let start = params
+                    .get("start")
+                    .and_then(Value::as_u64)
+                    .and_then(|value| usize::try_from(value).ok())
+                    .ok_or(EngineError::BadParams { cmd: id.into(), message: "missing heading range".into() })?;
+                let end = params
+                    .get("end")
+                    .and_then(Value::as_u64)
+                    .and_then(|value| usize::try_from(value).ok())
+                    .ok_or(EngineError::BadParams { cmd: id.into(), message: "missing heading range".into() })?;
+                let original = string_param(params, "original")?;
+                let title = string_param(params, "title")?;
+                let mut depth = 0i32;
+                for ch in title.chars() {
+                    match ch {
+                        '{' => depth += 1,
+                        '}' => depth -= 1,
+                        '\n' | '\r' => {
+                            return Err(EngineError::BadParams { cmd: id.into(), message: "a heading title is one line".into() });
+                        }
+                        _ => {}
+                    }
+                    if depth < 0 {
+                        break;
+                    }
+                }
+                if depth != 0 || title.trim().is_empty() {
+                    return Err(EngineError::BadParams { cmd: id.into(), message: "the heading title has unbalanced braces or is empty".into() });
+                }
+                let (path, before) = {
+                    let document = self.active_document().ok_or(EngineError::NoProject)?;
+                    (document.path.clone(), document.text.clone())
+                };
+                if before.get(start..end) != Some(original.as_str()) {
+                    return Err(EngineError::SourceChanged(path));
+                }
+                let after = format!("{}{}{}", &before[..start], title, &before[end..]);
+                self.apply_transaction(vec![BufferEdit { path, before, after }])?;
+                Ok(json!({ "title": title }))
+            }
+            "project.replace_preview" | "project.replace_apply" => {
+                let query = string_param(params, "query")?;
+                let replacement = params.get("replacement").and_then(Value::as_str).unwrap_or("");
+                let use_regex = params.get("regex").and_then(Value::as_bool).unwrap_or(false);
+                if query.is_empty() {
+                    return Err(EngineError::BadParams { cmd: id.into(), message: "enter text to replace".into() });
+                }
+                // ponytail: fixed 10 MiB regex compile budget; expose a setting if patterns need more.
+                let pattern = use_regex
+                    .then(|| {
+                        regex::RegexBuilder::new(&query)
+                            .size_limit(10 * 1024 * 1024)
+                            .build()
+                            .map_err(|error| EngineError::BadParams { cmd: id.into(), message: format!("invalid regular expression: {error}") })
+                    })
+                    .transpose()?;
+                let mut planned: Vec<(usize, String, usize)> = Vec::new();
+                for (index, document) in self.documents.iter().enumerate() {
+                    let (count, text) = match &pattern {
+                        Some(pattern) => {
+                            let count = pattern.find_iter(&document.text).count();
+                            if count == 0 {
+                                continue;
+                            }
+                            let text = pattern.replace_all(&document.text, replacement).into_owned();
+                            search::result_size_check(text.len())?;
+                            (count, text)
+                        }
+                        None => {
+                            let count = document.text.matches(query.as_str()).count();
+                            if count == 0 {
+                                continue;
+                            }
+                            search::size_check(&document.text, query.as_str(), replacement, count)?;
+                            (count, document.text.replace(query.as_str(), replacement))
+                        }
+                    };
+                    planned.push((index, text, count));
+                }
+                if planned.is_empty() {
+                    return Err(EngineError::Io(format!("{query} was not found in an open file")));
+                }
+                let total: usize = planned.iter().map(|(_, _, count)| count).sum();
+                let files: Vec<Value> =
+                    planned.iter().map(|(index, _, count)| json!({ "file": self.documents[*index].relative, "count": count })).collect();
+                if id == "project.replace_apply" {
+                    let edits: Vec<BufferEdit> = planned
+                        .iter()
+                        .map(|(index, text, _)| BufferEdit {
+                            path: self.documents[*index].path.clone(),
+                            before: self.documents[*index].text.clone(),
+                            after: text.clone(),
+                        })
+                        .collect();
+                    self.apply_transaction(edits)?;
+                }
+                Ok(json!({ "files": files, "total": total }))
+            }
+            "edit.undo_transaction" => Ok(json!({ "restored": self.undo_last_transaction()? })),
+            "bib.rename.preview" | "bib.rename.apply" => {
+                let from = string_param(params, "from")?;
+                let to = string_param(params, "to")?;
+                if from == to || to.is_empty() || to.chars().any(|ch| ch.is_whitespace() || matches!(ch, ',' | '{' | '}' | '%' | '#')) {
+                    return Err(EngineError::BadParams { cmd: id.into(), message: "citation keys cannot contain spaces, commas or braces".into() });
+                }
+                if self.live_bibliography().citation_keys().iter().any(|key| *key == to) {
+                    return Err(EngineError::Io(format!("citation key {to} already exists")));
+                }
+                let mut planned: Vec<(usize, String, usize)> = Vec::new();
+                for (index, document) in self.documents.iter().enumerate() {
+                    let (text, count) = preflight::rename_citations(&document.text, &from, &to);
+                    if count > 0 {
+                        planned.push((index, text, count));
+                    }
+                }
+                if planned.is_empty() {
+                    return Err(EngineError::Io(format!("{from} is not cited in an open file")));
+                }
+                let total: usize = planned.iter().map(|(_, _, count)| count).sum();
+                let files: Vec<Value> =
+                    planned.iter().map(|(index, _, count)| json!({ "file": self.documents[*index].relative, "count": count })).collect();
+                if id == "bib.rename.apply" {
+                    let edits: Vec<BufferEdit> = planned
+                        .iter()
+                        .map(|(index, text, _)| BufferEdit {
+                            path: self.documents[*index].path.clone(),
+                            before: self.documents[*index].text.clone(),
+                            after: text.clone(),
+                        })
+                        .collect();
+                    self.apply_transaction(edits)?;
+                }
+                Ok(json!({ "files": files, "total": total }))
+            }
+            "git.status" => {
+                let root = self.project.as_ref().ok_or(EngineError::NoProject)?.root().to_path_buf();
+                let available = git::available();
+                let repository = available && git::is_repository(&root);
+                let status = if repository { git::status(&root).unwrap_or_else(|error| error) } else { String::new() };
+                let history = if repository { git::history(&root, 10).unwrap_or_default() } else { String::new() };
+                let diff = if repository { git::diff(&root).unwrap_or_else(|error| error) } else { String::new() };
+                Ok(json!({ "available": available, "repository": repository, "status": status, "history": history, "diff": diff }))
+            }
+            "git.init" => {
+                if params.get("confirmed").and_then(Value::as_bool) != Some(true) {
+                    return Err(EngineError::BadParams { cmd: id.into(), message: "creating a repository needs explicit confirmation".into() });
+                }
+                let root = self.project.as_ref().ok_or(EngineError::NoProject)?.root().to_path_buf();
+                Ok(json!({ "message": git::init(&root).map_err(EngineError::Io)? }))
+            }
+            "git.commit" => {
+                let message = string_param(params, "message")?;
+                let root = self.project.as_ref().ok_or(EngineError::NoProject)?.root().to_path_buf();
+                Ok(json!({ "message": git::commit(&root, &message).map_err(EngineError::Io)? }))
+            }
+            "project.preflight" => self.preflight(),
             "project.export_zip" => {
                 let dest = string_param(params, "dest")?;
                 self.export_zip(Path::new(&dest))
@@ -1802,7 +2597,11 @@ impl Session {
             }
             "build.run" => {
                 let trusted = params.get("trusted").and_then(Value::as_bool) == Some(true);
-                let id = self.start_build(trusted)?;
+                let backend = match params.get("backend").and_then(Value::as_str) {
+                    Some("retex") => Backend::Retex,
+                    _ => Backend::External,
+                };
+                let id = self.start_build_with(trusted, backend)?;
                 Ok(json!({ "build": id }))
             }
             "build.cancel" => Ok(json!({ "cancelling": self.cancel_build() })),
@@ -1832,6 +2631,17 @@ impl Session {
                     })
                     .collect();
                 Ok(json!({ "entries": entries }))
+            }
+            "bib.usage" => {
+                let mut counts: std::collections::BTreeMap<String, u64> = std::collections::BTreeMap::new();
+                for document in &self.documents {
+                    for finding in preflight::findings(&document.text) {
+                        if let preflight::Finding::Citation { key, .. } = finding {
+                            *counts.entry(key).or_default() += 1;
+                        }
+                    }
+                }
+                Ok(json!({ "counts": counts }))
             }
             "recovery.status" => Ok(json!({ "pending": self.pending_recovery_count() })),
             "recovery.restore" => {
@@ -1980,6 +2790,7 @@ impl Session {
                     }
                     document.dirty = true;
                     self.recovery_dirty = true;
+                    self.revision = self.revision.wrapping_add(1);
                 }
                 Ok(json!({ "count": count, "cursor": range.map(|(start, _)| start + replacement.chars().count()) }))
             }
@@ -2408,25 +3219,146 @@ fn string_param(params: &Value, name: &str) -> Result<String> {
         .ok_or_else(|| EngineError::BadParams { cmd: "command".into(), message: format!("missing string parameter `{name}`") })
 }
 
-fn run_build(id: u64, plan: BuildPlan, cancel: Arc<AtomicBool>) -> BuildReport {
-    let command = plan.command_line();
-    let started = Instant::now();
-    let outcome = typesetcraft_build::run(&plan, cancel);
-    let duration = started.elapsed();
-    match outcome {
-        Ok(outcome) => report_from_outcome(id, plan, outcome, command, duration),
-        Err(error) => BuildReport {
-            id,
-            success: false,
-            cancelled: false,
-            duration,
-            pdf: None,
-            synctex: None,
-            diagnostics: vec![Diagnostic::error(error.to_string())],
-            log: String::new(),
-            command,
-            error: Some(error.to_string()),
+/// Identifies the three texts a merge preview was made from, so apply refuses stale input.
+fn merge_token(base: &str, ours: &str, theirs: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    base.hash(&mut hasher);
+    ours.hash(&mut hasher);
+    theirs.hash(&mut hasher);
+    hasher.finish()
+}
+
+fn run_build(
+    id: u64,
+    run: BuildRun,
+    cancel: Arc<AtomicBool>,
+    retex: Option<Arc<Mutex<typesetcraft_tex::Compiler>>>,
+    progress: mpsc::Sender<String>,
+) -> BuildReport {
+    match run {
+        BuildRun::External(plan) => {
+            let command = plan.command_line();
+            let started = Instant::now();
+            let outcome = typesetcraft_build::run(&plan, cancel);
+            let duration = started.elapsed();
+            match outcome {
+                Ok(outcome) => report_from_outcome(id, plan, outcome, command, duration),
+                Err(error) => BuildReport {
+                    id,
+                    success: false,
+                    cancelled: false,
+                    timed_out: false,
+                    duration,
+                    pdf: None,
+                    synctex: None,
+                    diagnostics: vec![Diagnostic::error(error.to_string())],
+                    log: String::new(),
+                    command,
+                    error: Some(error.to_string()),
+                },
+            }
+        }
+        BuildRun::Retex(plan) => match retex {
+            Some(compiler) => run_retex_build(id, plan, cancel, compiler, progress),
+            None => failed_report(id, "retex", "the retex worker was not started", Duration::ZERO),
         },
+    }
+}
+
+fn failed_report(id: u64, command: &str, message: &str, duration: Duration) -> BuildReport {
+    BuildReport {
+        id,
+        success: false,
+        cancelled: false,
+        timed_out: false,
+        duration,
+        pdf: None,
+        synctex: None,
+        diagnostics: vec![Diagnostic::error(message)],
+        log: String::new(),
+        command: command.to_owned(),
+        error: Some(message.to_owned()),
+    }
+}
+
+fn run_retex_build(
+    id: u64,
+    plan: RetexPlan,
+    cancel: Arc<AtomicBool>,
+    compiler: Arc<Mutex<typesetcraft_tex::Compiler>>,
+    progress: mpsc::Sender<String>,
+) -> BuildReport {
+    let command = format!("retex {}", plan.main);
+    let started = Instant::now();
+    let pending = {
+        let worker = match compiler.lock() {
+            Ok(worker) => worker,
+            Err(_) => return failed_report(id, &command, "the retex worker was left locked", started.elapsed()),
+        };
+        let mut request = typesetcraft_tex::Request::new(&plan.root, plan.main.clone());
+        request.synctex = true;
+        request.timeout = plan.timeout;
+        worker.start(request)
+    };
+    let pending = match pending {
+        Ok(pending) => pending,
+        Err(error) => return failed_report(id, &command, &error, started.elapsed()),
+    };
+    let canceller = pending.canceller();
+    let finished = Arc::new(AtomicBool::new(false));
+    let watcher = {
+        let (cancel, finished) = (cancel.clone(), finished.clone());
+        std::thread::spawn(move || {
+            while !finished.load(Ordering::SeqCst) {
+                if cancel.load(Ordering::SeqCst) {
+                    canceller.cancel();
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        })
+    };
+    let outcome = pending.wait_with_progress(|line| {
+        let _ = progress.send(line);
+    });
+    finished.store(true, Ordering::SeqCst);
+    let _ = watcher.join();
+    let duration = started.elapsed();
+
+    let mut diagnostics = outcome.diagnostics;
+    if !outcome.log.is_empty()
+        && let Err(error) = fs::write(&plan.log_path, &outcome.log)
+    {
+        diagnostics.push(Diagnostic::error(format!("{}: {error}", plan.log_path.display())));
+    }
+    let mut success = !outcome.cancelled && outcome.pdf.is_some() && diagnostics.iter().all(|diagnostic| diagnostic.severity != Severity::Error);
+    let mut synctex = None;
+    if success && let Some(pdf) = &outcome.pdf {
+        if let Err(error) = fs::write(&plan.pdf_path, pdf) {
+            diagnostics.push(Diagnostic::error(format!("{}: {error}", plan.pdf_path.display())));
+            success = false;
+        } else if let Some(bytes) = &outcome.synctex {
+            match typesetcraft_tex::gzip(bytes).and_then(|gz| fs::write(&plan.synctex_path, gz).map_err(|error| error.to_string())) {
+                Ok(()) => synctex = load_synctex(&plan.synctex_path, &plan.root),
+                Err(error) => {
+                    diagnostics.push(Diagnostic::error(format!("{}: {error}", plan.synctex_path.display())));
+                }
+            }
+        }
+    }
+    BuildReport {
+        id,
+        success,
+        cancelled: outcome.cancelled,
+        timed_out: outcome.timed_out,
+        duration,
+        pdf: success.then_some(plan.pdf_path),
+        synctex,
+        diagnostics,
+        log: outcome.log,
+        command,
+        error: (!success && !outcome.cancelled).then(|| "the retex build failed; see the log for details".to_string()),
     }
 }
 
@@ -2451,6 +3383,7 @@ fn report_from_outcome(id: u64, plan: BuildPlan, outcome: BuildOutcome, command:
         id,
         success,
         cancelled: outcome.cancelled,
+        timed_out: false,
         duration,
         pdf: success.then_some(plan.pdf_path),
         synctex,
@@ -2494,6 +3427,14 @@ pub fn commands() -> &'static [(&'static str, &'static str)] {
         ("file.open", "Open File"),
         ("file.close", "Close File"),
         ("file.close_all", "Close All Files"),
+        ("file.compare_disk", "Compare File with Disk"),
+        ("file.external_status", "Check Files Changed Outside the App"),
+        ("file.take_disk", "Take Disk Version"),
+        ("file.keep_mine", "Keep My Version"),
+        ("file.save_conflict_copy", "Save Conflict Copy"),
+        ("file.merge_preview", "Preview Three-Way Merge"),
+        ("file.merge_apply", "Apply Three-Way Merge"),
+        ("file.reload_clean", "Reload Clean File"),
         ("file.save", "Save"),
         ("file.save_all", "Save All"),
         ("file.autosave", "Autosave"),
@@ -2504,6 +3445,27 @@ pub fn commands() -> &'static [(&'static str, &'static str)] {
         ("history.list", "Project History"),
         ("history.capture", "Save a History Snapshot"),
         ("history.files", "Read a History Snapshot"),
+        ("project.import_zip", "Import Project from ZIP"),
+        ("tables.cells", "List Table Cells"),
+        ("tables.set_cell", "Set Table Cell"),
+        ("tables.insert_row", "Insert Table Row"),
+        ("tables.delete_row", "Delete Table Row"),
+        ("tables.insert_column", "Insert Table Column"),
+        ("tables.delete_column", "Delete Table Column"),
+        ("slides.notes", "Presenter Notes for Page"),
+        ("semantic.hover", "Semantic Hover"),
+        ("semantic.definition", "Semantic Definition"),
+        ("headings.list", "List Section Headings"),
+        ("headings.rename", "Rename Section Heading"),
+        ("project.replace_preview", "Preview Replace in Open Files"),
+        ("project.replace_apply", "Replace in Open Files"),
+        ("edit.undo_transaction", "Undo Last Transaction"),
+        ("bib.rename.preview", "Preview Citation Key Rename"),
+        ("bib.rename.apply", "Rename Citation Key in Open Files"),
+        ("git.status", "Git Status"),
+        ("git.init", "Initialise Git Repository"),
+        ("git.commit", "Git Commit"),
+        ("project.preflight", "Submission Preflight"),
         ("project.export_zip", "Download Source (.zip)"),
         ("history.label", "Label a History Snapshot"),
         ("history.restore", "Restore History Snapshot"),
@@ -2522,6 +3484,7 @@ pub fn commands() -> &'static [(&'static str, &'static str)] {
         ("toolchain.setup.cancel", "Cancel Compiler Install"),
         ("bib.refresh", "Refresh Bibliography"),
         ("bib.entries", "Bibliography Entries"),
+        ("bib.usage", "Citation Usage"),
         ("bib.doi.preview", "Preview DOI Import"),
         ("bib.doi.fetch", "Fetch DOI Metadata"),
         ("bib.add_entry", "Add Bibliography Entry"),
@@ -2580,6 +3543,142 @@ mod tests {
     }
 
     #[test]
+    fn replacements_advance_revision_only_when_content_changes() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("main.tex"), "old old").unwrap();
+        let mut session = Session::new();
+        session.open_project(root.path()).unwrap();
+        for command in ["editor.replace", "editor.replace_all"] {
+            let revision = session.revision();
+            session.execute(command, &json!({"query":"old", "replacement":"new", "start":0})).unwrap();
+            assert_ne!(session.revision(), revision);
+        }
+        assert_eq!(session.active_document().unwrap().text, "new new");
+        let revision = session.revision();
+        session.execute("editor.replace_all", &json!({"query":"new", "replacement":"new"})).unwrap();
+        assert_eq!(session.revision(), revision);
+    }
+
+    #[test]
+    fn conflict_resolution_rejects_stale_snapshots_and_preserves_both_sides() {
+        let root = tempfile::tempdir().unwrap();
+        let main = root.path().join("main.tex");
+        fs::write(&main, "original").unwrap();
+        let mut session = Session::new();
+        session.open_project(root.path()).unwrap();
+        session.execute("file.insert", &json!({"text":"unsaved "})).unwrap();
+        fs::write(&main, "external").unwrap();
+        // A newer external edit invalidates the snapshot the user saw.
+        fs::write(&main, "newer external").unwrap();
+        assert!(matches!(session.execute("file.take_disk", &json!({"theirs":"external"})), Err(EngineError::SourceChanged(_))));
+        assert!(matches!(session.execute("file.keep_mine", &json!({"theirs":"external"})), Err(EngineError::SourceChanged(_))));
+        assert_eq!(fs::read_to_string(&main).unwrap(), "newer external");
+        assert_eq!(session.active_document().unwrap().text, "unsaved original");
+        assert!(session.active_document().unwrap().dirty);
+        fs::write(&main, "external").unwrap();
+        assert_eq!(session.execute("file.take_disk", &json!({"theirs":"external"})).unwrap()["changed"], true);
+        assert_eq!(session.active_document().unwrap().text, "external");
+        assert!(!session.active_document().unwrap().dirty);
+        assert_eq!(fs::read_to_string(&main).unwrap(), "external");
+        session.execute("file.insert", &json!({"text":"mine "})).unwrap();
+        assert_eq!(session.execute("file.keep_mine", &json!({"theirs":"external"})).unwrap()["changed"], true);
+        assert_eq!(fs::read_to_string(&main).unwrap(), "mine external");
+        assert!(!session.active_document().unwrap().dirty);
+        session.execute("file.insert", &json!({"text":"copy "})).unwrap();
+        let copy = session.execute("file.save_conflict_copy", &json!({})).unwrap()["path"].as_str().unwrap().to_owned();
+        assert_eq!(fs::read_to_string(&copy).unwrap(), "copy mine external");
+        assert_eq!(fs::read_to_string(&main).unwrap(), "mine external");
+        assert!(session.execute("file.save_conflict_copy", &json!({})).is_err());
+        assert!(session.active_document().unwrap().dirty);
+    }
+
+    #[test]
+    fn three_way_merge_applies_clean_changes_and_refuses_conflicts_or_stale_tokens() {
+        let root = tempfile::tempdir().unwrap();
+        let main = root.path().join("main.tex");
+        fs::write(&main, "1\n2\n3\n4\n5\n6\n7\n8\n").unwrap();
+        let mut session = Session::new();
+        session.open_project(root.path()).unwrap();
+        session.active_document_mut().unwrap().text = "1\nTWO\n3\n4\n5\n6\n7\n8\n".into();
+        fs::write(&main, "1\n2\n3\n4\n5\n6\nSEVEN\n8\n").unwrap();
+        let preview = session.execute("file.merge_preview", &json!({})).unwrap();
+        assert_eq!(preview["conflict"], false);
+        assert_eq!(preview["merged"], "1\nTWO\n3\n4\n5\n6\nSEVEN\n8\n");
+        let token = preview["token"].as_u64().unwrap();
+        session.active_document_mut().unwrap().text = "1\nTWO!\n3\n4\n5\n6\n7\n8\n".into();
+        assert!(session.execute("file.merge_apply", &json!({ "token": token })).is_err());
+        session.active_document_mut().unwrap().text = "1\nTWO\n3\n4\n5\n6\n7\n8\n".into();
+        let token = session.execute("file.merge_preview", &json!({})).unwrap()["token"].as_u64().unwrap();
+        assert_eq!(session.execute("file.merge_apply", &json!({ "token": token })).unwrap()["changed"], true);
+        assert_eq!(session.active_document().unwrap().text, "1\nTWO\n3\n4\n5\n6\nSEVEN\n8\n");
+        assert!(session.active_document().unwrap().dirty);
+        assert_eq!(fs::read_to_string(&main).unwrap(), "1\n2\n3\n4\n5\n6\nSEVEN\n8\n");
+
+        session.active_document_mut().unwrap().text = "1\n2\n3\nMINE\n5\n6\n7\n8\n".into();
+        fs::write(&main, "1\n2\n3\nTHEIRS\n5\n6\n7\n8\n").unwrap();
+        let preview = session.execute("file.merge_preview", &json!({})).unwrap();
+        assert_eq!(preview["conflict"], true);
+        assert!(preview["merged"].as_str().unwrap().contains("<<<<<<<"));
+        let token = preview["token"].as_u64().unwrap();
+        assert!(session.execute("file.merge_apply", &json!({ "token": token })).is_err());
+        assert_eq!(session.active_document().unwrap().text, "1\n2\n3\nMINE\n5\n6\n7\n8\n");
+    }
+
+    #[test]
+    fn clean_reload_tracks_external_content_without_discarding_dirty_or_deleted_buffers() {
+        let root = tempfile::tempdir().unwrap();
+        let main = root.path().join("main.tex");
+        fs::write(&main, "original").unwrap();
+        let mut session = Session::new();
+        session.open_project(root.path()).unwrap();
+        assert_eq!(session.execute("file.reload_clean", &json!({})).unwrap()["changed"], false);
+        let revision = session.revision();
+        fs::write(&main, "external tiếng Việt").unwrap();
+        assert!(session.reload_clean_document(0).unwrap());
+        assert_eq!(session.active_document().unwrap().text, "external tiếng Việt");
+        assert!(!session.active_document().unwrap().dirty);
+        assert_ne!(session.revision(), revision);
+        assert!(!session.reload_clean_document(0).unwrap());
+        fs::remove_file(&main).unwrap();
+        assert!(session.reload_clean_document(0).is_err());
+        assert_eq!(session.active_document().unwrap().text, "external tiếng Việt");
+        fs::write(&main, "external tiếng Việt").unwrap();
+        session.execute("file.insert", &json!({"text":"unsaved "})).unwrap();
+        fs::write(&main, "another external edit").unwrap();
+        assert!(matches!(session.reload_clean_document(0), Err(EngineError::SourceChanged(_))));
+        assert_eq!(session.active_document().unwrap().text, "unsaved external tiếng Việt");
+        assert!(session.active_document().unwrap().dirty);
+        assert_eq!(fs::read_to_string(main).unwrap(), "another external edit");
+    }
+
+    #[test]
+    fn external_changes_and_deletion_never_overwrite_dirty_source_on_save() {
+        let root = tempfile::tempdir().unwrap();
+        let main = root.path().join("main.tex");
+        fs::write(&main, "original").unwrap();
+        let mut session = Session::new();
+        session.open_project(root.path()).unwrap();
+        session.execute("file.insert", &json!({"text":"unsaved "})).unwrap();
+        let revision = session.revision();
+        fs::write(&main, "external").unwrap();
+        let comparison = session.execute("file.compare_disk", &json!({})).unwrap();
+        assert_eq!(comparison["base"], "original");
+        assert_eq!(comparison["ours"], "unsaved original");
+        assert_eq!(comparison["theirs"], "external");
+        assert_eq!(session.revision(), revision);
+        assert!(matches!(session.save_active(), Err(EngineError::SourceChanged(_))));
+        assert_eq!(fs::read_to_string(&main).unwrap(), "external");
+        assert_eq!(session.active_document().unwrap().text, "unsaved original");
+        assert!(session.active_document().unwrap().dirty);
+        assert_eq!(session.revision(), revision);
+        fs::remove_file(&main).unwrap();
+        assert!(session.save_all().is_err());
+        assert!(!main.exists());
+        assert_eq!(session.active_document().unwrap().text, "unsaved original");
+        assert!(session.active_document().unwrap().dirty);
+    }
+
+    #[test]
     fn save_failure_keeps_the_unsaved_buffer() {
         let root = tempfile::tempdir().unwrap();
         let main = root.path().join("main.tex");
@@ -2606,7 +3705,7 @@ mod tests {
         session.open_project(old.path()).unwrap();
         let (tx, rx) = mpsc::channel();
         let cancel = Arc::new(AtomicBool::new(false));
-        session.job = Some(BuildJob { id: 1, rx, cancel: cancel.clone() });
+        session.job = Some(BuildJob { id: 1, rx, progress: mpsc::channel().1, cancel: cancel.clone() });
         session.current_build = Some(1);
         session.open_project(new.path()).unwrap();
         assert!(cancel.load(Ordering::Relaxed));
@@ -2614,6 +3713,7 @@ mod tests {
             id: 1,
             success: true,
             cancelled: false,
+            timed_out: false,
             duration: Duration::ZERO,
             pdf: Some(old.path().join("main.pdf")),
             synctex: None,
@@ -2640,7 +3740,7 @@ mod tests {
         let plan = typesetcraft_build::plan(&project, &toolchain, None).unwrap();
         let (_tx, rx) = mpsc::channel();
         let cancel = Arc::new(AtomicBool::new(false));
-        let mut session = Session { job: Some(BuildJob { id: 0, rx, cancel: cancel.clone() }), ..Session::default() };
+        let mut session = Session { job: Some(BuildJob { id: 0, rx, progress: mpsc::channel().1, cancel: cancel.clone() }), ..Session::default() };
         let first = session.start_build_with_plan(plan.clone()).unwrap();
         let latest = session.start_build_with_plan(plan).unwrap();
         assert_ne!(first, latest);
@@ -3026,6 +4126,355 @@ mod tests {
         );
         let openai = session.execute("ai.configure", &json!({ "provider": "openai", "model": "", "baseUrl": "" })).unwrap();
         assert_eq!(openai["model"], "gpt-5.2");
+    }
+
+    #[test]
+    fn scanners_never_return_out_of_bounds_ranges_on_random_documents() {
+        const TOKENS: [&str; 16] = [
+            "\\section{",
+            "\\subsection*{A \\textbf{b}",
+            "}",
+            "text ",
+            "$x & y$ ",
+            "% comment\n",
+            "\\begin{tabular}{ll}\n",
+            "\\end{tabular}\n",
+            "a & b \\\\ ",
+            "\\toprule ",
+            "\\cite{one, two} ",
+            "\\ref{fig:x} ",
+            "\\includegraphics[width=2cm]{a_b.png} ",
+            "the the ",
+            "\\begin{equation} ",
+            "\\end{equation} ",
+        ];
+        let mut seed = 0x2545f4914f6cdd1d_u64;
+        for _ in 0..200 {
+            let mut text = String::new();
+            for _ in 0..80 {
+                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                text.push_str(TOKENS[(seed as usize) % TOKENS.len()]);
+            }
+            let len = text.len();
+            for heading in headings::scan(&text) {
+                assert!(heading.start <= heading.end && heading.end <= len, "{heading:?}");
+                assert!(text.is_char_boundary(heading.start) && text.is_char_boundary(heading.end));
+            }
+            for table in tables::scan(&text) {
+                assert!(table.start <= table.end && table.end <= len);
+                for cell in table.cells {
+                    assert!(cell.start <= cell.end && cell.end <= len);
+                    assert!(text.is_char_boundary(cell.start) && text.is_char_boundary(cell.end));
+                }
+            }
+            let _ = preflight::findings(&text);
+            let _ = preflight::doubled_words(&text);
+        }
+    }
+
+    #[test]
+    fn structured_edits_keep_scanned_ranges_valid_across_many_titles() {
+        let root = tempfile::tempdir().unwrap();
+        let mut source = String::from("\\documentclass{article}\n");
+        for index in 0..20 {
+            source.push_str(&format!("\\section{{Start {index}}}\nText {index}\n"));
+        }
+        std::fs::write(root.path().join("main.tex"), &source).unwrap();
+        let mut session = Session::new();
+        session.open_project(root.path()).unwrap();
+        let mut seed = 0x9e3779b97f4a7c15_u64;
+        for round in 0..60 {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            let headings = session.execute("headings.list", &json!({})).unwrap()["headings"].as_array().unwrap().clone();
+            let heading = &headings[(seed as usize) % headings.len()];
+            let title = format!("Round {round} \\textbf{{{}}}", seed % 97);
+            let (start, end) = (heading["start"].as_u64().unwrap(), heading["end"].as_u64().unwrap());
+            let original = heading["title"].as_str().unwrap().to_owned();
+            session.execute("headings.rename", &json!({"start":start, "end":end, "original":original, "title":title})).unwrap();
+            let text = session.active_document().unwrap().text.clone();
+            // Every heading still points at its own title after the edit shifted later bytes.
+            for entry in session.execute("headings.list", &json!({})).unwrap()["headings"].as_array().unwrap() {
+                let (start, end) = (entry["start"].as_u64().unwrap() as usize, entry["end"].as_u64().unwrap() as usize);
+                assert_eq!(text.get(start..end), Some(entry["title"].as_str().unwrap()), "round {round}");
+            }
+        }
+        assert_eq!(session.active_document().unwrap().text.matches("\\section{").count(), 20);
+    }
+
+    #[test]
+    fn zip_import_writes_a_fresh_project_and_refuses_an_existing_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("source");
+        std::fs::create_dir_all(source.join("sections")).unwrap();
+        std::fs::write(source.join("main.tex"), "main\n").unwrap();
+        std::fs::write(source.join("sections/one.tex"), "one\n").unwrap();
+        let zip = root.path().join("paper.zip");
+        crate::archive::write_zip(
+            &zip,
+            &source,
+            &[("main.tex".into(), source.join("main.tex")), ("sections/one.tex".into(), source.join("sections/one.tex"))],
+        )
+        .unwrap();
+        let dest = root.path().join("imported");
+        let mut session = Session::new();
+        let value = session.execute("project.import_zip", &json!({"zip": zip, "dest": dest})).unwrap();
+        assert_eq!(value["files"], 2);
+        assert_eq!(std::fs::read_to_string(dest.join("sections/one.tex")).unwrap(), "one\n");
+        assert!(session.execute("project.import_zip", &json!({"zip": zip, "dest": dest})).is_err());
+    }
+
+    #[test]
+    fn table_cell_edit_changes_only_that_cell() {
+        let root = tempfile::tempdir().unwrap();
+        let source = "\\begin{tabular}{ll}\n\\toprule\nName & A \\& B \\\\\n$x & y$ & 50\\% \\\\\n\\bottomrule\n\\end{tabular}\n";
+        std::fs::write(root.path().join("main.tex"), source).unwrap();
+        let mut session = Session::new();
+        session.open_project(root.path()).unwrap();
+        let tables = session.execute("tables.cells", &json!({})).unwrap()["tables"].as_array().unwrap().clone();
+        let cells = tables[0]["cells"].as_array().unwrap().clone();
+        assert_eq!(cells.len(), 4);
+        let cell = cells.iter().find(|cell| cell["text"] == "Name").unwrap();
+        let (start, end) = (cell["start"].as_u64().unwrap(), cell["end"].as_u64().unwrap());
+        session.execute("tables.set_cell", &json!({"start":start, "end":end, "original":"Name", "text":"Title \\textbf{x}"})).unwrap();
+        let edited = session.active_document().unwrap().text.clone();
+        assert_eq!(edited, source.replacen("Name", "Title \\textbf{x}", 1));
+        assert!(edited.contains("A \\& B") && edited.contains("$x & y$"));
+        assert!(session.execute("tables.set_cell", &json!({"start":start, "end":end, "original":"Name", "text":"X"})).is_err());
+        assert!(session.execute("tables.set_cell", &json!({"start":start, "end":end, "original":"Title \\textbf{x}", "text":"a & b"})).is_err());
+        session.execute("edit.undo_transaction", &json!({})).unwrap();
+        assert_eq!(session.active_document().unwrap().text, source);
+    }
+
+    #[test]
+    fn table_rows_insert_and_delete_with_one_undo() {
+        let root = tempfile::tempdir().unwrap();
+        let source = "\\begin{tabular}{ll}\n\\toprule\nName & A \\\\\n$x & y$ & 50\\% \\\\\n\\bottomrule\n\\end{tabular}\n";
+        std::fs::write(root.path().join("main.tex"), source).unwrap();
+        let mut session = Session::new();
+        session.open_project(root.path()).unwrap();
+        let cells = session.execute("tables.cells", &json!({})).unwrap()["tables"][0]["cells"].as_array().unwrap().clone();
+        let start = cells.iter().find(|cell| cell["text"] == "Name").unwrap()["start"].as_u64().unwrap();
+        session.execute("tables.insert_row", &json!({ "start": start })).unwrap();
+        assert_eq!(session.active_document().unwrap().text, source.replacen("Name & A \\\\\n", "Name & A \\\\\n &  \\\\\n", 1));
+        session.execute("edit.undo_transaction", &json!({})).unwrap();
+        assert_eq!(session.active_document().unwrap().text, source);
+        session.execute("tables.delete_row", &json!({ "start": start })).unwrap();
+        assert_eq!(session.active_document().unwrap().text, source.replacen("Name & A \\\\\n", "", 1));
+        session.execute("edit.undo_transaction", &json!({})).unwrap();
+        assert_eq!(session.active_document().unwrap().text, source);
+    }
+
+    #[test]
+    fn table_columns_insert_and_delete_with_one_undo() {
+        let root = tempfile::tempdir().unwrap();
+        let source = "\\begin{tabular}{ll}\nA & B \\\\\nC & D \\\\\n\\end{tabular}\n";
+        std::fs::write(root.path().join("main.tex"), source).unwrap();
+        let mut session = Session::new();
+        session.open_project(root.path()).unwrap();
+        let cells = session.execute("tables.cells", &json!({})).unwrap()["tables"][0]["cells"].as_array().unwrap().clone();
+        let a = cells.iter().find(|cell| cell["text"] == "A").unwrap()["start"].as_u64().unwrap();
+        let b = cells.iter().find(|cell| cell["text"] == "B").unwrap()["start"].as_u64().unwrap();
+        session.execute("tables.insert_column", &json!({ "start": a })).unwrap();
+        assert_eq!(session.active_document().unwrap().text, "\\begin{tabular}{lll}\nA &  & B \\\\\nC &  & D \\\\\n\\end{tabular}\n");
+        session.execute("edit.undo_transaction", &json!({})).unwrap();
+        assert_eq!(session.active_document().unwrap().text, source);
+        session.execute("tables.delete_column", &json!({ "start": b })).unwrap();
+        assert_eq!(session.active_document().unwrap().text, "\\begin{tabular}{l}\nA \\\\\nC \\\\\n\\end{tabular}\n");
+        session.execute("edit.undo_transaction", &json!({})).unwrap();
+        assert_eq!(session.active_document().unwrap().text, source);
+    }
+
+    #[test]
+    fn table_column_edit_refuses_complex_specs_and_the_last_column() {
+        let root = tempfile::tempdir().unwrap();
+        let source = "\\begin{tabular}{|l|l|}\nA & B \\\\\n\\end{tabular}\n";
+        std::fs::write(root.path().join("main.tex"), source).unwrap();
+        let mut session = Session::new();
+        session.open_project(root.path()).unwrap();
+        let cells = session.execute("tables.cells", &json!({})).unwrap()["tables"][0]["cells"].as_array().unwrap().clone();
+        let a = cells.iter().find(|cell| cell["text"] == "A").unwrap()["start"].as_u64().unwrap();
+        assert!(session.execute("tables.insert_column", &json!({ "start": a })).is_err());
+        assert!(session.execute("tables.delete_column", &json!({ "start": a })).is_err());
+        assert_eq!(session.active_document().unwrap().text, source);
+
+        let single = "\\begin{tabular}{l}\nA \\\\\n\\end{tabular}\n";
+        std::fs::write(root.path().join("main.tex"), single).unwrap();
+        session.open_project(root.path()).unwrap();
+        let cells = session.execute("tables.cells", &json!({})).unwrap()["tables"][0]["cells"].as_array().unwrap().clone();
+        let a = cells[0]["start"].as_u64().unwrap();
+        assert!(session.execute("tables.delete_column", &json!({ "start": a })).is_err());
+    }
+
+    #[test]
+    fn heading_rename_changes_only_the_title_bytes() {
+        let root = tempfile::tempdir().unwrap();
+        let source = "\\documentclass{article}\n\\section{One}\nText % \\section{Hidden}\n\\subsection{Two \\textbf{bold}}\n";
+        std::fs::write(root.path().join("main.tex"), source).unwrap();
+        let mut session = Session::new();
+        session.open_project(root.path()).unwrap();
+        let list = session.execute("headings.list", &json!({})).unwrap();
+        let headings = list["headings"].as_array().unwrap().clone();
+        assert_eq!(headings.len(), 2);
+        let (start, end) = (headings[0]["start"].as_u64().unwrap(), headings[0]["end"].as_u64().unwrap());
+        session.execute("headings.rename", &json!({"start":start, "end":end, "original":"One", "title":"Uno \\& only"})).unwrap();
+        let renamed = session.active_document().unwrap().text.clone();
+        assert_eq!(renamed, source.replacen("\\section{One}", "\\section{Uno \\& only}", 1));
+        assert!(renamed.contains("\\subsection{Two \\textbf{bold}}"));
+        assert!(session.execute("headings.rename", &json!({"start":start, "end":end, "original":"One", "title":"Stale"})).is_err());
+        assert!(session.execute("headings.rename", &json!({"start":start, "end":end, "original":"Uno \\& only", "title":"{"})).is_err());
+        session.execute("edit.undo_transaction", &json!({})).unwrap();
+        assert_eq!(session.active_document().unwrap().text, source);
+    }
+
+    #[test]
+    fn project_replace_previews_and_applies_literal_text_in_open_buffers() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("main.tex"), "TODO one TODO two\n").unwrap();
+        std::fs::write(root.path().join("section.tex"), "TODO three\n").unwrap();
+        let mut session = Session::new();
+        session.open_project(root.path()).unwrap();
+        session.open_file(root.path().join("section.tex")).unwrap();
+        let preview = session.execute("project.replace_preview", &json!({"query":"TODO","replacement":"DONE"})).unwrap();
+        assert_eq!(preview["total"], 3);
+        assert_eq!(preview["files"].as_array().unwrap().len(), 2);
+        assert!(session.active_document().unwrap().text.contains("TODO three"));
+        session.execute("project.replace_apply", &json!({"query":"TODO","replacement":"DONE"})).unwrap();
+        assert_eq!(session.active_document().unwrap().text, "DONE three\n");
+        assert_eq!(std::fs::read_to_string(root.path().join("section.tex")).unwrap(), "TODO three\n");
+        session.execute("edit.undo_transaction", &json!({})).unwrap();
+        assert_eq!(session.active_document().unwrap().text, "TODO three\n");
+    }
+
+    #[test]
+    fn project_replace_supports_regex_with_captured_groups() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("main.tex"), "sec 12 and sec 7\n").unwrap();
+        let mut session = Session::new();
+        session.open_project(root.path()).unwrap();
+        let preview = session.execute("project.replace_preview", &json!({"query":"sec (\\d+)","replacement":"section $1","regex":true})).unwrap();
+        assert_eq!(preview["total"], 2);
+        assert!(session.active_document().unwrap().text.contains("sec 12"));
+        session.execute("project.replace_apply", &json!({"query":"sec (\\d+)","replacement":"section $1","regex":true})).unwrap();
+        assert_eq!(session.active_document().unwrap().text, "section 12 and section 7\n");
+        assert!(session.execute("project.replace_preview", &json!({"query":"(","replacement":"x","regex":true})).is_err());
+        session.execute("edit.undo_transaction", &json!({})).unwrap();
+        assert_eq!(session.active_document().unwrap().text, "sec 12 and sec 7\n");
+    }
+
+    #[test]
+    fn bib_usage_counts_citations_in_open_buffers() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(
+            root.path().join("main.tex"),
+            "\\documentclass{article}\n\\begin{document}\n\\cite{a, b} and \\citep[p.~1]{a}\n% \\cite{ignored}\n\\end{document}\n",
+        )
+        .unwrap();
+        let mut session = Session::new();
+        session.open_project(root.path()).unwrap();
+        let counts = session.execute("bib.usage", &json!({})).unwrap()["counts"].clone();
+        assert_eq!(counts["a"], 2);
+        assert_eq!(counts["b"], 1);
+        assert!(counts.get("ignored").is_none());
+    }
+
+    #[test]
+    fn citation_key_rename_previews_then_applies_to_open_files_only() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("main.tex"), "\\documentclass{article}\\begin{document}\\cite{old}\\end{document}\n").unwrap();
+        std::fs::write(root.path().join("extra.tex"), "\\cite{old}\n").unwrap();
+        std::fs::write(root.path().join("refs.bib"), "@article{old,\n title = {Old}\n}\n").unwrap();
+        let mut session = Session::new();
+        session.open_project(root.path()).unwrap();
+        let preview = session.execute("bib.rename.preview", &json!({"from":"old","to":"newkey"})).unwrap();
+        assert_eq!(preview["total"], 1);
+        assert_eq!(preview["files"][0]["file"], "main.tex");
+        assert!(session.active_document().unwrap().text.contains("\\cite{old}"));
+        assert!(session.execute("bib.rename.apply", &json!({"from":"old","to":"newkey"})).is_ok());
+        assert!(session.active_document().unwrap().text.contains("\\cite{newkey}"));
+        assert!(session.active_document().unwrap().dirty);
+        assert!(std::fs::read_to_string(root.path().join("main.tex")).unwrap().contains("\\cite{old}"));
+        assert!(std::fs::read_to_string(root.path().join("extra.tex")).unwrap().contains("\\cite{old}"));
+        assert!(session.execute("bib.rename.apply", &json!({"from":"old","to":"newkey"})).is_err());
+        assert!(session.execute("bib.rename.preview", &json!({"from":"newkey","to":"old"})).is_err());
+        // One step of undo puts the previous key back; a later edit makes that undo stale.
+        assert_eq!(session.execute("edit.undo_transaction", &json!({})).unwrap()["restored"], 1);
+        assert!(session.active_document().unwrap().text.contains("\\cite{old}"));
+        assert!(session.execute("edit.undo_transaction", &json!({})).is_err());
+        assert!(session.execute("bib.rename.apply", &json!({"from":"old","to":"newkey"})).is_ok());
+        session.execute("file.insert", &json!({"text":"later "})).unwrap();
+        assert!(session.execute("edit.undo_transaction", &json!({})).is_err());
+    }
+
+    #[test]
+    fn semantic_hover_reads_live_citation_and_label_indexes() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("main.tex"), "\\cite{known} \\ref{fig:x} \\ref{fig:missing} text\n").unwrap();
+        std::fs::write(root.path().join("refs.bib"), "@article{known,\n  title = {Known paper},\n  author = {Doe, J.},\n  year = {2024}\n}\n")
+            .unwrap();
+        std::fs::write(root.path().join("other.tex"), "\\label{fig:x}\n").unwrap();
+        let mut session = Session::new();
+        session.open_project(root.path()).unwrap();
+        let text = session.active_document().unwrap().text.clone();
+        let cite = text.find("known").unwrap();
+        let hover = session.execute("semantic.hover", &json!({"offset": cite})).unwrap();
+        assert_eq!(hover["revision"], session.revision());
+        assert_eq!(hover["result"]["title"], "Known paper");
+        assert_eq!(hover["result"]["author"], "Doe, J.");
+        assert_eq!(hover["result"]["year"], "2024");
+        let label = text.find("fig:x").unwrap();
+        let reference = session.execute("semantic.definition", &json!({"offset": label})).unwrap();
+        assert_eq!(reference["result"]["defined"], true);
+        let missing = text.find("fig:missing").unwrap();
+        let reference = session.execute("semantic.hover", &json!({"offset": missing})).unwrap();
+        assert_eq!(reference["result"]["defined"], false);
+        assert!(session.execute("semantic.hover", &json!({"offset": text.len()})).unwrap()["result"].is_null());
+    }
+
+    #[test]
+    fn retex_rejects_typst_projects_instead_of_falling_back() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("main.typ"), "#set text(size: 11pt)\nHello\n").unwrap();
+        let mut session = Session::new();
+        session.open_project(root.path()).unwrap();
+        let error = session.start_build_with(true, Backend::Retex).unwrap_err();
+        assert!(matches!(&error, EngineError::Io(message) if message.contains("LaTeX only")), "{error}");
+    }
+
+    #[test]
+    fn preflight_reports_unresolved_names_and_missing_figures_only_once() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(
+            root.path().join("main.tex"),
+            "\\documentclass{article}\n\\begin{document}\n\\cite{known,missing}\n\\ref{fig:known}\\ref{fig:missing}\n% \\cite{commented}\n\\includegraphics[width=3cm]{figs/none.png}\nThe the result.\n\\end{document}\n",
+        )
+        .unwrap();
+        std::fs::write(root.path().join("refs.bib"), "@article{known,\n title = {Known}\n}\n").unwrap();
+        std::fs::write(root.path().join("sections.tex"), "\\label{fig:known}\n").unwrap();
+        let mut session = Session::new();
+        session.open_project(root.path()).unwrap();
+        let issues = session.execute("project.preflight", &json!({})).unwrap()["issues"].as_array().unwrap().clone();
+        let kinds: Vec<(&str, &str)> = issues.iter().map(|issue| (issue["kind"].as_str().unwrap(), issue["key"].as_str().unwrap())).collect();
+        assert_eq!(kinds, vec![("citation", "missing"), ("reference", "fig:missing"), ("image", "figs/none.png"), ("writing", "the")]);
+        assert!(issues.iter().all(|issue| matches!(issue["line"].as_u64(), Some(3 | 4 | 6 | 7))));
+    }
+
+    #[test]
+    fn unsaved_bibliography_buffer_feeds_citation_completion() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("main.tex"), "\\documentclass{article}\n\\begin{document}\n\\cite{new}\n\\end{document}\n").unwrap();
+        let bib = root.path().join("references.bib");
+        fs::write(&bib, "@article{old,\n  title = {Old}\n}\n").unwrap();
+        let mut session = Session::new();
+        session.open_project(root.path()).unwrap();
+        session.open_file(&bib).unwrap();
+        session.execute("file.insert", &json!({"text":"@article{newkey,\n  title = {New}\n}\n"})).unwrap();
+        assert!(session.active_document().unwrap().dirty);
+        assert!(!fs::read_to_string(&bib).unwrap().contains("newkey"));
+        session.open_file(root.path().join("main.tex")).unwrap();
+        let text = session.active_document().unwrap().text.clone();
+        let cursor = text.find("\\cite{new").unwrap() + "\\cite{new".chars().count();
+        assert!(session.completions(cursor).iter().any(|value| value == "newkey"));
+        assert!(session.live_bibliography().entries().any(|(_, entry)| entry.key == "newkey"));
     }
 
     #[test]

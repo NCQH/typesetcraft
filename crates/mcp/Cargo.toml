@@ -1,0 +1,20 @@
+[package]
+name = "typesetcraft-mcp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+typesetcraft-project.workspace = true
+typesetcraft-build.workspace = true
+typesetcraft-log.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

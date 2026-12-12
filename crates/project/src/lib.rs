@@ -432,6 +432,12 @@ fn read_bounded(path: &Path, limit: u64) -> Result<Vec<u8>, ProjectError> {
     Ok(bytes)
 }
 
+/// Scan `root` now, including data/config files, for callers that must see files added outside
+/// the app without reopening the project.
+pub fn scan_root(root: impl AsRef<Path>) -> Result<Vec<ProjectFile>, ProjectError> {
+    scan_files(root.as_ref())
+}
+
 fn scan_files(root: &Path) -> Result<Vec<ProjectFile>, ProjectError> {
     let mut files = Vec::new();
     let mut seen_dirs = HashSet::new();
@@ -539,6 +545,27 @@ mod tests {
             fs::create_dir_all(parent).unwrap();
         }
         fs::write(path, text).unwrap();
+    }
+
+    /// Prints scan and refresh time below the 4,000-file hard cap.
+    /// `cargo test --release -p typesetcraft-project scan_timing -- --ignored --nocapture`
+    #[test]
+    #[ignore = "timing report, not a check"]
+    fn scan_timing() {
+        for count in [100, 1_000, 3_900] {
+            let dir = tempfile::tempdir().unwrap();
+            for index in 0..count {
+                write(&dir.path().join(format!("sections/chapter-{index}.tex")), "% filler\n");
+            }
+            write(&dir.path().join("main.tex"), "\\documentclass{article}\n");
+            let start = std::time::Instant::now();
+            let mut project = Project::open(dir.path()).unwrap();
+            let open = start.elapsed();
+            let start = std::time::Instant::now();
+            project.refresh_files().unwrap();
+            let refresh = start.elapsed();
+            println!("{count:>5} files: open {open:?}, refresh {refresh:?}");
+        }
     }
 
     #[test]

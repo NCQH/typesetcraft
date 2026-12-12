@@ -46,9 +46,8 @@ impl TypesetCraftApp {
             return;
         }
         let query = self.cite_query.clone();
-        let rows: Vec<(String, String, String)> = self
-            .session
-            .bibliography()
+        let bibliography = self.session.live_bibliography();
+        let rows: Vec<(String, String, String)> = bibliography
             .entries()
             .map(|(_, entry)| (entry.key.clone(), entry.title().unwrap_or("Untitled").to_string(), entry.year().unwrap_or("").to_string()))
             .collect();
@@ -56,18 +55,32 @@ impl TypesetCraftApp {
     }
 
     pub(crate) fn show_bibliography(&mut self, ui: &mut Ui) {
+        // Citation counts follow the open buffers; rescanning at most once a second keeps typing cheap.
+        let revision = self.session.revision();
+        if self.bib_usage_revision != Some(revision) && self.bib_usage_at.is_none_or(|at| at.elapsed() >= Duration::from_secs(1)) {
+            if let Ok(value) = self.session.execute("bib.usage", &serde_json::json!({})) {
+                self.bib_usage = value["counts"]
+                    .as_object()
+                    .map(|counts| counts.iter().filter_map(|(key, count)| Some((key.clone(), count.as_u64()?))).collect())
+                    .unwrap_or_default();
+                self.bib_usage_revision = Some(revision);
+            }
+            self.bib_usage_at = Some(Instant::now());
+        }
         enum Action {
             Cite(String),
             Edit(String),
+            CopyKey(String),
+            Rename(String),
             Open(PathBuf, u32),
         }
         let mut action = None;
+        let bibliography = self.session.live_bibliography();
         let issues: Vec<(IssueSeverity, String, PathBuf, u32)> =
-            self.session.bibliography().issues.iter().map(|issue| (issue.severity, issue.message.clone(), issue.file.clone(), issue.line)).collect();
-        let rows: Vec<(String, String, String, String, PathBuf, u32)> = {
+            bibliography.issues.iter().map(|issue| (issue.severity, issue.message.clone(), issue.file.clone(), issue.line)).collect();
+        let mut rows: Vec<(String, String, String, String, PathBuf, u32)> = {
             let query = self.bib_search.to_lowercase();
-            self.session
-                .bibliography()
+            bibliography
                 .entries()
                 .filter(|(_, entry)| {
                     query.is_empty()
@@ -107,6 +120,15 @@ impl TypesetCraftApp {
                 self.refresh_bibliography();
             }
         });
+        let entries = [Entry::new(0_u32, i18n::t("Key")), Entry::new(1_u32, i18n::t("Year (newest)")), Entry::new(2_u32, i18n::t("Title"))];
+        let mut sort = u32::from(self.bib_sort);
+        components::select(ui, i18n::t("Sort bibliography"), &mut sort, &entries);
+        self.bib_sort = sort.min(2) as u8;
+        match self.bib_sort {
+            1 => rows.sort_by(|a, b| b.3.cmp(&a.3).then_with(|| a.0.cmp(&b.0))),
+            2 => rows.sort_by(|a, b| a.2.to_lowercase().cmp(&b.2.to_lowercase()).then_with(|| a.0.cmp(&b.0))),
+            _ => rows.sort_by_key(|row| row.0.to_lowercase()),
+        }
         // The count only when there is something to count; the empty state says the rest.
         if !rows.is_empty() {
             ui.label(RichText::new(i18n::tf("{count} entries", &[("count", &rows.len().to_string())])).small().weak());
@@ -165,6 +187,11 @@ impl TypesetCraftApp {
                             }
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 ui.label(RichText::new(year).small().color(tokens.text_secondary));
+                                let uses = self.bib_usage.get(key).copied().unwrap_or(0);
+                                ui.label(
+                                    RichText::new(i18n::tf("{count} cites", &[("count", &uses.to_string())])).small().color(tokens.text_secondary),
+                                )
+                                .on_hover_text(i18n::t("Citations in open files"));
                             });
                         });
                         ui.add(egui::Label::new(RichText::new(title).small().color(tokens.text_secondary)).wrap());
@@ -179,6 +206,16 @@ impl TypesetCraftApp {
                             {
                                 action = Some(Action::Edit(key.clone()));
                             }
+                            if components::button_with(ui, i18n::t("Copy key"), components::Kind::Ghost, None, components::Density::Compact, true)
+                                .clicked()
+                            {
+                                action = Some(Action::CopyKey(key.clone()));
+                            }
+                            if components::button_with(ui, i18n::t("Rename…"), components::Kind::Ghost, None, components::Density::Compact, true)
+                                .clicked()
+                            {
+                                action = Some(Action::Rename(key.clone()));
+                            }
                         });
                     });
                 ui.add_space(theme::spacing::XS);
@@ -187,13 +224,21 @@ impl TypesetCraftApp {
         match action {
             Some(Action::Cite(key)) => self.insert_citation(&key),
             Some(Action::Edit(key)) => self.open_bib_editor(&key),
+            Some(Action::Rename(key)) => {
+                self.dialogs.open(dialogs::AppDialog::RenameCitation { from: key, to: String::new(), focus: true });
+            }
+            Some(Action::CopyKey(key)) => {
+                ui.ctx().copy_text(key.clone());
+                self.notify(i18n::tf("Copied {key}", &[("key", &key)]));
+            }
             Some(Action::Open(file, line)) => self.open_file_at(&file, line),
             None => {}
         }
     }
 
     pub(crate) fn open_bib_editor(&mut self, key: &str) {
-        let Some((_, entry)) = self.session.bibliography().find(key) else { return };
+        let bibliography = self.session.live_bibliography();
+        let Some((_, entry)) = bibliography.find(key) else { return };
         self.bib_edit = Some(BibEditState {
             key: entry.key.clone(),
             entry_type: entry.entry_type.clone(),

@@ -227,6 +227,8 @@
 	This file has an unsaved draft. Use File → Restore Unsaved Changes to continue editing.	Tệp này có bản nháp chưa lưu. Dùng Tệp → Khôi phục thay đổi chưa lưu để tiếp tục soạn.
 	Trash	Thùng rác
 	Trash selected	Chuyển mục đã chọn vào thùng rác
+	Unarchive selected	Bỏ lưu trữ mục đã chọn
+	Restore selected	Khôi phục mục đã chọn
 	Unarchive	Bỏ lưu trữ
 	Use a path inside the project, for example sections/new.tex.	Dùng đường dẫn bên trong dự án, ví dụ sections/new.tex.
 	Waiting for the provider…	Đang chờ nhà cung cấp…
@@ -321,6 +323,83 @@
 	{count} project warning(s); see the project panel	{count} cảnh báo dự án; xem bảng Dự án
 	YOUR TAGS	THẺ CỦA BẠN
 	Back to editor	Quay lại trình soạn thảo
+	Favorites	Mục yêu thích
+	Table designer	Trình thiết kế bảng
+	Template files: {files}	Tệp trong mẫu: {files}
+	Original TypesetCraft template · MIT OR Apache-2.0	Mẫu gốc của TypesetCraft · MIT OR Apache-2.0
+	Equation designer	Trình thiết kế công thức
+	Figure designer	Trình thiết kế hình
+	Version control…	Quản lý phiên bản…
+	Version control	Quản lý phiên bản
+	Git is not installed. Install it and reopen this dialog.	Chưa cài Git. Hãy cài rồi mở lại hộp thoại này.
+	This project is not a Git repository. Creating one is local and changes no files.	Dự án này chưa phải kho Git. Việc tạo kho diễn ra cục bộ và không đổi tệp nào.
+	Create repository	Tạo kho Git
+	Commits stay local; TypesetCraft does not push or store credentials.	Commit chỉ ở máy này; TypesetCraft không push và không lưu thông tin đăng nhập.
+	Status	Trạng thái
+	Working tree clean.	Không có thay đổi chưa commit.
+	Commit message	Nội dung commit
+	Commit	Commit
+	Git repository created.	Đã tạo kho Git.
+	Committed locally.	Đã commit cục bộ.
+	Check for submission…	Kiểm tra trước khi nộp…
+	Submission check	Kiểm tra bài nộp
+	Citation {key} is not in the bibliography	Trích dẫn {key} không có trong thư mục
+	Reference {key} has no label	Tham chiếu {key} không có nhãn
+	Image {path} does not exist	Hình {path} không tồn tại
+	The PDF is not current; compile before submitting.	PDF chưa phải bản mới nhất; hãy biên dịch lại trước khi nộp.
+	No unresolved citations, references or figures found.	Không thấy trích dẫn, tham chiếu hoặc hình nào chưa giải quyết.
+	Conservative source scan; it does not prove the PDF is submission-ready.	Quét nguồn thận trọng; không chứng minh PDF đã sẵn sàng nộp.
+	Sort bibliography	Sắp xếp thư mục
+	Year (newest)	Năm (mới nhất)
+	Copy key	Sao chép khóa
+	Copied {key}	Đã sao chép {key}
+	Image	Hình ảnh
+	Choose image…	Chọn hình…
+	Width	Độ rộng
+	Full width	Toàn chiều rộng
+	Half width	Nửa chiều rộng
+	Natural size	Kích thước gốc
+	Choose an image inside the project folder.	Hãy chọn hình nằm trong thư mục dự án.
+	Only a new figure is inserted; existing source is not edited.	Chỉ chèn hình mới; mã nguồn hiện có không bị sửa.
+	Image not found in the project: {path}	Không tìm thấy hình trong dự án: {path}
+	Open a project before inserting a figure	Hãy mở dự án trước khi chèn hình
+	Rows	Hàng
+	Columns	Cột
+	Add row	Thêm hàng
+	Remove row	Bớt hàng
+	Add column	Thêm cột
+	Remove column	Bớt cột
+	Header row	Hàng tiêu đề
+	Booktabs rules (requires booktabs)	Đường kẻ booktabs (cần gói booktabs)
+	Caption	Chú thích
+	Label	Nhãn
+	Cell {row} {column}	Ô {row} {column}
+	Formula	Công thức
+	Numbered equation	Đánh số công thức
+	Only new tables are built; existing source is not edited.	Chỉ tạo bảng mới; mã nguồn hiện có không bị sửa.
+	Only a new equation is inserted; existing source is not edited.	Chỉ chèn công thức mới; mã nguồn hiện có không bị sửa.
+	Add to favorites	Thêm vào mục yêu thích
+	Remove from favorites	Bỏ khỏi mục yêu thích
+	Project added to Favorites.	Đã thêm dự án vào mục yêu thích.
+	Project removed from Favorites.	Đã bỏ dự án khỏi mục yêu thích.
+	No favorite projects	Chưa có dự án yêu thích
+	Projects you bookmark appear here.	Các dự án bạn đánh dấu sẽ xuất hiện ở đây.
+	Close the open project before moving it to Trash.	Hãy đóng dự án đang mở trước khi chuyển vào thùng rác.
+	Compare file with disk	So sánh tệp với ổ đĩa
+	Read-only snapshot. Nothing is saved or applied.	Bản chụp chỉ đọc. Không lưu hoặc áp dụng thay đổi nào.
+	The file changed on disk. Choose what to keep; a newer disk edit is refused.	Tệp đã thay đổi trên ổ đĩa. Hãy chọn bản cần giữ; chỉnh sửa mới hơn trên ổ đĩa sẽ bị từ chối.
+	Keep my version	Giữ bản của tôi
+	Save my version as copy	Lưu bản của tôi thành tệp sao chép
+	Use disk version	Dùng bản trên ổ đĩa
+	Loaded the disk version.	Đã tải bản trên ổ đĩa.
+	Saved your version over the disk file.	Đã lưu bản của bạn đè lên tệp trên ổ đĩa.
+	Saved your version as {path}.	Đã lưu bản của bạn tại {path}.
+	A source file was deleted on disk: {path}. Your unsaved edits are kept.	Một tệp nguồn đã bị xóa trên ổ đĩa: {path}. Nội dung chưa lưu của bạn vẫn được giữ.
+	A source file changed on disk: {path}. Use File → Compare file with disk.	Một tệp nguồn đã thay đổi trên ổ đĩa: {path}. Hãy dùng Tệp → So sánh tệp với ổ đĩa.
+	Editor buffer	Nội dung trong trình soạn thảo
+	File on disk	Tệp trên ổ đĩa
+	Reload clean file from disk	Nạp lại tệp chưa chỉnh sửa từ ổ đĩa
+	Wait until the cancelled compiler install finishes stopping.	Hãy đợi tiến trình cài trình biên dịch đã hủy dừng hoàn toàn.
 	Search projects	Tìm dự án
 	Line wrapping	Tự xuống dòng
 	No projects yet	Chưa có dự án nào
@@ -577,3 +656,92 @@
 	Install cancelled	Đã huỷ cài
 	Install cancelled; nothing was installed.	Đã huỷ; không có gì được cài.
 	The install stopped unexpectedly.	Việc cài dừng bất ngờ.
+	Rename citation key	Đổi khóa trích dẫn
+	New citation key	Khóa trích dẫn mới
+	Rename {key} in open files only.	Chỉ đổi {key} trong các tệp đang mở.
+	Use letters, digits, ':', '-', '_' or '.' only, and a new name.	Chỉ dùng chữ, số, ':', '-', '_' hoặc '.' và phải là tên mới.
+	Only open files change now; saving writes them.	Chỉ các tệp đang mở thay đổi; lưu mới ghi ra đĩa.
+	Renamed in {count} place(s)	Đã đổi tại {count} vị trí
+	Rename {from} to {to} in {count} place(s)? Open files become unsaved; disk files change only when you save. Files: {files}	Đổi {from} thành {to} tại {count} vị trí? Các tệp đang mở sẽ thành chưa lưu; tệp trên đĩa chỉ đổi khi bạn lưu. Tệp: {files}
+	Present	Trình chiếu
+	Compile the project before presenting	Hãy biên dịch dự án trước khi trình chiếu
+	Replace in open files…	Thay trong các tệp đang mở…
+	Replace in open files	Thay trong các tệp đang mở
+	Replaced {count} occurrence(s)	Đã thay {count} lần
+	Replace {count} occurrence(s) of “{query}” with “{replacement}”? Open files become unsaved; disk files change only when you save. Files: {files}	Thay {count} lần “{query}” bằng “{replacement}”? Các tệp đang mở sẽ thành chưa lưu; tệp trên đĩa chỉ đổi khi bạn lưu. Tệp: {files}
+	Use regular expression	Dùng biểu thức chính quy
+	$1 refers to captured groups.	$1 tham chiếu nhóm đã bắt.
+	Matches use a regular expression.	Kết quả khớp dùng biểu thức chính quy.
+	{count} cites	{count} trích dẫn
+	Citations in open files	Trích dẫn trong các tệp đang mở
+	Compile with retex (experimental)	Biên dịch bằng retex (thử nghiệm)
+	Insert row below	Chèn hàng bên dưới
+	Delete row	Xoá hàng
+	Insert column right	Chèn cột bên phải
+	Delete column	Xoá cột
+	Updated table rows	Đã cập nhật hàng của bảng
+	Preview appears after a moment.	Bản xem trước sẽ hiện sau giây lát.
+	Diff	Khác biệt
+	Merge…	Hợp nhất…
+	Three-way merge	Hợp nhất ba chiều
+	The changes merge cleanly.	Các thay đổi hợp nhất sạch.
+	Conflicts need a manual choice; the merge was not applied.	Xung đột cần chọn tay; bản hợp nhất chưa được áp dụng.
+	Apply merge	Áp dụng hợp nhất
+	Only the editor buffer changes; saving writes it.	Chỉ buffer soạn thảo thay đổi; lưu mới ghi ra đĩa.
+	Merged the disk changes.	Đã hợp nhất thay đổi trên đĩa.
+	Recent commits	Các lần commit gần đây
+	No commits yet.	Chưa có commit nào.
+	Headings…	Tiêu đề mục…
+	Section headings	Tiêu đề mục
+	Headings in {file}	Tiêu đề trong {file}
+	Heading title	Tiêu đề mục
+	Choose a heading to rename its title.	Chọn một tiêu đề để đổi tên.
+	No section headings found	Không tìm thấy tiêu đề mục
+	Renamed heading	Đã đổi tiêu đề mục
+	Table cells…	Ô bảng…
+	Table cells	Ô bảng
+	Table cells in {file}	Ô bảng trong {file}
+	Table {table}, row {row}, column {column}: {text}	Bảng {table}, hàng {row}, cột {column}: {text}
+	Cell text	Nội dung ô
+	Choose a cell to edit its text.	Chọn một ô để sửa nội dung.
+	No editable table cells found	Không tìm thấy ô bảng có thể sửa
+	Updated table cell	Đã cập nhật ô bảng
+	Repeated word “{key}”	Từ bị lặp “{key}”
+	Snippets…	Đoạn mã mẫu…
+	Snippets	Đoạn mã mẫu
+	Snippet text	Nội dung đoạn mẫu
+	Save snippet	Lưu đoạn mẫu
+	Delete snippet	Xóa đoạn mẫu
+	Snippet	Đoạn mẫu
+	Could not save snippets: {error}	Không lưu được đoạn mẫu: {error}
+	The user settings folder is unavailable	Không tìm thấy thư mục cài đặt người dùng
+	Use backslash n in the text for a new line.	Dùng dấu gạch chéo ngược và n trong nội dung để xuống dòng.
+	Comments…	Bình luận…
+	Comments	Bình luận
+	resolved	đã xử lý
+	moved	đã dời
+	Reopen	Mở lại
+	Resolve	Đánh dấu xử lý
+	Delete comment	Xóa bình luận
+	New comment	Bình luận mới
+	Add comment	Thêm bình luận
+	Comment on “{quote}” in {file}	Bình luận cho “{quote}” trong {file}
+	Select text in the editor to add a comment.	Chọn văn bản trong trình soạn thảo để thêm bình luận.
+	Open a project before adding comments	Hãy mở dự án trước khi thêm bình luận
+	Comments saved	Đã lưu bình luận
+	Could not save comments: {error}	Không lưu được bình luận: {error}
+	Go to comment	Đi tới bình luận
+	Import project from ZIP…	Nhập dự án từ tệp ZIP…
+	ZIP archive	Tệp ZIP
+	Choose where to create the project	Chọn nơi tạo dự án
+	Imported {count} file(s)	Đã nhập {count} tệp
+	Render preview…	Kết xuất xem trước…
+	Preview template	Xem trước mẫu
+	Compile this template once to render its first page? The external compiler runs locally and nothing is installed.	Biên dịch mẫu một lần để xem trang đầu? Trình biên dịch bên ngoài chạy cục bộ và không cài gì thêm.
+	Render	Kết xuất
+	First page of the compiled template.	Trang đầu của mẫu đã biên dịch.
+	Could not render the template: {error}	Không kết xuất được mẫu: {error}
+	Symbol info	Thông tin ký hiệu
+	Nothing under the caret.	Không có gì dưới con trỏ.
+	Label {key} is defined in the project.	Nhãn {key} có trong dự án.
+	Label {key} is not defined in the project.	Nhãn {key} không có trong dự án.

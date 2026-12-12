@@ -38,6 +38,10 @@ impl TypesetCraftApp {
                         self.show_file_dialog(ui.ctx());
                         ui.close();
                     }
+                    if components::menu_item(ui, i18n::t("Import project from ZIP…"), true).clicked() {
+                        self.import_zip_project(ui.ctx());
+                        ui.close();
+                    }
                     if components::menu_item(ui, i18n::t("Import file…"), self.session.project().is_some()).clicked() {
                         self.show_import_dialog(ui.ctx());
                         ui.close();
@@ -50,6 +54,16 @@ impl TypesetCraftApp {
                         self.download_source();
                         ui.close();
                     }
+                    if components::menu_item(ui, i18n::t("Version control…"), self.session.project().is_some()).clicked() {
+                        self.open_git();
+                        ui.close();
+                    }
+                    if components::menu_item(ui, i18n::t("Check for submission…"), self.session.project().is_some()).clicked() {
+                        self.open_preflight();
+                        ui.close();
+                    }
+                    // Opt-in per build; the external toolchain stays the default and there is no fallback.
+                    components::checkbox(ui, i18n::t("Compile with retex (experimental)"), &mut self.build_retex);
                     if components::menu_item(ui, i18n::t("Word count"), self.session.active_document().is_some()).clicked() {
                         self.open_word_count();
                         ui.close();
@@ -86,6 +100,25 @@ impl TypesetCraftApp {
                         self.save(ui.ctx(), true);
                         ui.close();
                     }
+                    if components::menu_item(ui, i18n::t("Compare file with disk"), self.session.active_document().is_some()).clicked() {
+                        match self.session.execute("file.compare_disk", &serde_json::json!({})) {
+                            Ok(snapshot) => {
+                                self.dialogs.open(dialogs::AppDialog::FileComparison {
+                                    ours: snapshot["ours"].as_str().unwrap_or_default().to_owned(),
+                                    theirs: snapshot["theirs"].as_str().unwrap_or_default().to_owned(),
+                                    dirty: snapshot["dirty"] == true,
+                                });
+                            }
+                            Err(error) => self.notify_error(error.to_string()),
+                        }
+                        ui.close();
+                    }
+                    let can_reload =
+                        self.session.active_document().is_some_and(|document| !document.dirty && !self.session.has_pending_draft(&document.path));
+                    if components::menu_item(ui, i18n::t("Reload clean file from disk"), can_reload).clicked() {
+                        self.reload_clean_file(ui.ctx());
+                        ui.close();
+                    }
                     components::menu_separator(ui);
                     if components::menu_item(ui, i18n::t("Quit"), true).clicked() {
                         self.request_release(ui.ctx(), Release::Quit);
@@ -118,6 +151,15 @@ impl TypesetCraftApp {
                     }
                     if components::menu_item_key(ui, i18n::t("Find and replace…"), &components::chord("Shift+F"), enabled).clicked() {
                         self.search.open(true);
+                        ui.close();
+                    }
+                    if components::menu_item(ui, i18n::t("Replace in open files…"), enabled).clicked() {
+                        self.dialogs.open(dialogs::AppDialog::ReplaceInProject {
+                            query: String::new(),
+                            replacement: String::new(),
+                            regex: false,
+                            focus: true,
+                        });
                         ui.close();
                     }
                     if components::menu_item_key(ui, i18n::t("Find in project…"), &components::chord("Shift+G"), self.session.project().is_some())
@@ -207,8 +249,34 @@ impl TypesetCraftApp {
                         self.insert_text_at_cursor(if self.is_typst() { TYPST_EQUATION } else { LATEX_EQUATION });
                         ui.close();
                     }
+                    if components::menu_item(ui, i18n::t("Snippets…"), true).clicked() {
+                        self.open_snippets();
+                        ui.close();
+                    }
                     if !self.is_typst() {
                         components::menu_separator(ui);
+                        if components::menu_item(ui, i18n::t("Figure designer…"), true).clicked() {
+                            match self.session.project().map(|project| project.root().to_path_buf()) {
+                                Some(root) => {
+                                    self.dialogs
+                                        .open(dialogs::AppDialog::FigureDesigner { state: crate::designers::FigureDesigner::default(), root });
+                                }
+                                None => self.notify_error(i18n::t("Open a project before inserting a figure")),
+                            }
+                            ui.close();
+                        }
+                        if components::menu_item(ui, i18n::t("Table designer…"), true).clicked() {
+                            self.dialogs.open(dialogs::AppDialog::TableDesigner { state: crate::designers::TableDesigner::default() });
+                            ui.close();
+                        }
+                        if components::menu_item(ui, i18n::t("Equation designer…"), true).clicked() {
+                            self.dialogs.open(dialogs::AppDialog::EquationDesigner {
+                                state: crate::designers::EquationDesigner::default(),
+                                preview: None,
+                                preview_enabled: self.build_trusted,
+                            });
+                            ui.close();
+                        }
                         if components::menu_item(ui, i18n::t("Symbol…"), true).clicked() {
                             self.symbol_open = true;
                             self.symbol_focus = true;
@@ -538,10 +606,12 @@ impl TypesetCraftApp {
                 ui.painter().circle_filled(dot.center(), 3.5, color);
                 let seconds = self.session.last_duration().as_secs_f32();
                 let name = i18n::t(status.label());
-                let label = if matches!(status, BuildStatus::Succeeded | BuildStatus::Failed) && seconds >= 0.05 {
-                    format!("{name} · {seconds:.1}s")
-                } else {
-                    name.to_owned()
+                let label = match (status, self.session.build_progress()) {
+                    (BuildStatus::Running, Some(progress)) => format!("{name} · {progress}"),
+                    _ if matches!(status, BuildStatus::Succeeded | BuildStatus::Failed) && seconds >= 0.05 => {
+                        format!("{name} · {seconds:.1}s")
+                    }
+                    _ => name.to_owned(),
                 };
                 ui.label(RichText::new(label).small().color(color));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -594,6 +664,23 @@ impl TypesetCraftApp {
             ui.close();
         }
         components::menu_separator(ui);
+        if components::menu_item(ui, i18n::t("Symbol info"), self.session.active_document().is_some()).clicked() {
+            self.open_semantic_info();
+            ui.close();
+        }
+        if components::menu_item(ui, i18n::t("Comments…"), self.session.project().is_some()).clicked() {
+            self.open_comments();
+            ui.close();
+        }
+        if components::menu_item(ui, i18n::t("Table cells…"), self.session.active_document().is_some() && !self.is_typst()).clicked() {
+            self.open_table_cells();
+            ui.close();
+        }
+        if components::menu_item(ui, i18n::t("Headings…"), self.session.active_document().is_some() && !self.is_typst()).clicked() {
+            self.open_headings();
+            ui.close();
+        }
+        components::menu_separator(ui);
         egui::global_theme_preference_buttons(ui);
         components::menu_separator(ui);
         ui.menu_button(i18n::t("Language"), |ui| {
@@ -616,6 +703,10 @@ impl TypesetCraftApp {
         }
         if components::menu_item(ui, i18n::t("Zoom out"), pdf).clicked() {
             self.pdf.zoom_out();
+            ui.close();
+        }
+        if components::menu_item(ui, i18n::t("Present"), pdf && self.pdf.page_count() > 0).clicked() {
+            self.start_presenting(ui.ctx());
             ui.close();
         }
         if components::menu_item(ui, i18n::t("Fit width"), pdf).clicked() {
@@ -699,36 +790,46 @@ impl TypesetCraftApp {
             .unwrap_or_default();
         let entries = self.palette_entries();
         let Some(pick) = self.palette.show(ctx, &entries, &files) else { return };
-        use palette::Command as C;
         match pick {
             palette::Pick::File(path) => self.open_file_at(&path, 1),
-            palette::Pick::Command(command) => match command {
-                C::Compile => self.build(ctx),
-                C::CancelBuild => self.cancel_build(),
-                C::Save => self.save(ctx, false),
-                C::SaveAll => self.save(ctx, true),
-                C::Find => self.search.open(false),
-                C::FindReplace => self.search.open(true),
-                C::FindInProject => self.open_project_search(),
-                C::ShowPdf => self.right_tab = RightTab::Preview,
-                C::ShowLog => self.right_tab = RightTab::Log,
-                C::OpenProject => self.show_project_dialog(ctx),
-                C::NewFromTemplate => {
-                    self.template_open = true;
-                    self.template_focus = true;
-                }
-                C::Settings => self.open_settings(ctx, dialogs::SettingsTab::Editor),
-                C::History => self.open_history(),
-                C::WordCount => self.open_word_count(),
-                C::CheckSpelling => self.check_spelling(),
-                C::DownloadSource => self.download_source(),
-                C::ExportPdf => self.export_pdf(ctx),
-                C::ZoomIn => self.pdf.zoom_in(),
-                C::ZoomOut => self.pdf.zoom_out(),
-                C::FitWidth => self.pdf.fit_width(),
-                C::Dashboard => self.request_release(ctx, Release::Dashboard),
-            },
+            palette::Pick::Command(command) => self.run_command(ctx, command),
         }
+    }
+
+    /// The one handler for a palette command, shared with menus and shortcuts.
+    pub(crate) fn run_command(&mut self, ctx: &egui::Context, command: palette::Command) {
+        use palette::Command as C;
+        match command {
+            C::Compile => self.build(ctx),
+            C::CancelBuild => self.cancel_build(),
+            C::Save => self.save(ctx, false),
+            C::SaveAll => self.save(ctx, true),
+            C::Find => self.search.open(false),
+            C::FindReplace => self.search.open(true),
+            C::FindInProject => self.open_project_search(),
+            C::ShowPdf => self.right_tab = RightTab::Preview,
+            C::ShowLog => self.right_tab = RightTab::Log,
+            C::OpenProject => self.show_project_dialog(ctx),
+            C::NewFromTemplate => {
+                self.template_open = true;
+                self.template_focus = true;
+            }
+            C::Settings => self.open_settings(ctx, dialogs::SettingsTab::Editor),
+            C::History => self.open_history(),
+            C::WordCount => self.open_word_count(),
+            C::CheckSpelling => self.check_spelling(),
+            C::DownloadSource => self.download_source(),
+            C::ExportPdf => self.export_pdf(ctx),
+            C::ZoomIn => self.pdf.zoom_in(),
+            C::ZoomOut => self.pdf.zoom_out(),
+            C::FitWidth => self.pdf.fit_width(),
+            C::Dashboard => self.request_release(ctx, Release::Dashboard),
+        }
+    }
+
+    /// Whether the shared catalog lets `command` run now.
+    pub(crate) fn command_enabled(&self, command: palette::Command) -> bool {
+        self.palette_entries().iter().any(|entry| entry.command == command && entry.enabled)
     }
 
     /// The command palette's rows: every command with the shortcut its menu item shows and
@@ -774,6 +875,7 @@ impl TypesetCraftApp {
 
     pub(crate) fn frame(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
         craft_ui::shell::embed::before_ui(ui.ctx(), frame);
+        self.poll_equation_preview(ui.ctx());
         self.checkpoint_workspace(false);
         // Typing bumps the revision on every key; wait until the burst settles before hashing.
         let now = Instant::now();
@@ -792,6 +894,20 @@ impl TypesetCraftApp {
         } else if self.pdf_session_built && self.loaded_pdf.is_some() {
             // External edits must update the banner without waiting for the next mouse move.
             ui.ctx().request_repaint_after(Duration::from_secs(5));
+        }
+        // Comment anchors follow typing once the burst settles; the quote search keeps a moved
+        // comment on its text without transaction marks.
+        if self.session.revision() != self.comments_revision {
+            self.comments_revision = self.session.revision();
+            self.comments_due = Some(now + Duration::from_secs(1));
+        }
+        if self.comments_due.is_some_and(|due| now >= due) {
+            self.comments_due = None;
+            let paths: Vec<PathBuf> = self.session.documents().iter().map(|document| document.path.clone()).collect();
+            self.relocate_comment_anchors(&paths);
+        }
+        if let Some(due) = self.comments_due {
+            ui.ctx().request_repaint_after(due - now);
         }
         if self.workspace_dir.is_some() && self.session.project().is_some() {
             // One settle frame after the last input reaches the next checkpoint without waking
@@ -824,18 +940,29 @@ impl TypesetCraftApp {
             self.show_history_screen(ui);
             return;
         }
-        if self.pending.is_none() && !self.quit_approved && self.dialogs.open_dialogs().is_empty() {
+        if self.presenting {
+            self.presenter_keys(ui.ctx());
+        } else if !self.lifecycle_blocked() && self.dialogs.open_dialogs().is_empty() {
             let command = ui.ctx().input(|input| input.modifiers.command);
-            if command && self.session.project().is_some() && ui.ctx().input(|input| input.modifiers.shift && input.key_pressed(egui::Key::G)) {
-                self.open_project_search();
-            } else if command && self.session.active_document().is_some() && ui.ctx().input(|input| input.key_pressed(egui::Key::F)) {
-                self.search.open(ui.ctx().input(|input| input.modifiers.shift));
+            if command && ui.ctx().input(|input| input.modifiers.shift && input.key_pressed(egui::Key::G)) {
+                if self.command_enabled(palette::Command::FindInProject) {
+                    self.run_command(ui.ctx(), palette::Command::FindInProject);
+                }
+            } else if command && ui.ctx().input(|input| input.key_pressed(egui::Key::F)) {
+                let replace = ui.ctx().input(|input| input.modifiers.shift);
+                let target = if replace { palette::Command::FindReplace } else { palette::Command::Find };
+                if self.command_enabled(target) {
+                    self.run_command(ui.ctx(), target);
+                }
             } else if command && ui.ctx().input(|input| input.key_pressed(egui::Key::S)) {
-                self.save(ui.ctx(), ui.ctx().input(|input| input.modifiers.shift));
+                let all = ui.ctx().input(|input| input.modifiers.shift);
+                self.run_command(ui.ctx(), if all { palette::Command::SaveAll } else { palette::Command::Save });
             // As Overleaf: Ctrl/⌘ Enter compiles, Ctrl/⌘ B and I make the selection bold and
             // italic. The keys are consumed so the editor below does not see them too.
             } else if command && ui.ctx().input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::Enter)) {
-                self.build(ui.ctx());
+                if self.command_enabled(palette::Command::Compile) {
+                    self.run_command(ui.ctx(), palette::Command::Compile);
+                }
             } else if command
                 && self.session.active_document().is_some()
                 && ui.ctx().input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::B))
@@ -847,7 +974,7 @@ impl TypesetCraftApp {
             {
                 self.apply_format(format::FormatAction::Italic);
             } else if command && ui.ctx().input(|input| input.key_pressed(egui::Key::O)) {
-                self.show_project_dialog(ui.ctx());
+                self.run_command(ui.ctx(), palette::Command::OpenProject);
             // Ctrl+W and Ctrl+K are consumed: egui's text editor would otherwise also delete the
             // previous word or the rest of the line in the same frame.
             } else if command && ui.ctx().input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::W)) {
@@ -856,20 +983,27 @@ impl TypesetCraftApp {
                 let backwards = ui.ctx().input(|input| input.modifiers.shift);
                 self.select_relative_tab(if backwards { -1 } else { 1 });
             // Zoom shortcuts follow the menu/palette predicate: no PDF, no zoom change.
-            } else if command
-                && self.loaded_pdf.is_some()
-                && ui.ctx().input(|input| input.key_pressed(egui::Key::Equals) || input.key_pressed(egui::Key::Plus))
-            {
-                self.pdf.zoom_in();
-            } else if command && self.loaded_pdf.is_some() && ui.ctx().input(|input| input.key_pressed(egui::Key::Minus)) {
-                self.pdf.zoom_out();
-            } else if command && self.loaded_pdf.is_some() && ui.ctx().input(|input| input.key_pressed(egui::Key::Num0)) {
-                self.pdf.fit_width();
+            } else if command && ui.ctx().input(|input| input.key_pressed(egui::Key::Equals) || input.key_pressed(egui::Key::Plus)) {
+                if self.command_enabled(palette::Command::ZoomIn) {
+                    self.run_command(ui.ctx(), palette::Command::ZoomIn);
+                }
+            } else if command && ui.ctx().input(|input| input.key_pressed(egui::Key::Minus)) {
+                if self.command_enabled(palette::Command::ZoomOut) {
+                    self.run_command(ui.ctx(), palette::Command::ZoomOut);
+                }
+            } else if command && ui.ctx().input(|input| input.key_pressed(egui::Key::Num0)) {
+                if self.command_enabled(palette::Command::FitWidth) {
+                    self.run_command(ui.ctx(), palette::Command::FitWidth);
+                }
             } else if command && self.select_numbered_tab(ui.ctx()) {
             } else if command && ui.ctx().input(|input| input.modifiers.shift && input.key_pressed(egui::Key::L)) {
-                self.right_tab = RightTab::Log;
+                if self.command_enabled(palette::Command::ShowLog) {
+                    self.run_command(ui.ctx(), palette::Command::ShowLog);
+                }
             } else if command && ui.ctx().input(|input| input.modifiers.shift && input.key_pressed(egui::Key::P)) {
-                self.right_tab = RightTab::Preview;
+                if self.command_enabled(palette::Command::ShowPdf) {
+                    self.run_command(ui.ctx(), palette::Command::ShowPdf);
+                }
             } else if command && ui.ctx().input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::K)) {
                 self.palette.open();
             } else if ui.ctx().input(|input| input.key_pressed(egui::Key::F12)) {
