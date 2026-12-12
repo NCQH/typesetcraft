@@ -48,7 +48,7 @@ impl Compiler {
 
     /// Starts a build; a build already running is cancelled first.
     pub fn start(&self, request: Request) -> Result<Pending, String> {
-        let mut options = retex::Retex::new().synctex(request.synctex).shell_escape(request.shell_escape);
+        let mut options = retex::Retex::new().synctex(request.synctex).shell_escape(request.shell_escape).symbols(request.symbols);
         if let Some(timeout) = request.timeout {
             options = options.timeout(timeout);
         }
@@ -66,6 +66,8 @@ pub struct Request {
     /// Unsaved buffers, by name relative to `dir`.
     pub overlay: Vec<(String, String)>,
     pub synctex: bool,
+    /// Whether to return the language server's `symbols` record with the build.
+    pub symbols: bool,
     /// Only ever on for a trusted project that opted in.
     pub shell_escape: bool,
     pub timeout: Option<Duration>,
@@ -73,7 +75,7 @@ pub struct Request {
 
 impl Request {
     pub fn new(dir: impl Into<PathBuf>, main: impl Into<String>) -> Self {
-        Self { dir: dir.into(), main: main.into(), overlay: Vec::new(), synctex: true, shell_escape: false, timeout: None }
+        Self { dir: dir.into(), main: main.into(), overlay: Vec::new(), synctex: true, symbols: false, shell_escape: false, timeout: None }
     }
 }
 
@@ -123,6 +125,8 @@ fn describe(event: &retex::Progress) -> Option<String> {
 pub struct BuildOutcome {
     pub pdf: Option<Vec<u8>>,
     pub synctex: Option<Vec<u8>>,
+    /// The language server's record (labels, citations, commands, places), when requested.
+    pub symbols: Option<serde_json::Value>,
     pub diagnostics: Vec<typesetcraft_log::Diagnostic>,
     pub log: String,
     pub pages: u32,
@@ -142,6 +146,7 @@ fn outcome(outcome: retex::Outcome) -> BuildOutcome {
     let mut result = BuildOutcome {
         pdf: None,
         synctex: None,
+        symbols: None,
         diagnostics: Vec::new(),
         log: String::new(),
         pages: 0,
@@ -153,6 +158,7 @@ fn outcome(outcome: retex::Outcome) -> BuildOutcome {
         Ok(document) => {
             result.pdf = Some(document.pdf().to_vec());
             result.synctex = document.synctex().map(<[u8]>::to_vec);
+            result.symbols = document.symbols().cloned();
             result.diagnostics = diagnostics(document.diagnostics());
             result.log = document.log().to_owned();
             result.pages = document.pages();

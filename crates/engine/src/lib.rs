@@ -36,6 +36,7 @@ mod history;
 mod nav;
 mod outline;
 mod preflight;
+mod provider;
 mod recovery;
 mod rewrite;
 mod search;
@@ -180,6 +181,8 @@ pub struct BuildReport {
     pub duration: Duration,
     pub pdf: Option<PathBuf>,
     pub synctex: Option<SyncIndex>,
+    /// The retex build's language-server record, when the backend provides one.
+    pub symbols: Option<Value>,
     pub diagnostics: Vec<Diagnostic>,
     pub log: String,
     pub command: String,
@@ -221,6 +224,11 @@ pub struct Session {
     queued_build: Option<(u64, BuildRun)>,
     /// The retex worker, kept between builds so its preamble snapshot survives.
     retex: Option<Arc<Mutex<typesetcraft_tex::Compiler>>>,
+    /// The last retex build's `symbols` record and the provider made from it.
+    retex_symbols: Option<Value>,
+    retex_provider: Option<provider::Provider>,
+    retex_provider_path: Option<PathBuf>,
+    retex_provider_symbols: u64,
     current_build: Option<u64>,
     status: BuildStatus,
     build_progress: Option<String>,
@@ -264,6 +272,10 @@ impl Default for Session {
             job: None,
             queued_build: None,
             retex: None,
+            retex_symbols: None,
+            retex_provider: None,
+            retex_provider_path: None,
+            retex_provider_symbols: 0,
             last_build_timed_out: false,
             current_build: None,
             status: BuildStatus::Idle,
@@ -1094,6 +1106,36 @@ impl Session {
         Ok(json!({ "word": word, "saved": true }))
     }
 
+    /// The retex provider for the active document, rebuilt when the path or the build's symbols
+    /// change and synced with the current buffer text.
+    fn ensure_retex_provider(&mut self) -> Option<&mut provider::Provider> {
+        let (path, text) = {
+            let document = self.active_document()?;
+            (document.path.clone(), document.text.clone())
+        };
+        let symbols = self.retex_symbols.clone()?;
+        let hash = provider::hash(serde_json::to_string(&symbols).ok()?.as_bytes());
+        if self.retex_provider.is_none() || self.retex_provider_path.as_ref() != Some(&path) || self.retex_provider_symbols != hash {
+            self.retex_provider = Some(provider::Provider::new(&path, &text, &symbols));
+            self.retex_provider_path = Some(path);
+            self.retex_provider_symbols = hash;
+        }
+        let provider = self.retex_provider.as_mut()?;
+        provider.update_text(&text);
+        Some(provider)
+    }
+
+    /// Hover from the last retex build, for what the local index does not know.
+    fn provider_hover(&mut self, offset: usize) -> Option<String> {
+        let text = self.active_document()?.text.clone();
+        self.ensure_retex_provider()?.hover(&text, offset)
+    }
+
+    fn provider_completions(&mut self, offset: usize) -> Vec<String> {
+        let Some(text) = self.active_document().map(|document| document.text.clone()) else { return Vec::new() };
+        self.ensure_retex_provider().map(|provider| provider.completions(&text, offset)).unwrap_or_default()
+    }
+
     pub fn completions(&self, cursor: usize) -> Vec<String> {
         let Some(doc) = self.active_document() else { return Vec::new() };
         if self.has_pending_draft(&doc.path) {
@@ -1268,6 +1310,9 @@ impl Session {
         self.engine = None;
         // The worker's sandbox names the old project, so it cannot build the new one.
         self.retex = None;
+        self.retex_symbols = None;
+        self.retex_provider = None;
+        self.retex_provider_path = None;
         self.status = BuildStatus::Idle;
         self.last_duration = Duration::ZERO;
         self.diagnostics.clear();
@@ -1976,6 +2021,10 @@ impl Session {
             self.last_good_pdf = report.pdf;
             self.status = BuildStatus::Succeeded;
             self.synctex = report.synctex;
+            if let Some(symbols) = report.symbols {
+                self.retex_symbols = Some(symbols);
+                self.retex_provider = None;
+            }
         } else {
             self.status = BuildStatus::Failed;
         }
@@ -2395,30 +2444,38 @@ impl Session {
                     .and_then(Value::as_u64)
                     .and_then(|value| usize::try_from(value).ok())
                     .ok_or(EngineError::BadParams { cmd: id.into(), message: "missing caret offset".into() })?;
-                let document = self.active_document().ok_or(EngineError::NoProject)?;
-                let Some(target) = nav::target(&document.text, offset, FileKind::from_path(&document.path)) else {
-                    return Ok(json!({ "revision": self.revision, "result": Value::Null }));
-                };
-                let result = match target.kind {
-                    nav::TargetKind::Citation => self
-                        .live_bibliography()
-                        .find(&target.key)
-                        .map(|(file, entry)| {
-                            json!({
-                                "kind": "citation",
-                                "key": target.key,
-                                "title": entry.title(),
-                                "author": entry.author(),
-                                "year": entry.year(),
-                                "file": file.path,
-                                "line": entry.start_line,
-                            })
-                        })
-                        .unwrap_or(Value::Null),
-                    nav::TargetKind::Label => {
-                        json!({ "kind": "reference", "key": target.key, "defined": self.label_choices().contains(&target.key) })
+                let result = {
+                    let document = self.active_document().ok_or(EngineError::NoProject)?;
+                    match nav::target(&document.text, offset, FileKind::from_path(&document.path)) {
+                        Some(target) => match target.kind {
+                            nav::TargetKind::Citation => self
+                                .live_bibliography()
+                                .find(&target.key)
+                                .map(|(file, entry)| {
+                                    json!({
+                                        "kind": "citation",
+                                        "key": target.key,
+                                        "title": entry.title(),
+                                        "author": entry.author(),
+                                        "year": entry.year(),
+                                        "file": file.path,
+                                        "line": entry.start_line,
+                                    })
+                                })
+                                .unwrap_or(Value::Null),
+                            nav::TargetKind::Label => {
+                                json!({ "kind": "reference", "key": target.key, "defined": self.label_choices().contains(&target.key) })
+                            }
+                            _ => Value::Null,
+                        },
+                        None => Value::Null,
                     }
-                    _ => Value::Null,
+                };
+                // The build's macros and packages are only known to the retex provider.
+                let result = if result.is_null() && id == "semantic.hover" {
+                    self.provider_hover(offset).map(|markdown| json!({ "kind": "markdown", "markdown": markdown })).unwrap_or(Value::Null)
+                } else {
+                    result
                 };
                 Ok(json!({ "revision": self.revision, "result": result }))
             }
@@ -2899,7 +2956,14 @@ impl Session {
                     .and_then(|cursor| usize::try_from(cursor).ok())
                     .ok_or_else(|| EngineError::BadParams { cmd: id.into(), message: "missing or invalid character offset".into() })?;
                 if id == "editor.completions" {
-                    Ok(json!({ "suggestions": self.completions(cursor) }))
+                    let mut suggestions = self.completions(cursor);
+                    for label in self.provider_completions(cursor) {
+                        if !suggestions.contains(&label) {
+                            suggestions.push(label);
+                        }
+                    }
+                    suggestions.truncate(12);
+                    Ok(json!({ "suggestions": suggestions }))
                 } else {
                     let name = string_param(params, "name")?;
                     Ok(json!({ "cursor": self.complete(cursor, &name)? }))
@@ -3252,6 +3316,7 @@ fn run_build(
                     duration,
                     pdf: None,
                     synctex: None,
+                    symbols: None,
                     diagnostics: vec![Diagnostic::error(error.to_string())],
                     log: String::new(),
                     command,
@@ -3275,6 +3340,7 @@ fn failed_report(id: u64, command: &str, message: &str, duration: Duration) -> B
         duration,
         pdf: None,
         synctex: None,
+        symbols: None,
         diagnostics: vec![Diagnostic::error(message)],
         log: String::new(),
         command: command.to_owned(),
@@ -3298,6 +3364,7 @@ fn run_retex_build(
         };
         let mut request = typesetcraft_tex::Request::new(&plan.root, plan.main.clone());
         request.synctex = true;
+        request.symbols = true;
         request.timeout = plan.timeout;
         worker.start(request)
     };
@@ -3355,6 +3422,7 @@ fn run_retex_build(
         duration,
         pdf: success.then_some(plan.pdf_path),
         synctex,
+        symbols: outcome.symbols,
         diagnostics,
         log: outcome.log,
         command,
@@ -3387,6 +3455,7 @@ fn report_from_outcome(id: u64, plan: BuildPlan, outcome: BuildOutcome, command:
         duration,
         pdf: success.then_some(plan.pdf_path),
         synctex,
+        symbols: None,
         diagnostics,
         log,
         command,
@@ -3717,6 +3786,7 @@ mod tests {
             duration: Duration::ZERO,
             pdf: Some(old.path().join("main.pdf")),
             synctex: None,
+            symbols: None,
             diagnostics: Vec::new(),
             log: "old project log".into(),
             command: String::new(),
@@ -4428,6 +4498,24 @@ mod tests {
         let reference = session.execute("semantic.hover", &json!({"offset": missing})).unwrap();
         assert_eq!(reference["result"]["defined"], false);
         assert!(session.execute("semantic.hover", &json!({"offset": text.len()})).unwrap()["result"].is_null());
+    }
+
+    #[test]
+    fn retex_symbols_feed_completion_and_hover_fallbacks() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("main.tex"), "\\zzz\n").unwrap();
+        let mut session = Session::new();
+        session.open_project(root.path()).unwrap();
+        session.retex_symbols = Some(json!({
+            "files": [],
+            "commands": [{ "name": "zzz", "kind": "macro", "arguments": "m", "meaning": "a build-only macro", "file": null, "line": null }],
+            "environments": [], "labels": [], "citations": [], "bibliography": [], "places": [],
+        }));
+        let suggestions = session.execute("editor.completions", &json!({ "cursor": 3 })).unwrap()["suggestions"].clone();
+        assert!(suggestions.as_array().unwrap().iter().any(|value| value == "zzz"), "{suggestions}");
+        let hover = session.execute("semantic.hover", &json!({ "offset": 1 })).unwrap();
+        assert_eq!(hover["result"]["kind"], "markdown");
+        assert!(hover["result"]["markdown"].as_str().unwrap().contains("zzz"), "{hover}");
     }
 
     #[test]

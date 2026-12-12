@@ -145,6 +145,7 @@ impl TypesetCraftApp {
         let result = self.session.execute("semantic.hover", &serde_json::json!({ "offset": offset })).map_err(|error| error.to_string())?;
         let text = match &result["result"] {
             serde_json::Value::Null => return Ok(None),
+            value if value["kind"] == "markdown" => value["markdown"].as_str().unwrap_or_default().to_owned(),
             value if value["kind"] == "citation" => format!(
                 "{} ({})\n{}\n{}:{}",
                 value["title"].as_str().unwrap_or("Untitled"),

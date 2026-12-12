@@ -5854,6 +5854,7 @@ version = "0.1.0"
 dependencies = [
  "flate2",
  "retex",
+ "serde_json",
  "typesetcraft-log",
 ]
 
