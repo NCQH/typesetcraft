@@ -817,6 +817,15 @@ network, không credential; unknown method/tool trả JSON-RPC error, notificati
 Có test handler + smoke CLI. Chưa write/build tools, chưa permission roots/audit log, chưa
 tích hợp GUI.
 
+**TC04 retex-lsp adapter (2026-12-12):** `typesetcraft-tex` trả thêm `symbols` record khi build
+(worker option `symbols`); engine giữ record của lần build retex thành công và dựng
+`provider::Provider` (I/O-free server, initialize/didOpen/didChange full-text, feed record) theo
+path + hash symbols. `semantic.hover` fallback sang provider khi index local trả null, trả
+`kind: markdown`; `editor.completions` merge label của provider (bỏ dấu `\`, loại snippet
+`begin`/`end`, giới hạn 12). External build không có symbols thì giữ index local như cũ. Có test
+engine với symbols tổng hợp (completion `zzz`, hover markdown). Chưa dùng build record thật
+trong test, chưa nối definition/references.
+
 **TC04 retex-lsp spike (2026-12-12):** `retex-lsp 2.10.5` là server **I/O-free**
 (`Server::handle(Input)` nhận LSP message và build record `symbols`/`diagnostic`, trả
 Message/Build/Cancel; host tự chạy retex và nạp record; không thread, không đọc file). Pin
@@ -919,7 +928,7 @@ toàn bộ acceptance hay native QA.
 | TC01 | Increment: shortcut dùng chung `run_command`/predicate với palette (F06). Chưa typed ID/JSON adapter, toolbar/menu chưa chung catalog |
 | TC02 | Engine Save chặn overwrite; UI ED-01 detect/compare/conflict/clean reload; three-way merge v2 (`diffy`) preview/apply, conflict/stale chặn. Còn race đọc disk khi apply |
 | TC03 | Transaction lite + ropey oracle/cost + đo frame release 5k/50k/100k (5k TextEdit sát 4 ms, line editor đạt; 50k/100k vượt). Chưa Rope production, marks, UTF-16, tối ưu layout |
-| TC04 | Cross-file completion/definition, semantic hover/definition, dialog Symbol info, hover-theo-chuột; retex-lsp spike chạy được trong test (hover/completion từ symbols record), chưa nối adapter/record thật, hover Visual |
+| TC04 | Cross-file completion/definition, semantic hover/definition, dialog Symbol info, hover-theo-chuột; adapter retex-lsp nối completion/hover sau build retex (symbols record, full-text sync); chưa record thật trong test, definition/references, hover Visual |
 | TC05 | Linux: `crates/tex` + engine `Backend::Retex` + CLI/UI opt-in, sandbox full, timeout/cancel, corpus 150 section/91 trang 1,95 s rồi 751 ms, RSS ~88 MB; chưa Windows/macOS, security review, xử lý `.retex` trong project |
 | TC06 | Heading/table-cell structured edits theo byte range + transaction, randomized range/fuzz test; chưa roundtrip Visual, math/graphic structured edit |
 | TC07 | Table designer insert-only + sửa cell + chèn/xoá hàng và cột (spec đơn giản) theo byte range, transaction/undo; chưa alignment/booktabs editor, CSV/TSV, spec phức tạp |
